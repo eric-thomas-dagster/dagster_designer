@@ -78,6 +78,7 @@ async def read(project_id: str) -> dict[str, Any]:
                           "files": sorted(branding._files(folder)) if folder else [],
                           "fonts": {n: name for n, p in (branding._files(folder) if folder else {}).items() if p.suffix.lower() == ".ttf" and (name := branding.font_name(p))},
                           "source": {k: source.get(k) for k in ("url", "branch", "folder", "saved")} if source else None,
+                          "follows": bool((c.attributes or {}).get("git_url")),
                           "kept_as": branding.kept_as(c.attributes or {}, folder) if folder else None})
     there = await asyncio.to_thread(package_provides, root, branding.COMPONENT)
     return {"brandings": found, "steps": _takers(project), "ready": there is not False, "needs": branding.NEEDS, "saved": branding.saved()}
@@ -311,7 +312,10 @@ async def _bring(project_id: str, replace: bool, reader: Callable[[Path], tuple[
                         f.unlink()  # one company's files have no place in the branding of another
                 for name, f in new.items():
                     shutil.copyfile(f, folder / name)
-                await _write(project_id, there.id, settings, [k for k in branding.SETTINGS if k in (there.attributes or {}) and k not in settings])
+                before = there.attributes or {}
+                # One that follows a repository goes on with the new one, and stops when this one isn't from a repository.
+                follow = branding.following(came_from) if before.get("git_url") and came_from.get("url") else {}
+                await _write(project_id, there.id, {**settings, **follow}, [k for k in (*branding.SETTINGS, *branding.FOLLOW) if k in before and k not in settings and k not in follow])
                 branding.keep_source(folder, came_from, settings)
             except Exception:
                 for f in kept.iterdir():
@@ -332,6 +336,24 @@ async def newer(project_id: str, step: str) -> dict[str, Any]:
     except branding.BrandingProblem as e:
         return {"newer": False, "changed_here": False, "problem": str(e)}
     return {"newer": latest != source.get("commit"), "changed_here": source.get("as_brought") != branding.mark_of(found.attributes or {}, folder)}
+
+
+class Follow(BaseModel):
+    on: bool
+
+
+@router.put("/{project_id}/{step}/git/follow")
+async def follow(project_id: str, step: str, request: Follow) -> dict[str, Any]:
+    """Whether Dagster itself takes what is newest in the repository, when the project starts here and when it is deployed."""
+    async with _lock(project_id):
+        project, root = _project(project_id)
+        before, folder = _one(project, step).attributes or {}, branding.folder_of(root, step)
+        try:
+            now = branding.following(branding.source_of(folder) if folder else None) if request.on else {}
+        except branding.BrandingProblem as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        await _write(project_id, step, now, [k for k in branding.FOLLOW if k in before and k not in now])
+    return await read(project_id)
 
 
 @router.post("/{project_id}/{step}/git/share")

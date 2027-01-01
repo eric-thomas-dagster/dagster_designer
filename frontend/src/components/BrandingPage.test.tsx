@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), bringSaved: vi.fn(), saveAs: vi.fn(), look: vi.fn(), bringFound: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
+const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), bringSaved: vi.fn(), saveAs: vi.fn(), look: vi.fn(), bringFound: vi.fn(), follow: vi.fn(), bring: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
 vi.mock('@/services/api', async (original) => ({ ...(await original<object>()), brandingApi: api }));
 vi.mock('@/hooks/useProject', () => ({ useProjectStore: () => ({ currentProject: { id: 'p', updated_at: '1' }, loadProject: vi.fn() }) }));
 import { BrandingPage } from './BrandingPage';
@@ -65,4 +65,19 @@ it('brings in what was picked behind a link, and says what it could not', async 
   fireEvent.change(screen.getByLabelText('Use Our logo as'), { target: { value: 'picture' } });
   fireEvent.click(screen.getByText('Add this file'));
   await waitFor(() => expect(api.bringFound).toHaveBeenCalledWith('p', 'branding', 'x', { 0: 'picture' }));
+});
+
+it('keeps up with its repository when asked to', async () => {
+  const from = (follows: boolean, settings: object) => { const s: any = state(settings); Object.assign(s.brandings[0], { source: { url: 'https://github.com/acme/brand.git' }, follows }); return s; };
+  api.get.mockResolvedValue(from(false, { company_name: 'Kiln' }));
+  api.newer.mockResolvedValue({ newer: true, changed_here: false });
+  api.follow.mockResolvedValue(from(true, { company_name: 'Kiln' }));
+  api.bring.mockResolvedValue(from(true, { company_name: 'Quiet Kiln' }));
+  show();
+  expect(await screen.findByText('A newer version is there.')).toBeTruthy();
+  expect(api.bring).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText(/Keep it up to date/));
+  await waitFor(() => expect(api.follow).toHaveBeenCalledWith('p', 'branding', true));
+  await waitFor(() => expect((screen.getByLabelText('Company name') as HTMLInputElement).value).toBe('Quiet Kiln'));
+  expect(api.bring).toHaveBeenCalledTimes(1);
 });

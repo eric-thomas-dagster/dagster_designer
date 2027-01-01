@@ -189,3 +189,45 @@ def test_brandings_kept_for_other_projects(mine, tmp_path, monkeypatch):
     assert branding.read_saved("Mia's Shop, Ltd.x", tmp_path / "edge")[0] == edge and branding.kept_as(edge, mine) and not branding.kept_as({**edge, "letterhead_top": 2}, mine)
     with pytest.raises(branding.BrandingProblem):
         branding.newest(came_from)
+
+
+def test_following_a_repository_says_where_it_is():
+    assert branding.following({"url": "https://github.com/acme/brand.git", "branch": None, "folder": "brand", "commit": "x"}) == {"git_url": "https://github.com/acme/brand.git", "git_folder": "brand"}
+    for source, says in ((None, "doesn't come from"), ({"saved": "Work"}, "doesn't come from"), ({"url": "https://me:secret@github.com/acme/brand.git"}, "sign-in")):
+        with pytest.raises(branding.BrandingProblem, match=says) as e:
+            branding.following(source)
+        assert "secret" not in str(e.value)
+
+
+def test_following_can_be_turned_on_and_off_and_ends_with_another_branding(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import branding as api
+
+    folder = tmp_path / "branding"
+    folder.mkdir()
+    component = SimpleNamespace(id="branding", component_type=branding.TYPE, attributes={"resource_key": "branding", "accent_color": "#123456"})
+    branding.keep_source(folder, {"url": "https://github.com/acme/brand.git", "branch": "main", "folder": "", "commit": "x"}, component.attributes)
+
+    async def write(_project, _step, change, remove):
+        component.attributes = {**{k: v for k, v in component.attributes.items() if k not in remove}, **change}
+
+    async def read(_project):
+        return {}
+
+    monkeypatch.setattr(api, "_project", lambda _id: (SimpleNamespace(components=[component]), tmp_path))
+    monkeypatch.setattr(api, "_write", write)
+    monkeypatch.setattr(api, "read", read)
+    monkeypatch.setattr(branding, "folder_of", lambda *_: folder)
+    asyncio.run(api.follow("p", "branding", api.Follow(on=True)))
+    assert component.attributes["git_url"] == "https://github.com/acme/brand.git" and component.attributes["git_branch"] == "main"
+
+    def reader(source):
+        def bring(into):
+            into.mkdir()
+            return {"accent_color": "#654321"}, source
+        return bring
+    asyncio.run(api._bring("p", True, reader({"url": "https://github.com/acme/other.git", "branch": None, "folder": "", "commit": "y"}), "that"))
+    assert component.attributes["git_url"] == "https://github.com/acme/other.git" and "git_branch" not in component.attributes
+    asyncio.run(api._bring("p", True, reader({"saved": "Personal", "commit": "z"}), "Personal"))
+    assert component.attributes == {"resource_key": "branding", "accent_color": "#654321"}

@@ -96,7 +96,7 @@ function DraftSlides({ projectId, brand, look, logo, pictures, onKept, onClose }
 function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?: Brand; onDone: (s: BrandingState) => void }) {
   const source = brand?.source?.url ? { ...brand.source, url: brand.source.url } : null;
   const [url, setUrl] = useState('');
-  const [busy, setBusy] = useState<'bring' | 'share' | null>(null);
+  const [busy, setBusy] = useState<'bring' | 'share' | 'follow' | null>(null);
   const [asked, setAsked] = useState<{ what: 'bring' | 'share'; message: string } | null>(null);
   const [problem, setProblem] = useState('');
   const address = url.trim() || (source ? `${source.url.replace(/\.git$/, '')}${/github\.com/.test(source.url) && (source.branch || source.folder) ? `/tree/${source.branch || 'main'}/${source.folder ?? ''}` : ''}` : '');
@@ -113,15 +113,32 @@ function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?:
       if (code) setAsked({ what, message }); else setProblem(message);
     } finally { setBusy(null); }
   };
+  const follow = async (on: boolean) => {
+    setBusy('follow'); setProblem('');
+    try { onDone(await brandingApi.follow(projectId, brand!.step, on)); } catch (e) { setProblem(said(e).message); } finally { setBusy(null); }
+  };
+  // The copy shown here keeps up too, unless something was changed in it.
+  const tookFor = useRef('');
+  useEffect(() => {
+    if (!brand?.follows || !news?.newer || news.changed_here || busy || tookFor.current === address) return;
+    tookFor.current = address;
+    void go('bring');
+  }, [brand?.follows, news, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Section title="Share it with your team" about="Keep one branding in a GitHub repository. Each project has its own copy and takes changes when you press Update.">
+    <Section title="Share it with your team" about="Keep one branding in a GitHub repository, and use it in every project.">
       {source && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
           <GitBranch className="h-4 w-4 text-gray-400" /><span className="min-w-0 truncate">{source.url.replace(/^https:\/\/|\.git$/g, '')}</span>
-          <span className="text-gray-500">{news?.problem ?? (news?.newer ? 'A newer version is there.' : news ? (news.changed_here ? 'Changed here, not shared yet.' : 'Up to date.') : 'Looking…')}</span>
+          <span className="text-gray-500">{news?.problem ?? (news?.newer ? 'A newer version is there.' : news ? (news.changed_here ? (brand?.follows ? 'Changed here. Your project uses the one in the repository until you save it there.' : 'Changed here, not shared yet.') : 'Up to date.') : 'Looking…')}</span>
           {news?.newer && <button type="button" className={button} disabled={!!busy} onClick={() => go('bring')}>{busy === 'bring' && <Loader2 className="h-4 w-4 animate-spin" />}Update</button>}
           {news?.changed_here && !news.newer && <button type="button" className={button} disabled={!!busy} onClick={() => go('share')}>{busy === 'share' && <Loader2 className="h-4 w-4 animate-spin" />}Save to the repository</button>}
         </div>
+      )}
+      {source && (
+        <label className="mb-4 flex items-start gap-2.5 text-sm text-gray-900">
+          <input type="checkbox" className="mt-0.5" checked={!!brand?.follows} disabled={!!busy} onChange={(e) => follow(e.target.checked)} />
+          <span>Keep it up to date<span className="block text-xs text-gray-500">A new logo in the repository reaches this project when it starts here and each time you publish. If the repository can't be reached, it goes on with the copy it has.</span></span>
+        </label>
       )}
       <label className="block text-xs font-medium text-gray-700">{source ? 'Another repository' : 'Repository'}
         <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/your-company/branding" className={`${input} mt-1 font-normal`} />

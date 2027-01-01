@@ -5108,6 +5108,7 @@ export const brandingApi = {
   bringFound: async (projectId: string, step: string, look: string, items: Record<number, BrandFileKind>): Promise<BrandingState & { failed: { name: string; why: string }[]; brought: number }> =>
     (await api.post(`/branding/${projectId}/${step}/links/bring`, { look, items }, BRAND_LOAD)).data,
   newer: async (projectId: string, step: string): Promise<{ newer: boolean; changed_here: boolean; problem?: string }> => (await api.get(`/branding/${projectId}/${step}/git/newer`, { timeout: 60_000 })).data,
+  follow: async (projectId: string, step: string, on: boolean): Promise<BrandingState> => (await api.put(`/branding/${projectId}/${step}/git/follow`, { on })).data,
   share: async (projectId: string, step: string, url: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/${step}/git/share`, { url, replace }, BRAND_LOAD)).data,
   draft: async (projectId: string, step: string, wish: string, before?: Deck): Promise<{ deck: Deck }> => (await api.post(`/branding/${projectId}/${step}/slides/draft`, { wish, before }, BRAND_LOAD)).data,
   keepSlides: async (projectId: string, step: string, name: string, deck?: Deck): Promise<BrandingState & { made: string }> => (await api.post(`/branding/${projectId}/${step}/slides`, { name, deck }, BRAND_LOAD)).data,

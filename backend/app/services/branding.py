@@ -385,6 +385,18 @@ def source_of(folder: Path) -> dict[str, Any] | None:
         return None
 
 
+FOLLOW = ("git_url", "git_branch", "git_folder")
+
+
+def following(source: dict[str, Any] | None) -> dict[str, str]:
+    """The settings with which the branding takes what is newest in its repository by itself (the library's `branding_resource` fetches it)."""
+    if not source or not source.get("url"):
+        raise BrandingProblem("This branding doesn't come from a repository.")
+    if re.search(r"//[^/@\s]+@", source["url"]):
+        raise BrandingProblem("That address has a sign-in in it, which would end up in the project's files. Bring it in again with the plain address.")
+    return {k: v for k, v in zip(FOLLOW, (source["url"], source.get("branch"), source.get("folder"))) if v}
+
+
 def keep_source(folder: Path, source: dict[str, Any], attributes: dict[str, Any]) -> None:
     (folder / SOURCE).write_text(json.dumps({**source, "as_brought": mark_of(attributes, folder)}, indent=1) + "\n", encoding="utf-8")
 
