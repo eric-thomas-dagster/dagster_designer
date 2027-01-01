@@ -6,6 +6,7 @@ be shared by several projects. `SOURCE` remembers where a copy came from, to say
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +25,7 @@ from .git_service import GitService
 COMPONENT = "branding_resource"
 CLASS = "BrandingResourceComponent"
 TYPE = f"dagster_community_components.{CLASS}"
-NEEDS = "0.10.351"  # the library version that has it
+NEEDS = "0.10.352"  # the library version that has it
 STEP = "branding"
 SOURCE = "from_git.json"
 # The library's components that take a `branding_key`, and what each one's own setting for a part is called.
@@ -37,7 +39,7 @@ OWN = {"accent_color": "color", "accent": "color", "chart_colors": "chart colors
 TEXTS = ("company_name", "accent_color", "logo_path", "logo_url", "font_family", "footer", "pptx_template_path", "docx_template_path", "letterhead_path")
 NAMED = ("pptx_templates", "pictures", "docx_templates", "xlsx_templates")
 NUMBERS = ("letterhead_top", "letterhead_bottom")
-SETTINGS = (*TEXTS, "chart_colors", "font_files", *NAMED, *NUMBERS)
+SETTINGS = (*TEXTS, "chart_colors", "font_files", *NAMED, *NUMBERS, "file_links")
 _EMPTY: tuple = (None, "", [], {})  # a margin of 0 is a choice
 PICTURES = (".png", ".jpg", ".jpeg")
 KINDS = {"logo": PICTURES, "picture": PICTURES, "powerpoint": (".pptx", ".potx"), "word": (".docx", ".dotx"), "excel": (".xlsx", ".xltx"), "letterhead": (*PICTURES, ".pdf"), "font": (".ttf",)}
@@ -185,7 +187,78 @@ def usable(attributes: Any, files: set[str]) -> dict[str, Any]:
     for k in NUMBERS:
         if isinstance(given.get(k), (int, float)) and not isinstance(given[k], bool) and 0 <= given[k] <= 8:
             out[k] = given[k]
+    links = {p: v for name, v in (given["file_links"].items() if isinstance(given.get("file_links"), dict) else ())
+             if (p := path(name)) and isinstance(v, str) and v.startswith("https://") and len(v) <= 2000 and "{{" not in v and "{%" not in v}
+    if links := links_in_use({**out, "file_links": links}):
+        out["file_links"] = links
     return out
+
+
+def files_in(attributes: dict[str, Any]) -> set[str]:
+    """Every file the settings use, as branding/name."""
+    values: list[Any] = []
+    for k in SETTINGS:
+        v = attributes.get(k)
+        if k != "file_links":
+            values += v.values() if isinstance(v, dict) else v if isinstance(v, list) else [v]
+    return {v for v in values if isinstance(v, str) and v.startswith(f"{STEP}/")}
+
+
+def links_in_use(attributes: dict[str, Any]) -> dict[str, str]:
+    """Where the files that are still used come from. A link for a file nobody uses would only be fetched in vain."""
+    used = files_in(attributes)
+    return {p: link for p, link in (attributes.get("file_links") or {}).items() if p in used}
+
+
+def _same(old: bytes, new: bytes) -> bool:
+    """Whether two copies of a file are the same. Google numbers a deck's pictures and themes differently each time it makes a PowerPoint file."""
+    if old == new:
+        return True
+    if not (old.startswith(b"PK") and new.startswith(b"PK")):
+        return False
+
+    def parts(data: bytes) -> list[str]:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            crc = {i.filename.rsplit("/", 1)[-1]: str(i.CRC) for i in z.infolist() if not i.filename.endswith(".rels")}
+            links = [re.sub(r'(?<=Target=")[^"]*?([^"/]+)(?=")', lambda m: crc.get(m[1], m[0]), z.read(i).decode("utf-8", "replace")) for i in z.infolist() if i.filename.endswith(".rels")]
+            return sorted([str(i.CRC) for i in z.infolist() if not i.filename.endswith(".rels")] + ["".join(sorted(re.findall(r"<Relationship [^>]*>", t))) for t in links])
+    try:
+        return parts(old) == parts(new)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError):
+        return False
+
+
+def put_newest(attributes: dict[str, Any], folder: Path, got: dict[str, bytes | str]) -> tuple[dict[str, Any], list[str], list[dict[str, str]]]:
+    """Writes what was fetched over the files it is for: (settings to change, the files that changed, what didn't work)."""
+    change: dict[str, Any] = {}
+    changed: list[str] = []
+    failed: list[dict[str, str]] = []
+    now = {k: v for k, v in attributes.items() if k in SETTINGS}
+    for path, data in got.items():
+        name = path.rsplit("/", 1)[-1]
+        end = os.path.splitext(name)[1]
+        if isinstance(data, bytes):
+            new = name
+            kind = "letterhead" if attributes.get("letterhead_path") == path else next((k for k, ends in KINDS.items() if end in ends), "logo")
+            is_now = next((e for e in (".png", ".jpg", ".pdf") if data.startswith(_STARTS[e])), None)
+            if is_now in KINDS[kind] and not data.startswith(_STARTS.get(end, (b"PK",))):
+                new = os.path.splitext(name)[0] + is_now  # a PNG became a JPG
+            try:
+                checked_file(kind, new, data)
+                if new != name and (folder / new).exists():
+                    raise BrandingProblem(f"There is another {new} here")
+            except BrandingProblem as e:
+                data = str(e)
+            else:
+                if new != name or not (folder / name).is_file() or not _same((folder / name).read_bytes(), data):
+                    (folder / new).write_bytes(data)
+                    changed.append(new)
+                    if new != name:
+                        now = json.loads(json.dumps(now, ensure_ascii=False).replace(json.dumps(path, ensure_ascii=False), json.dumps(f"{STEP}/{new}", ensure_ascii=False)))
+                        change = {k: v for k, v in now.items() if v != attributes.get(k)}
+                continue
+        failed.append({"name": name, "why": data})
+    return change, changed, failed
 
 
 def guessed(names: list[str]) -> dict[str, Any]:
@@ -278,8 +351,8 @@ def _read_folder(folder: Path, into: Path, called: str) -> dict[str, Any]:
 
 def _used(attributes: dict[str, Any], folder: Path) -> dict[str, Path]:
     """The files the settings name."""
-    named = json.dumps([attributes.get(k) for k in SETTINGS], ensure_ascii=False)
-    return {name: path for name, path in _files(folder).items() if json.dumps(f"{STEP}/{name}", ensure_ascii=False) in named}
+    used = files_in(attributes)
+    return {name: path for name, path in _files(folder).items() if f"{STEP}/{name}" in used}
 
 
 def _write_folder(at: Path, folder: Path, attributes: dict[str, Any]) -> None:
@@ -383,6 +456,23 @@ def source_of(folder: Path) -> dict[str, Any] | None:
         return found if isinstance(found, dict) and (found.get("url") or found.get("saved")) else None
     except (OSError, ValueError):
         return None
+
+
+FOLLOW = ("git_url", "git_branch", "git_folder")
+
+
+def following(source: dict[str, Any] | None) -> dict[str, str]:
+    """The settings with which the branding takes what is newest in its repository by itself (the library's `branding_resource` fetches it)."""
+    if not source or not source.get("url"):
+        raise BrandingProblem("This branding doesn't come from a repository.")
+    if re.search(r"//[^/@\s]+@", source["url"]):
+        raise BrandingProblem("That address has a sign-in in it, which would end up in the project's files. Bring it in again with the plain address.")
+    return {k: v for k, v in zip(FOLLOW, (source["url"], source.get("branch"), source.get("folder"))) if v}
+
+
+def sends(source: dict[str, Any] | None) -> bool:
+    """Whether what is saved here goes to the repository by itself."""
+    return bool(source and source.get("url") and source.get("sends"))
 
 
 def keep_source(folder: Path, source: dict[str, Any], attributes: dict[str, Any]) -> None:

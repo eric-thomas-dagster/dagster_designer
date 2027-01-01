@@ -78,6 +78,9 @@ async def read(project_id: str) -> dict[str, Any]:
                           "files": sorted(branding._files(folder)) if folder else [],
                           "fonts": {n: name for n, p in (branding._files(folder) if folder else {}).items() if p.suffix.lower() == ".ttf" and (name := branding.font_name(p))},
                           "source": {k: source.get(k) for k in ("url", "branch", "folder", "saved")} if source else None,
+                          "sends": branding.sends(source),
+                          "mark": branding.mark_of(c.attributes or {}, folder) if source else None,
+                          "follows": bool((c.attributes or {}).get("git_url")),
                           "kept_as": branding.kept_as(c.attributes or {}, folder) if folder else None})
     there = await asyncio.to_thread(package_provides, root, branding.COMPONENT)
     return {"brandings": found, "steps": _takers(project), "ready": there is not False, "needs": branding.NEEDS, "saved": branding.saved()}
@@ -109,7 +112,23 @@ async def _make(project_id: str, settings: dict[str, Any]) -> None:
 async def _write(project_id: str, step: str, change: dict[str, Any], remove: list[str]) -> None:
     """What is written here was checked already, so the project isn't loaded again for it: with dbt that takes a while."""
     from ..models.project import ProjectUpdate
+    from ..services import connections
     from .templates_registry import UpdateComponentAttributesRequest, update_component_instance_attributes
+    project, root = _project(project_id)
+    before = _one(project, step).attributes or {}
+    after = {**{k: v for k, v in before.items() if k not in remove}, **change}
+    links = branding.links_in_use(after)
+    key = connections.key_name(project, connections._Env(root), connections.SERVICES["notion_databases"]) if any(branding_links.notion_id(v) for v in links.values()) else None
+    notion = any(branding_links.notion_id(v) for v in links.values())
+    signed_in = _notion_sign_in(project) if notion else {}
+    google = _google_sign_in(project) if notion or any(branding_links.google_id(v) for v in links.values()) else {}
+    for k, v in (("file_links", links), ("notion_token_env_var", key if key != "NOTION_TOKEN" else None),
+                 ("notion_oauth_dir", signed_in.get("oauth_dir")), ("notion_state_key", signed_in.get("state_key")),
+                 ("google_oauth_dir", google.get("oauth_dir")), ("google_state_key", google.get("state_key"))):
+        if v and v != before.get(k):
+            change = {**change, k: v}
+        elif not v and (k in before or k in change):
+            change, remove = {n: x for n, x in change.items() if n != k}, [*(r for r in remove if r != k), *([k] if k in before else [])]
     now = (await update_component_instance_attributes(step, UpdateComponentAttributesRequest(project_id=project_id, attributes=change, remove=remove, check=False)))["attributes"]
     project, _ = _project(project_id)
     project_service.update_project(project_id, ProjectUpdate(components=[c.model_copy(update={"attributes": now}) if c.id == step else c for c in project.components]))
@@ -136,7 +155,7 @@ async def save(project_id: str, step: str, request: Settings) -> dict[str, Any]:
     async with _lock(project_id):
         project, root = _project(project_id)
         before, folder = _one(project, step).attributes or {}, branding.folder_of(root, step)
-        now = _tidy(request.settings, set(branding._files(folder)) if folder else set())
+        now = _tidy({**request.settings, "file_links": before.get("file_links")}, set(branding._files(folder)) if folder else set())
         await _write(project_id, step, now, [k for k in branding.SETTINGS if k in before and k not in now])
     return await read(project_id)
 
@@ -161,6 +180,8 @@ async def add_file(project_id: str, step: str, kind: str, request: Request, name
         at.write_bytes(data)
         try:
             change = branding.with_file(attributes, kind, name, label)
+            if f"{branding.STEP}/{name}" in (attributes.get("file_links") or {}):  # this one is meant to stay
+                change["file_links"] = {p: v for p, v in attributes["file_links"].items() if p != f"{branding.STEP}/{name}"}
             if kind == "font" and not attributes.get("font_files") and (family := branding.font_name(at)):
                 change["font_family"] = family  # the first font somebody brings is the one they want
             await _write(project_id, step, change, [])
@@ -296,7 +317,7 @@ async def _bring(project_id: str, replace: bool, reader: Callable[[Path], tuple[
             try:
                 settings, came_from = await asyncio.to_thread(reader, Path(tmp) / "b")
                 if not there:
-                    await _make(project_id, {k: v for k, v in settings.items() if not k.endswith("_path") and k not in branding.NAMED})
+                    await _make(project_id, {k: v for k, v in settings.items() if not k.endswith("_path") and k not in (*branding.NAMED, "font_files", "file_links")})
                     project, root = _project(project_id)
                     there = next(c for c in project.components if branding.is_branding(c))
                     folder = branding.folder_of(root, there.id)
@@ -311,8 +332,13 @@ async def _bring(project_id: str, replace: bool, reader: Callable[[Path], tuple[
                         f.unlink()  # one company's files have no place in the branding of another
                 for name, f in new.items():
                     shutil.copyfile(f, folder / name)
-                await _write(project_id, there.id, settings, [k for k in branding.SETTINGS if k in (there.attributes or {}) and k not in settings])
-                branding.keep_source(folder, came_from, settings)
+                before = there.attributes or {}
+                # One that follows a repository goes on with the new one, and stops when this one isn't from a repository.
+                follow = branding.following(came_from) if before.get("git_url") and came_from.get("url") else {}
+                await _write(project_id, there.id, {**settings, **follow}, [k for k in (*branding.SETTINGS, *branding.FOLLOW) if k in before and k not in settings and k not in follow])
+                # Whoever takes a shared branding doesn't change it for everybody, unless they said so for this repository.
+                again = source if source and came_from.get("url") and source.get("url") == came_from["url"] else None
+                branding.keep_source(folder, {**came_from, **({"sends": True} if branding.sends(again) else {})}, settings)
             except Exception:
                 for f in kept.iterdir():
                     shutil.copyfile(f, folder / f.name)
@@ -334,6 +360,38 @@ async def newer(project_id: str, step: str) -> dict[str, Any]:
     return {"newer": latest != source.get("commit"), "changed_here": source.get("as_brought") != branding.mark_of(found.attributes or {}, folder)}
 
 
+class Follow(BaseModel):
+    on: bool
+
+
+@router.put("/{project_id}/{step}/git/follow")
+async def follow(project_id: str, step: str, request: Follow) -> dict[str, Any]:
+    """Whether Dagster itself takes what is newest in the repository, when the project starts here and when it is deployed."""
+    async with _lock(project_id):
+        project, root = _project(project_id)
+        before, folder = _one(project, step).attributes or {}, branding.folder_of(root, step)
+        try:
+            now = branding.following(branding.source_of(folder) if folder else None) if request.on else {}
+        except branding.BrandingProblem as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        await _write(project_id, step, now, [k for k in branding.FOLLOW if k in before and k not in now])
+    return await read(project_id)
+
+
+@router.put("/{project_id}/{step}/git/send")
+async def send(project_id: str, step: str, request: Follow) -> dict[str, Any]:
+    """Whether what is saved here goes to the repository by itself. The page does the saving, so it can ask when somebody changed it there too."""
+    async with _lock(project_id):
+        project, root = _project(project_id)
+        _one(project, step)
+        folder = branding.folder_of(root, step)
+        source = branding.source_of(folder) if folder else None
+        if not source or not source.get("url"):
+            raise HTTPException(status_code=400, detail="This branding doesn't come from a repository.")
+        (folder / branding.SOURCE).write_text(json.dumps({**source, "sends": request.on}, indent=1) + "\n", encoding="utf-8")
+    return await read(project_id)
+
+
 @router.post("/{project_id}/{step}/git/share")
 async def share(project_id: str, step: str, request: Shared) -> dict[str, Any]:
     async with _lock(project_id):
@@ -346,7 +404,8 @@ async def share(project_id: str, step: str, request: Shared) -> dict[str, Any]:
             put = await asyncio.to_thread(branding.share, request.url, folder, found.attributes or {})
         except branding.BrandingProblem as e:
             raise HTTPException(status_code=400, detail=str(e))
-        branding.keep_source(folder, put, found.attributes or {})
+        same = source if source and source.get("url") == put["url"] else {}
+        branding.keep_source(folder, {**put, "sends": same.get("sends", not same)}, found.attributes or {})
     return await read(project_id)
 
 
@@ -358,7 +417,32 @@ _KEPT = 50 * 60.0  # Notion's own links to files work for an hour
 
 def _drive_sign_in(project: Any) -> str | None:
     """Where the login of the project's Google Drive sign-in is kept."""
-    return next((a["oauth_dir"] for c in project.components or [] if "drivemcp." in str((a := c.attributes or {}).get("url") or "") and a.get("oauth_dir")), None)
+    return _google_sign_in(project).get("oauth_dir")
+
+
+def _google_sign_in(project: Any) -> dict[str, Any]:
+    return next((a for c in project.components or [] if "drivemcp." in str((a := c.attributes or {}).get("url") or "") and a.get("oauth_dir")), {})
+
+
+def _notion_key(project: Any, root: Path) -> str | None:
+    from ..services import connections
+    try:
+        return connections._token(project, connections._Env(root), connections.SERVICES["notion_databases"], None)[1]
+    except connections.LookupProblem:
+        return None
+
+
+def _notion_sign_in(project: Any) -> dict[str, Any]:
+    """The settings of the project's Notion sign-in, which agents use too: where it is kept here (oauth_dir), and on Dagster+ (state_key)."""
+    return next((c.attributes or {} for c in project.components or [] if (c.component_type or "").endswith("NotionMcpServerComponent")), {})
+
+
+async def sign_in_changed(project_id: str) -> None:
+    """Has a branding with files from Notion or Google use the sign-ins the project has now."""
+    project, _root = _project(project_id)
+    for c in [c for c in project.components or [] if branding.is_branding(c) and (c.attributes or {}).get("file_links")]:
+        async with _lock(project_id):
+            await _write(project_id, c.id, {}, [])
 
 
 class Link(BaseModel):
@@ -367,16 +451,9 @@ class Link(BaseModel):
 
 @router.post("/{project_id}/links/look")
 async def look(project_id: str, request: Link) -> dict[str, Any]:
-    from ..services import connections
     project, root = _project(project_id)
-
-    def notion_key() -> str | None:
-        try:
-            return connections._token(project, connections._Env(root), connections.SERVICES["notion_databases"], None)[1]
-        except connections.LookupProblem:
-            return None
     try:
-        there = await asyncio.wait_for(branding_links.look(request.url, notion_key, _drive_sign_in(project)), 170)
+        there = await asyncio.wait_for(branding_links.look(request.url, lambda: _notion_key(project, root), _drive_sign_in(project), _notion_sign_in(project).get("oauth_dir")), 170)
     except branding_links.LinkProblem as e:
         raise HTTPException(status_code=422, detail={"code": e.needs or "problem", "message": str(e)})
     except (httpx.HTTPError, TimeoutError):
@@ -385,7 +462,7 @@ async def look(project_id: str, request: Link) -> dict[str, Any]:
         _found.pop(old)
     key = uuid.uuid4().hex
     _found[key] = (time.monotonic(), project_id, there["items"])
-    return {"look": key, "items": [{"n": n, "name": i["name"], "label": i["label"], "kind": i["kind"]} for n, i in enumerate(there["items"])],
+    return {"look": key, "items": [{"n": n, "name": i["name"], "label": i["label"], "kind": i["kind"], "private": bool(i.get("key"))} for n, i in enumerate(there["items"])],
             "skipped": there["skipped"], "more": there["more"], "signed_in": there["signed_in"]}
 
 
@@ -393,6 +470,8 @@ class Wanted(BaseModel):
     look: str
     items: dict[int, str] = Field(min_length=1, max_length=60)
     """Which ones, and as what: logo, picture, powerpoint, word, excel, letterhead or font."""
+    keep: bool = False
+    """Whether they stay up to date with where they came from."""
 
 
 @router.post("/{project_id}/{step}/links/bring")
@@ -405,12 +484,13 @@ async def bring_links(project_id: str, step: str, request: Wanted) -> dict[str, 
     project, _root = _project(project_id)
     _one(project, step)
     picked = [(found[n], kind) for n, kind in request.items.items()]
-    got = await branding_links.fetch([i for i, _ in picked], _drive_sign_in(project))
+    got = await branding_links.fetch([i for i, _ in picked], _drive_sign_in(project), _notion_sign_in(project).get("oauth_dir"))
     failed: list[dict[str, str]] = []
     async with _lock(project_id):
         project, root = _project(project_id)
         attributes, folder = dict(_one(project, step).attributes or {}), branding.folder_of(root, step)
         change: dict[str, Any] = {}
+        links = dict(attributes.get("file_links") or {})
         new: list[Path] = []
         taken = set(branding._files(folder))
         try:
@@ -419,7 +499,7 @@ async def bring_links(project_id: str, step: str, request: Wanted) -> dict[str, 
                     failed.append({"name": item["name"], "why": data})
                     continue
                 try:
-                    name = branding.checked_file(kind, item["name"], data)
+                    name = branding.checked_file(kind, re.sub(r"[/\\]+", "-", item["name"]), data)  # a title at Google can have a slash in it
                 except branding.BrandingProblem as e:
                     failed.append({"name": item["name"], "why": str(e)})
                     continue
@@ -440,13 +520,46 @@ async def bring_links(project_id: str, step: str, request: Wanted) -> dict[str, 
                 now = branding.with_file(attributes, kind, name, label)
                 attributes.update(now)
                 change.update(now)
+                if request.keep:
+                    links[f"{branding.STEP}/{name}"] = item["link"]
+                else:
+                    links.pop(f"{branding.STEP}/{name}", None)
             if change:
+                change["file_links"] = links
                 await _write(project_id, step, change, [])
         except Exception:
             for f in new:
                 f.unlink(missing_ok=True)
             raise
     return {**await read(project_id), "failed": failed, "brought": len(picked) - len(failed)}
+
+
+@router.post("/{project_id}/{step}/links/newest")
+async def newest_links(project_id: str, step: str) -> dict[str, Any]:
+    """The copies here of the files that stay up to date. Dagster fetches its own (the library's `file_links`)."""
+    project, root = _project(project_id)
+    links = (_one(project, step).attributes or {}).get("file_links") or {}
+    got = await branding_links.newest(links, lambda: _notion_key(project, root), _drive_sign_in(project), _notion_sign_in(project).get("oauth_dir"))
+    async with _lock(project_id):
+        project, root = _project(project_id)
+        attributes, folder = _one(project, step).attributes or {}, branding.folder_of(root, step)
+        still = attributes.get("file_links") or {}
+        change, changed, failed = branding.put_newest(attributes, folder, {p: d for p, d in got.items() if still.get(p) == links[p]})
+        if change:
+            await _write(project_id, step, change, [])
+            for name in {p.rsplit("/", 1)[-1] for p in branding.files_in(attributes) - branding.files_in({**attributes, **change})}:
+                (folder / name).unlink(missing_ok=True)
+    return {**await read(project_id), "changed": changed, "failed": failed}
+
+
+@router.delete("/{project_id}/{step}/links/{name}")
+async def let_go(project_id: str, step: str, name: str) -> dict[str, Any]:
+    """The file stays, and no longer follows where it came from."""
+    async with _lock(project_id):
+        project, _root = _project(project_id)
+        links = (_one(project, step).attributes or {}).get("file_links") or {}
+        await _write(project_id, step, {"file_links": {p: v for p, v in links.items() if p != f"{branding.STEP}/{name}"}}, [])
+    return await read(project_id)
 
 
 # Slides

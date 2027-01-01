@@ -378,6 +378,7 @@ async def use_on_dagster_plus(project_id: str, step: str, request: KeepRequest) 
     """Stores a sign-in in a Dagster+ deployment, has the server read it there, and adds the job that renews it."""
     from .templates_registry import (BatchInstallItem, BatchInstallRequest, UpdateComponentAttributesRequest, install_components_batch,
                                      update_component_instance_attributes)
+    from . import branding
     project = _project(project_id)
     server = await _server(project, step)
     form = await agent_tools.sign_in_form(server)
@@ -409,6 +410,7 @@ async def use_on_dagster_plus(project_id: str, step: str, request: KeepRequest) 
             raise HTTPException(status_code=400, detail="The sign-in was saved to Dagster+, but the job that renews it couldn't be added to this project.")
     if (server.attributes or {}).get("state_key") != key:
         await update_component_instance_attributes(server.id, UpdateComponentAttributesRequest(project_id=project.id, attributes={**(server.attributes or {}), "state_key": key}))
+        await branding.sign_in_changed(project_id)
     return {"deployment": request.deployment, "renewed": words}
 
 
@@ -608,6 +610,7 @@ class SaveRequest(BaseModel):
 async def save_connection(project_id: str, request: SaveRequest) -> dict[str, Any]:
     from .templates_registry import (BatchInstallItem, BatchInstallRequest, UpdateComponentAttributesRequest, install_components_batch,
                                      update_component_instance_attributes)
+    from . import branding
     project = _project(project_id)
     form = request.component_id if request.component_id in agent_tools.FORMS else None
     component_id = agent_tools.FORMS[form].get("component", agent_tools.GENERAL) if form else request.component_id
@@ -662,6 +665,8 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
         raise HTTPException(status_code=400, detail=str(e)) from e
     if current is not None:
         await update_component_instance_attributes(current.id, UpdateComponentAttributesRequest(project_id=project.id, attributes=settings))
+        if form in ("notion_sign_in", "google_drive_sign_in"):
+            await branding.sign_in_changed(project_id)
         return {"step": current.id, "connection": key, "can_test": not server and connections.ready_to_test(current, settings, folder)}
     settings.setdefault("resource_key", key)
     if not server:
@@ -684,5 +689,7 @@ async def save_connection(project_id: str, request: SaveRequest) -> dict[str, An
         else:
             env_file.write_bytes(before)
         raise HTTPException(status_code=400, detail=why)
+    if form in ("notion_sign_in", "google_drive_sign_in"):
+        await branding.sign_in_changed(project_id)
     made = next((c for c in _project(project_id).components if c.id == name), None)
     return {"step": name, "connection": key, "can_test": not server and made is not None and connections.ready_to_test(made, settings, folder)}

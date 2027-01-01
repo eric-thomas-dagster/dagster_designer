@@ -120,12 +120,19 @@ def use(job="done"):
     return asyncio.run(api.use_on_dagster_plus("p", "wiki", api.KeepRequest(sign_in=job, deployment="prod")))
 
 
-def test_the_server_reads_it_and_one_job_renews_it(project):
+def test_the_server_reads_it_and_one_job_renews_it(project, monkeypatch):
+    told = []
+
+    async def changed(project_id):
+        told.append(project_id)
+
+    monkeypatch.setattr("app.api.branding.sign_in_changed", changed)
     assert use() == {"deployment": "prod", "renewed": "every 6 hours"}
     use()  # signing in again renews the same one
     server, *renewers = project.components
     assert server.attributes == {"resource_key": "wiki", "state_key": "sales_wiki_sign_in"}
     assert [(r.id, r.attributes["state_key"], r.attributes["only_in_dagster_plus"]) for r in renewers] == [("renew_wiki_sign_in", "sales_wiki_sign_in", True)]
+    assert told == ["p"]  # a branding with files from there reads the same sign-in
 
 
 def test_nothing_changes_without_a_finished_sign_in(project):

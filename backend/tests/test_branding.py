@@ -189,3 +189,150 @@ def test_brandings_kept_for_other_projects(mine, tmp_path, monkeypatch):
     assert branding.read_saved("Mia's Shop, Ltd.x", tmp_path / "edge")[0] == edge and branding.kept_as(edge, mine) and not branding.kept_as({**edge, "letterhead_top": 2}, mine)
     with pytest.raises(branding.BrandingProblem):
         branding.newest(came_from)
+
+
+def test_following_a_repository_says_where_it_is():
+    assert branding.following({"url": "https://github.com/acme/brand.git", "branch": None, "folder": "brand", "commit": "x"}) == {"git_url": "https://github.com/acme/brand.git", "git_folder": "brand"}
+    for source, says in ((None, "doesn't come from"), ({"saved": "Work"}, "doesn't come from"), ({"url": "https://me:secret@github.com/acme/brand.git"}, "sign-in")):
+        with pytest.raises(branding.BrandingProblem, match=says) as e:
+            branding.following(source)
+        assert "secret" not in str(e.value)
+
+
+def test_following_can_be_turned_on_and_off_and_ends_with_another_branding(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import branding as api
+
+    folder = tmp_path / "branding"
+    folder.mkdir()
+    component = SimpleNamespace(id="branding", component_type=branding.TYPE, attributes={"resource_key": "branding", "accent_color": "#123456"})
+    branding.keep_source(folder, {"url": "https://github.com/acme/brand.git", "branch": "main", "folder": "", "commit": "x"}, component.attributes)
+
+    async def write(_project, _step, change, remove):
+        component.attributes = {**{k: v for k, v in component.attributes.items() if k not in remove}, **change}
+
+    async def read(_project):
+        return {}
+
+    monkeypatch.setattr(api, "_project", lambda _id: (SimpleNamespace(components=[component]), tmp_path))
+    monkeypatch.setattr(api, "_write", write)
+    monkeypatch.setattr(api, "read", read)
+    monkeypatch.setattr(branding, "folder_of", lambda *_: folder)
+    asyncio.run(api.follow("p", "branding", api.Follow(on=True)))
+    assert component.attributes["git_url"] == "https://github.com/acme/brand.git" and component.attributes["git_branch"] == "main"
+
+    def reader(source):
+        def bring(into):
+            into.mkdir()
+            return {"accent_color": "#654321"}, source
+        return bring
+    asyncio.run(api._bring("p", True, reader({"url": "https://github.com/acme/other.git", "branch": None, "folder": "", "commit": "y"}), "that"))
+    assert component.attributes["git_url"] == "https://github.com/acme/other.git" and "git_branch" not in component.attributes
+    asyncio.run(api._bring("p", True, reader({"saved": "Personal", "commit": "z"}), "Personal"))
+    assert component.attributes == {"resource_key": "branding", "accent_color": "#654321"}
+
+
+def test_links_only_for_files_that_are_used():
+    got = branding.usable({"logo_path": "branding/a.png", "file_links": {"branding/a.png": "https://x.example/a", "branding/b.png": "https://x.example/b", "branding/c.png": "file:///x"}}, {"a.png", "b.png", "c.png"})
+    assert got == {"logo_path": "branding/a.png", "file_links": {"branding/a.png": "https://x.example/a"}}
+    assert "file_links" not in branding.usable({"logo_path": "branding/a.png", "file_links": {"branding/a.png": "{{ env('X') }}"}}, {"a.png"})
+
+
+def test_the_newest_files_take_the_place_of_the_old(tmp_path):
+    attributes = {"logo_path": "branding/a.png", "pictures": {"sea": "branding/sea.jpg"}, "pptx_template_path": "branding/d.pptx", "file_links": {p: "https://x.example" for p in ("branding/a.png", "branding/sea.jpg", "branding/d.pptx")}}
+    for name, data in (("a.png", PNG), ("sea.jpg", b"\xff\xd8\xff"), ("d.pptx", ZIP)):
+        (tmp_path / name).write_bytes(data)
+    change, changed, failed = branding.put_newest(attributes, tmp_path, {"branding/a.png": b"\xff\xd8\xffnew", "branding/sea.jpg": b"\xff\xd8\xff", "branding/d.pptx": b"<html>"})
+    assert changed == ["a.jpg"] and [f["name"] for f in failed] == ["d.pptx"] and (tmp_path / "d.pptx").read_bytes() == ZIP
+    assert change == {"logo_path": "branding/a.jpg", "file_links": {"branding/a.jpg": "https://x.example", "branding/sea.jpg": "https://x.example", "branding/d.pptx": "https://x.example"}}
+
+
+def test_links_go_with_their_files_and_name_the_notion_key(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import branding as api
+    from app.api import templates_registry
+    from app.models.project import ComponentInstance
+
+    notion = "https://www.notion.so/" + "a" * 32
+    component = ComponentInstance(id="branding", component_type=branding.TYPE, label="", attributes={"resource_key": "branding"})
+    both = [component, ComponentInstance(id="notion", component_type="x.NotionResourceComponent", label="", attributes={"resource_key": "notion", "token_env_var": "TEAM_NOTION"})]
+    monkeypatch.setattr(api, "_project", lambda _id: (SimpleNamespace(components=both), tmp_path))
+    monkeypatch.setattr(api.project_service, "update_project", lambda *_a: None)
+
+    async def update(_step, request):
+        component.attributes = {**{k: v for k, v in component.attributes.items() if k not in request.remove}, **request.attributes}
+        return {"attributes": component.attributes}
+    monkeypatch.setattr(templates_registry, "update_component_instance_attributes", update)
+    asyncio.run(api._write("p", "branding", {"logo_path": "branding/a.png", "file_links": {"branding/a.png": notion, "branding/gone.png": notion}}, []))
+    assert component.attributes["file_links"] == {"branding/a.png": notion} and component.attributes["notion_token_env_var"] == "TEAM_NOTION"
+    both.append(ComponentInstance(id="me", component_type="x.NotionMcpServerComponent", label="", attributes={"oauth_dir": "~/a", "state_key": "kept"}))
+    asyncio.run(api.sign_in_changed("p"))
+    assert component.attributes["notion_oauth_dir"] == "~/a" and component.attributes["notion_state_key"] == "kept"
+    asyncio.run(api._write("p", "branding", {}, ["logo_path"]))
+    assert component.attributes == {"resource_key": "branding"}
+
+
+def _deck(pictures, shown):
+    import io
+    import zipfile
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in pictures.items():
+            z.writestr(f"ppt/media/{name}", data)
+        z.writestr("ppt/slides/_rels/slide1.xml.rels", f'<Relationships><Relationship Id="rId1" Target="../media/{shown}"/></Relationships>')
+    return out.getvalue()
+
+
+def test_a_deck_with_other_numbers_for_its_pictures_is_the_same_deck():
+    sea, hill = b"sea", b"hill"
+    first = _deck({"image1.png": sea, "image2.png": hill}, "image1.png")
+    assert branding._same(first, _deck({"image1.png": hill, "image2.png": sea}, "image2.png"))
+    assert not branding._same(first, _deck({"image1.png": sea, "image2.png": hill}, "image2.png"))  # the slide shows the other one
+    assert not branding._same(first, b"PK broken") and not branding._same(b"a", b"b")
+
+
+def test_changes_go_to_the_repository_only_for_those_who_want_that(shared, mine, tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import branding as api
+
+    other = tmp_path / "other"
+    other.mkdir()
+    settings = {"resource_key": "branding"}
+    people = {"a": (mine[0], dict(mine[1])), "b": (other, settings)}
+
+    def project(who):
+        folder, attributes = people[who]
+        return SimpleNamespace(components=[SimpleNamespace(id="branding", component_type=branding.TYPE, attributes=attributes)]), folder
+
+    async def write(who, _step, change, remove):
+        for k in remove:
+            people[who][1].pop(k)
+        people[who][1].update(change)
+
+    async def read(who):
+        return branding.source_of(people[who][0])
+
+    monkeypatch.setattr(api, "_project", project)
+    monkeypatch.setattr(api, "_write", write)
+    monkeypatch.setattr(api, "read", read)
+    monkeypatch.setattr(branding, "folder_of", lambda folder, _step: folder)
+    url = str(shared)
+    share = lambda who, replace=False: asyncio.run(api.share(who, "branding", api.Shared(url=url, replace=replace)))  # noqa: E731
+    assert share("a")["sends"] is True  # it is this project that shares it
+    bring = lambda replace=False: asyncio.run(api._bring("b", replace, lambda into: branding.read_shared(url, into), "that"))  # noqa: E731
+    assert not branding.sends(bring(True)) and people["b"][1]["accent_color"] == "#b4532a"
+    assert asyncio.run(api.send("b", "branding", api.Follow(on=True)))["sends"] is True
+    people["b"][1]["accent_color"] = "#112233"
+    assert asyncio.run(api.newer("b", "branding")) == {"newer": False, "changed_here": True}
+    assert share("b")["sends"] is True
+    people["a"][1]["footer"] = "Both changed"
+    with pytest.raises(HTTPException) as no:
+        share("a")
+    assert no.value.status_code == 409
+    assert share("a", replace=True)["sends"] is True
+    assert branding.sends(bring()) and people["b"][1]["footer"] == "Both changed"  # still wanted after taking the newest
+    asyncio.run(api.send("b", "branding", api.Follow(on=False)))
+    assert share("b")["sends"] is False  # saving once by hand doesn't turn it on again
