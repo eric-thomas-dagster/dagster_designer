@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, FileText, GitBranch, Loader2, Palette, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { brandingApi } from '@/services/api';
@@ -172,7 +172,9 @@ function Editor({ projectId, brand, state, onState }: { projectId: string; brand
   const [form, setForm] = useState<BrandSettings>(brand.settings);
   const [busy, setBusy] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
-  const [stamp, setStamp] = useState(0); // a file under the same name can be a new picture
+  const [changedAt, setChangedAt] = useState(0);
+  // A file under the same name can be a new picture: after a change here, or when another branding, a link or an update put it there.
+  const stamp = useMemo(() => Math.max(Date.now(), changedAt), [state, changedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const words = (s: BrandSettings) => JSON.stringify(Object.entries(withoutEmpty(s)).sort(([a], [b]) => a.localeCompare(b)));
   const saved = words(brand.settings), changed = words(form) !== saved;
   const files = JSON.stringify([brand.settings.logo_path, brand.files]);
@@ -189,7 +191,7 @@ function Editor({ projectId, brand, state, onState }: { projectId: string; brand
   const url = (path?: string) => (path ? `${brandingApi.fileUrl(projectId, brand.step, fileName(path))}?v=${stamp}` : undefined);
   const run = async (what: string, work: () => Promise<BrandingState>, done?: string) => {
     setBusy(what);
-    try { onState(await work()); setStamp(Date.now()); if (done) notify.success(done); } catch (e) { notify.error(said(e).message); } finally { setBusy(null); }
+    try { onState(await work()); setChangedAt(Date.now()); if (done) notify.success(done); } catch (e) { notify.error(said(e).message); } finally { setBusy(null); }
   };
   const add = (kind: BrandFileKind, file: File) => run(kind, () => brandingApi.addFile(projectId, brand.step, kind, file));
   const remove = (name: string) => run(name, () => brandingApi.removeFile(projectId, brand.step, name));
@@ -225,7 +227,7 @@ function Editor({ projectId, brand, state, onState }: { projectId: string; brand
               <div>
                 <div className="mb-1 text-xs font-medium text-gray-700">Logo</div>
                 <div className="flex flex-wrap items-center gap-3">
-                  {logo && <img src={logo} alt="Your logo" className="h-10 max-w-[10rem] rounded border border-gray-200 bg-white object-contain p-1" />}
+                  {logo && <img src={logo} alt="Your logo" className="h-10 max-w-[10rem] rounded border border-gray-200 object-contain p-1" style={{ background: '#fff' }} />}
                   <FilePicker kind="logo" label="Logo file" onPick={(f) => add('logo', f)} disabled={!!busy}>{spin('logo', <Upload className="h-4 w-4" />)}{form.logo_path ? 'Change' : 'Choose a picture'}</FilePicker>
                   {brand.settings.logo_path && <button type="button" className="text-xs text-gray-500 underline" disabled={!!busy} onClick={() => remove(fileName(brand.settings.logo_path))}>Remove</button>}
                 </div>

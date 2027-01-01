@@ -39,14 +39,17 @@ it('switches between kept brandings, asking before changes are lost', async () =
   const kept = [{ name: 'Personal', company_name: 'Me', accent_color: '#1f6f8b' }, { name: 'Work', company_name: 'Kiln', accent_color: '#b4532a' }];
   const on = (name: string, settings: object) => { const s: any = state(settings); s.brandings[0].source = { saved: name }; return { ...s, saved: kept }; };
   api.newer.mockResolvedValue({ newer: false, changed_here: false });
-  api.get.mockResolvedValue(on('Personal', { accent_color: '#1f6f8b' }));
+  api.get.mockResolvedValue(on('Personal', { accent_color: '#1f6f8b', logo_path: 'branding/logo.png' }));
   api.bringSaved.mockRejectedValueOnce({ response: { data: { detail: { code: 'changed_here', message: 'Not saved anywhere else yet.' } } } })
-    .mockResolvedValue(on('Work', { company_name: 'Kiln', accent_color: '#b4532a', footer: 'By hand' }));
+    .mockResolvedValue(on('Work', { company_name: 'Kiln', accent_color: '#b4532a', footer: 'By hand', logo_path: 'branding/logo.png' }));
   show();
+  const before = (await screen.findByAltText('Your logo') as HTMLImageElement).src;
   fireEvent.click(await screen.findByRole('button', { name: 'Work' }));
   fireEvent.click(await screen.findByText('Replace'));
   await waitFor(() => expect(api.bringSaved).toHaveBeenLastCalledWith('p', 'Work', true));
   await waitFor(() => expect((screen.getByLabelText('Company name') as HTMLInputElement).value).toBe('Kiln'));
+  // Both call their logo logo.png: the browser has to ask for it again.
+  expect((screen.getByAltText('Your logo') as HTMLImageElement).src).not.toBe(before);
   expect((screen.getByText('Save') as HTMLButtonElement).disabled).toBe(true);
 });
 
