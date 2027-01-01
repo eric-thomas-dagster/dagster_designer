@@ -342,7 +342,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
           {/* Coverage gaps -- assets with zero monitors. Bulk Auto
               Coverage entry point lives here. */}
           {!(currentProject as any)?.is_dagster_plus && (
-            <CoverageGapsSection monitors={monitors} />
+            <CoverageGapsSection monitors={monitors} onAdded={refresh} />
           )}
 
           {/* Filter bar */}
@@ -1019,7 +1019,7 @@ interface UncoveredAsset {
   has_schedule: boolean;
 }
 
-function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
+function CoverageGapsSection({ monitors, onAdded }: { monitors: Monitor[]; onAdded: () => void }) {
   const { currentProject } = useProjectStore();
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -1193,11 +1193,13 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
         <AutoCoverageModal
           assetKey={singleAssetKey}
           onClose={() => setSingleAssetKey(null)}
+          onAdded={onAdded}
         />
       )}
       {bulkOpen && (
         <BulkAutoCoverageModal
           assetKeys={Array.from(selected)}
+          onAdded={onAdded}
           onClose={() => {
             setBulkOpen(false);
             setSelected(new Set());
@@ -1214,7 +1216,7 @@ function CoverageGapsSection({ monitors }: { monitors: Monitor[] }) {
  * the whole batch through /coverage-apply-bulk. Same modal shape as the
  * single-asset version but with a per-asset accordion.
  */
-function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; onClose: () => void }) {
+function BulkAutoCoverageModal({ assetKeys, onClose, onAdded }: { assetKeys: string[]; onClose: () => void; onAdded: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
@@ -1295,7 +1297,9 @@ function BulkAutoCoverageModal({ assetKeys, onClose }: { assetKeys: string[]; on
       if (r.failed && r.failed.length > 0) {
         notify.error(`${r.failed.length} check${r.failed.length === 1 ? '' : 's'} failed to apply.`);
       }
+      if (r.applied > 0) await projectsApi.regenerateAssets(currentProject.id, false).catch(() => {});
       await loadProject(currentProject.id);
+      onAdded();
       onClose();
     } catch (e: any) {
       notify.error(e?.response?.data?.detail || e?.message || 'Apply failed.');

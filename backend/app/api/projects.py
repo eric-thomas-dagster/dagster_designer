@@ -1062,12 +1062,20 @@ async def get_asset_live_status(project_id: str):
             print(f"[local] {label} merge failed for {project.id}: {e}", flush=True)
 
     # Independent sources writing different fields -- run them side by side, not one after the other.
-    await asyncio.gather(_safe(_merge_local_asset_status, "asset status"), _safe(_merge_local_last_run_status, "last-run-status"))
+    async def _checks(p):
+        from ..services.local_check_results import apply_to_asset_nodes
+        await asyncio.to_thread(apply_to_asset_nodes, project_service._get_project_dir(p), p.graph.nodes if p.graph else [])
+
+    await asyncio.gather(_safe(_merge_local_asset_status, "asset status"), _safe(_merge_local_last_run_status, "last-run-status"), _safe(_checks, "check results"))
     statuses: dict[str, dict] = {}
     for node in (project.graph.nodes if project.graph else []):
         if node.node_kind != "asset":
             continue
         d = {k: node.data[k] for k in ("stale_status", "freshness_status", "last_run_status") if node.data.get(k)}
+        # The saved map only knows how a check went when the project was last read, not what a later run found.
+        checks = {c["name"]: {"last_status": c["last_status"], "last_run_at": c.get("last_run_at")} for c in node.data.get("checks") or [] if c.get("name") and c.get("last_status")}
+        if checks:
+            d["check_results"] = checks
         if d:
             statuses[node.data.get("asset_key") or node.id] = d
     return {"statuses": statuses}

@@ -7,7 +7,7 @@ vi.mock('@/services/api', () => ({
   projectsApi: { list: vi.fn(), get: vi.fn(), dependencyStatus: vi.fn(), getLiveStatus: vi.fn(), ensureDependencies: vi.fn(), update: vi.fn(), validate: vi.fn() },
 }));
 import api, { projectsApi } from '@/services/api';
-import { sayAbout, useProjectStore } from './useProject';
+import { onlyMoved, sayAbout, useProjectStore } from './useProject';
 
 const on = projectsApi as unknown as Record<string, ReturnType<typeof vi.fn>>;
 const project = (id: string, over: object = {}) => ({ id, name: id, components: [], graph: { nodes: [], edges: [] }, ...over }) as any;
@@ -113,4 +113,15 @@ describe('changes on the map', () => {
     await save();
     await vi.waitFor(() => expect(problem).toHaveBeenCalledWith(expect.anything(), { title: 'Your last change on the map was not saved' }));
   });
+});
+
+it('a check that failed since the project was read shows on the map', async () => {
+  const node = { id: 'a', node_kind: 'asset', position: { x: 0, y: 0 }, data: { asset_key: 'a', checks: [{ name: 'no_doubles', key: 'a:no_doubles', last_status: 'pass' }, { name: 'other' }] } };
+  useProjectStore.setState({ currentProject: { id: 'p', graph: { nodes: [node], edges: [] } } as any });
+  vi.spyOn(projectsApi, 'getLiveStatus').mockResolvedValue({ a: { check_results: { no_doubles: { last_status: 'fail', last_run_at: 'now' } } } });
+  await useProjectStore.getState().refreshLiveStatus('p');
+  const after = useProjectStore.getState().currentProject!.graph.nodes[0];
+  expect(after.data.checks).toEqual([{ name: 'no_doubles', key: 'a:no_doubles', last_status: 'fail', last_run_at: 'now' }, { name: 'other' }]);
+  expect(after.data).not.toHaveProperty('check_results');
+  expect(onlyMoved([node as any], [after])).toBe(true); // not a change to save
 });

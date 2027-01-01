@@ -2269,7 +2269,7 @@ function AutomationAddMenu({ onNew, onAttach }: {
  * are pre-checked; per-column null_ratio suggestions require explicit
  * opt-in so we don't over-alert on nullable-by-design columns.
  */
-export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onClose: () => void }) {
+export function AutoCoverageModal({ assetKey, onClose, onAdded }: { assetKey: string; onClose: () => void; onAdded?: () => void }) {
   const { currentProject, loadProject } = useProjectStore();
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
@@ -2350,9 +2350,12 @@ export function AutoCoverageModal({ assetKey, onClose }: { assetKey: string; onC
         notify.success(`Added ${r.applied} check${r.applied === 1 ? '' : 's'} to ${assetKey}.`);
       }
       if (r.failed && r.failed.length > 0) {
-        notify.error(`${r.failed.length} check${r.failed.length === 1 ? '' : 's'} couldn't be added: ${r.failed.map((f: any) => f.name).join(', ')}`);
+        notify.error(`${r.failed.length} check${r.failed.length === 1 ? '' : 's'} couldn't be added:\n${r.failed.map((f: any) => f.error || f.name).join('\n')}`);
       }
+      // The list of checks comes from the saved map, which doesn't know new files until the project is read again.
+      if (r.applied > 0) await projectsApi.regenerateAssets(currentProject.id, false).catch(() => {});
       await loadProject(currentProject.id);
+      onAdded?.();
       onClose();
     } catch (e: any) {
       notify.error(e?.response?.data?.detail || e?.message || "Couldn't add them.");

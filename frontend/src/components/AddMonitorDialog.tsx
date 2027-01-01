@@ -183,7 +183,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     ]).then(([dp, mon]) => {
       if (cancelled) return;
       setDbtProjects((dp as any).projects || []);
-      const s = new Set<string>((useProjectStore.getState().currentProject?.graph?.nodes ?? []).filter((n) => n.data?.node_kind === 'asset' && n.data?.asset_key).map((n) => String(n.data!.asset_key)));
+      const s = new Set<string>((useProjectStore.getState().currentProject?.graph?.nodes ?? []).filter((n) => (n.node_kind ?? n.data?.node_kind) === 'asset' && n.data?.asset_key).map((n) => String(n.data!.asset_key)));
       for (const m of ((mon as any).monitors || [])) for (const t of m.target_asset_keys) s.add(t);
       if (initialTargetAsset) s.add(initialTargetAsset);
       setAssets(Array.from(s).sort());
@@ -233,6 +233,13 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     setScheduleMode('none'); setScheduleCron('0 * * * *'); setScheduleInterval('60');
     setRunOnMaterialize(true);
   };
+
+  // A name that fits, so nobody has to think one up. It can still be changed, or emptied.
+  useEffect(() => {
+    const on = implementation === 'dbt_test' ? selectedDbtModel?.name : targetAsset;
+    if (step === 'review' && !name.trim() && on) setName(`${on}_${column}_${checkKind}`.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+/, ''));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
 
   const submit = async () => {
     if (!name.trim()) { notify.error('Name is required.'); setStep('review'); return; }
@@ -809,7 +816,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Name</label>
-                    <input value={name} onChange={(e) => setName(e.target.value)} placeholder="check_customers_freshness"
+                    <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" placeholder="check_customers_freshness"
                       className="w-full h-9 px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
                   </div>
                   <div>
