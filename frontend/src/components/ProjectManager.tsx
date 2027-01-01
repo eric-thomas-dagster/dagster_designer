@@ -1,3 +1,4 @@
+import { ago } from '@/lib/catalog';
 import { useState, useEffect, useRef } from 'react';
 import { requestTemplate } from '@/lib/templates';
 import { useEscape } from '@/hooks/useEscape';
@@ -66,6 +67,7 @@ export function ProjectManager() {
   const [showMigrationImportDialog, setShowMigrationImportDialog] = useState(false);
   const [showDagsterPlusDialog, setShowDagsterPlusDialog] = useState(false);
   const [showProjectsDialog, setShowProjectsDialog] = useState(false);
+  const [projectSearch, setProjectSearch] = useState('');
   const [projectsFilter, setProjectsFilter] = useState<'all' | 'cloud' | 'local'>('all');
   const [showCodePreview, setShowCodePreview] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -805,6 +807,7 @@ export function ProjectManager() {
   };
 
   const filteredProjects = projects.filter((p) => {
+    if (!p.name.toLowerCase().includes(projectSearch.trim().toLowerCase())) return false;
     if (projectsFilter === 'all') return true;
     const isCloud = !!(p as any).is_dagster_plus;
     return projectsFilter === 'cloud' ? isCloud : !isCloud;
@@ -1361,7 +1364,12 @@ export function ProjectManager() {
             </div>
 
             {projects.length > 0 && (
-              <div className="inline-flex items-center bg-gray-100 rounded-md p-0.5 mb-3">
+              <div className="mb-3 flex items-center gap-3">
+              {projects.length > 6 && (
+                <input autoFocus value={projectSearch} onChange={(e) => setProjectSearch(e.target.value)} aria-label="Search your projects" placeholder={`Search ${projects.length} projects`}
+                  className="min-w-0 flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm" />
+              )}
+              <div className="inline-flex flex-shrink-0 items-center bg-gray-100 rounded-md p-0.5">
                 {([
                   { value: 'all', label: 'All' },
                   { value: 'cloud', label: 'Dagster+' },
@@ -1377,6 +1385,7 @@ export function ProjectManager() {
                     {label}
                   </button>
                 ))}
+              </div>
               </div>
             )}
 
@@ -1411,19 +1420,20 @@ export function ProjectManager() {
               )}
               {projects.length > 0 && filteredProjects.length === 0 && (
                 <p className="text-center text-gray-500 py-8">
-                  No {projectsFilter === 'cloud' ? 'Dagster+' : 'local'} projects.
+                  {projectSearch.trim() ? `No project is called “${projectSearch.trim()}”.` : `No ${projectsFilter === 'cloud' ? 'Dagster+' : 'local'} projects.`}
                 </p>
               )}
 
               {filteredProjects.map((project) => (
                 <div
                   key={project.id}
-                  className="flex items-center gap-2 p-4 border border-gray-200 rounded-lg hover:border-blue-300 group"
+                  className="flex items-center gap-2 px-4 py-3 border border-gray-200 rounded-lg hover:border-blue-300 group"
                 >
                   <button
                     onClick={() => {
                       loadProject(project.id, { open: true });
                       setShowProjectsDialog(false);
+                      setProjectSearch('');
                     }}
                     className="flex-1 text-left"
                   >
@@ -1446,8 +1456,8 @@ export function ProjectManager() {
                         {project.description}
                       </div>
                     )}
-                    <div className="text-xs text-gray-400 mt-2">
-                      Updated: {new Date(project.updated_at).toLocaleDateString()}
+                    <div className="text-xs text-gray-500 mt-1">
+                      Changed {ago(Date.parse(project.updated_at) / 1000)}
                     </div>
                   </button>
                   {isTauri && !(project as any).is_dagster_plus && (

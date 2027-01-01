@@ -103,3 +103,30 @@ def test_suggested_checks_of_a_live_table_wait_as_a_draft(monkeypatch):
     done = asyncio.run(api.apply_auto_coverage("p", api.ApplyCoverageRequest(asset_key="orders", suggestions=offered)))
     assert (done.applied, done.drafts, done.failed) == (len(offered),) * 2 + ([],)
     assert len(kept) == 1 and kept[0].location_name == "shop" and kept[0].title == f"{len(offered)} checks on orders"
+
+
+def test_a_dbt_test_is_one_check_not_two(monkeypatch, tmp_path):
+    """Dagster lists a dbt test as a check of its asset, and dbt's own files list it again."""
+    import asyncio
+    import json
+    from types import SimpleNamespace as N
+
+    from app.api import projects as api
+    for name in ("shop", "ads"):
+        (tmp_path / name / "target").mkdir(parents=True)
+        (tmp_path / name / "dbt_project.yml").write_text(f"name: {name}\n")
+        tests = {f"test.{name}.{t}.1": {"resource_type": "test", "name": t, "package_name": name, "test_metadata": {"name": "not_null", "kwargs": {"column_name": "id"}},
+                                        "depends_on": {"nodes": [f"model.{name}.{m}"]}} for t, m in (("not_null_people_id", "people"), ("not_null_new_id", "new"))}
+        (tmp_path / name / "target" / "manifest.json").write_text(json.dumps({"nodes": tests}))
+    def asset(key, project, *checks):
+        return N(id=key, node_kind="asset", data={"asset_key": key, "component_id": project, "component_type": "x.Dbt", "checks": [{"name": c, "key": f"{key}:{c}"} for c in checks]})
+    nodes = [asset("people", "shop", "not_null_people_id", "my_own"), asset("ads/people", "ads", "not_null_people_id")]
+    project = N(id="p", is_dagster_plus=False, directory_name="p", graph=N(nodes=nodes), components=[])
+    monkeypatch.setattr(api.project_service, "get_project", lambda _: project)
+    monkeypatch.setattr(api.project_service, "_get_project_dir", lambda _: tmp_path)
+    monkeypatch.setattr(api.project_service, "get_project_root_module", lambda _: "p")
+    found = asyncio.run(api.list_monitors("p")).monitors
+    assert sorted((m.kind, m.label, m.target_asset_keys[0]) for m in found) == [
+        ("asset_check", "my_own", "people"),
+        ("dbt_test", "not_null.id", "ads/people"), ("dbt_test", "not_null.id", "model/ads/new"),
+        ("dbt_test", "not_null.id", "model/shop/new"), ("dbt_test", "not_null.id", "people")]

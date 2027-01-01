@@ -8179,6 +8179,7 @@ async def list_monitors(project_id: str):
         from ..services.monitor_history import snapshot_dbt_run_results
     except Exception:
         snapshot_dbt_run_results = None  # type: ignore
+    asset_keys = [str(n.data['asset_key']) for n in project.graph.nodes if n.node_kind == 'asset' and n.data.get('asset_key')]
     for dbt_proj in _find_dbt_projects(root):
         dbt_root = dbt_outside.folder_to_read(root, dbt_proj.relative_path)
         manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
@@ -8207,7 +8208,16 @@ async def list_monitors(project_id: str):
             # UI can join monitors ↔ assets when we display them.
             deps = (node.get('depends_on') or {}).get('nodes') or []
             targets = [d for d in deps if d.startswith(('model.', 'source.', 'seed.', 'snapshot.'))]
-            target_keys = [d.replace('.', '/') for d in targets]  # dot → slash so it matches Dagster asset_key shape
+            # Dagster lists the same test as a check of its asset. That is one check, not two: keep the
+            # test, which knows its kind, its column and what its last failure said, and take the asset's own key.
+            models = {d.rsplit('.', 1)[-1] for d in targets}
+            twins = [m for m in monitors if m.kind == 'asset_check' and m.label == node.get('name') and m.target_asset_keys and m.target_asset_keys[0].rsplit('/', 1)[-1] in models]
+            twin = next((m for m in twins if m.source_project in (dbt_proj.name, node.get('package_name'))), twins[0] if len(twins) == 1 else None)
+            if twin:
+                monitors.remove(twin)
+                target_keys = twin.target_asset_keys
+            else:
+                target_keys = [next((k for k in asset_keys if k.rsplit('/', 1)[-1] == d.rsplit('.', 1)[-1]), d.replace('.', '/')) for d in targets]
 
             rr = run_by_id.get(uid) or {}
             monitors.append(Monitor(
