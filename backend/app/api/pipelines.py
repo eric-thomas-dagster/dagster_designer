@@ -1002,14 +1002,16 @@ async def _run_job_launch_in_background(project_id: str, project_path: Path, job
             if start and end:
                 cmd.extend(["--partition-range", f"{start}...{end}"])
 
-        # Add config if provided
-        if request.config:
+        from ..services import quick_runs
+
+        config = await asyncio.to_thread(quick_runs.job_config, project_service.get_project(project_id), project_path, job_name, request.config)
+        if config:
             import yaml
             import tempfile
             # Write config to temporary YAML file
             config_file = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False, dir=str(project_path))
             config_file_path = config_file.name
-            yaml.dump(request.config, config_file)
+            yaml.dump(config, config_file)
             config_file.close()
             cmd.extend(["--config", config_file_path])
 

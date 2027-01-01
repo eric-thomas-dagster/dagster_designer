@@ -218,6 +218,8 @@ def _run(job: dict[str, Any], python: Path, folder: Path, request: dict[str, Any
             _kill(process)
             return
         job["state"] = "running"
+        # A path in the project as its step says it, which only Dagster fills in when it loads the step.
+        request = {**request, "attributes": json.loads(re.sub(r"\{\{\s*project_root\s*\}\}", lambda _: json.dumps(folder.absolute().as_posix())[1:-1], json.dumps(request["attributes"], default=str)))}
         clock = threading.Timer(job["longest"], lambda: _end(job, f"It took more than {int(job['longest'] // 60)} minutes, so it was stopped."))
         clock.daemon = True
         clock.start()

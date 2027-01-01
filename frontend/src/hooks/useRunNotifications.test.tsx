@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { notify } from '@/components/Notifications';
 import { agentsApi, runsApi } from '@/services/api';
+import { willTell } from '@/lib/runResult';
 import { useProjectStore } from './useProject';
 import { useRunNotifications } from './useRunNotifications';
 
@@ -42,4 +43,19 @@ it('says it carried on, and nothing about only looking', async () => {
   await finish('inbox_pending_approvals_job', []);
   expect(success).not.toHaveBeenCalled();
   expect(info).not.toHaveBeenCalled();
+});
+
+it('leaves it to the click that started a run to say how it went', async () => {
+  const error = vi.spyOn(notify, 'error').mockReturnValue('' as never);
+  willTell(['+inbox_replies']);
+  for (const status of ['SUCCESS', 'FAILURE']) {
+    query.mockResolvedValue({ runs: [run('__ASSET_JOB', 'STARTED')] });
+    renderHook(() => useRunNotifications());
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    query.mockResolvedValue({ runs: [{ ...run('__ASSET_JOB', status), end_time: now() }] });
+    await act(() => vi.advanceTimersByTimeAsync(15_100));
+    cleanup();
+  }
+  expect(success).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
 });

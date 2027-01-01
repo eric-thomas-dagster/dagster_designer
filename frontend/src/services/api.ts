@@ -7,7 +7,7 @@ import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
 import { openRun, openRunsList } from '@/lib/runLink';
-import { RUN_ENDED_EVENT } from '@/lib/runResult';
+import { RUN_ENDED_EVENT, willTell } from '@/lib/runResult';
 import type {
   GraphEdge,
   GraphNode,
@@ -373,6 +373,7 @@ export const projectsApi = {
       );
       return response.data;
     } finally {
+      willTell(assetKeys ?? []);
       finished();
       watcher.stop();
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(RUN_ENDED_EVENT));

@@ -540,8 +540,8 @@ function PreviewTable({
                 <div className="flex flex-col">
                   <span>{c}</span>
                   {statsExpanded && data.dtypes?.[c] && (
-                    <span className="text-[9px] text-gray-400 font-normal">
-                      {data.dtypes[c]}
+                    <span className="text-[9px] text-gray-400 font-normal" title={data.dtypes[c]}>
+                      {columnTypeWord(data.dtypes[c]) ?? data.dtypes[c]}
                     </span>
                   )}
                   {data.data && (statsExpanded ? (
@@ -596,3 +596,4 @@ function PreviewTable({
     </>
   );
 }
+import { columnTypeWord } from '@/lib/columnType';

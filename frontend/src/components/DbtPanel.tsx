@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useQuery } from '@tanstack/react-query';
 import { FileCode, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, TestTube2, Book, FileText, Search, Layers, GitCommit, GitCompare, Clock, Eye, DollarSign, X, Network, Filter, Share2, ExternalLink, Sparkles, Plus, Trash2, Sigma, Copy, Tags, ChevronDown, Map as MapIcon, Pencil, RefreshCw, ListOrdered, GitBranch } from 'lucide-react';
+import { columnTypeWord } from '@/lib/columnType';
 import { projectsApi } from '@/services/api';
 import { classifyStatus } from '@/lib/status';
 import { counts, lateAfter, MODEL_FILTERS, runsAlone, runWord, selectorWords, TEST_GROUPS, testAbout, testGroup, testWord, type ModelFilter, type TestGroup } from '@/lib/dbtPage';
@@ -2613,7 +2614,7 @@ function PreviewModal({
                       <th key={c} className="text-left px-3 py-2 font-medium text-gray-700 whitespace-nowrap">
                         <div>{c}</div>
                         {preview.dtypes[c] && (
-                          <div className="text-[10px] font-normal text-gray-400">{preview.dtypes[c]}</div>
+                          <div className="text-[10px] font-normal text-gray-400" title={preview.dtypes[c]}>{columnTypeWord(preview.dtypes[c]) ?? preview.dtypes[c]}</div>
                         )}
                       </th>
                     ))}

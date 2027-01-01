@@ -89,6 +89,30 @@ def share_a_duckdb(project: Any, keys: list[str]) -> bool:
     return len(steps) > 1
 
 
+def steps_of_job(project: Any, project_dir: Path, job: str) -> list[str]:
+    """The assets a job runs, as its step says. All of the project's when that can't be told, such as for a job written in Python."""
+    import yaml
+
+    every = [(n.data or {}).get("asset_key") or n.id for n in project.graph.nodes if n.node_kind == "asset"]
+    for f in (project_dir / "src").rglob("defs.yaml"):
+        try:
+            docs = list(yaml.safe_load_all(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        for doc in docs:
+            a = doc.get("attributes") if isinstance(doc, dict) else None
+            if isinstance(a, dict) and job in (a.get("job_name"), f"{a.get('schedule_name')}_job") and (keys := a.get("asset_keys") or a.get("asset_selection")):
+                return keys if isinstance(keys, list) and set(keys) <= set(every) else every
+    return every
+
+
+def job_config(project: Any, project_dir: Path, job: str, config: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A job's run config, with its steps one at a time where they share a DuckDB file, as for a run from the map."""
+    if (config or {}).get("execution") or not share_a_duckdb(project, steps_of_job(project, project_dir, job)) or has_own_executor(project_dir):
+        return config
+    return {**(config or {}), "execution": {"config": {"multiprocess": {"max_concurrent": 1}}}}
+
+
 def has_own_executor(project_dir: Path) -> bool:
     """A project that says how its steps run keeps that."""
     for f in (project_dir / "src").rglob("*"):

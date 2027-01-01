@@ -1,5 +1,6 @@
 import { FoldedPanel, HidePanel } from './SidePanel';
 import { CellValue } from './CellValue';
+import { columnTypeWord } from '@/lib/columnType';
 import { expectSteps } from '@/lib/stepEdits';
 import React, { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -2410,7 +2411,7 @@ export function DataPreviewModal({
                                     <span className="w-4 h-4 flex-shrink-0" title="Derived / aggregation output" />
                                   )}
                                   <span className="text-sm text-gray-700 flex-1 truncate" title={col}>{col}</span>
-                                  {dtype && <span className="text-[10px] text-gray-500">{dtype}</span>}
+                                  {dtype && <span className="text-[10px] text-gray-500" title={dtype}>{columnTypeWord(dtype) ?? dtype}</span>}
                                 </div>
                                 {displayData?.data && (
                                   <div className="pl-6">
@@ -4415,8 +4416,8 @@ export function DataPreviewModal({
                                   <span className="truncate">{col}</span>
                                   {/* Collapsed: fill bar + "text · 2 blank"; expanded: the full profile */}
                                   {statsExpanded && displayData.dtypes && displayData.dtypes[col] && (
-                                    <span className="text-[10px] text-gray-500 font-normal mt-0.5">
-                                      {displayData.dtypes[col]}
+                                    <span className="text-[10px] text-gray-500 font-normal mt-0.5" title={displayData.dtypes[col]}>
+                                      {columnTypeWord(displayData.dtypes[col]) ?? displayData.dtypes[col]}
                                     </span>
                                   )}
                                   {displayData.data && (statsExpanded ? (

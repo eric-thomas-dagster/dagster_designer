@@ -208,7 +208,7 @@ async def test_connection(project_id: str, step: str) -> dict[str, Any]:
     except connections.LookupProblem as e:
         return {"ok": False, "message": str(e)}
     names = [str(v.get("name")) for v in found["values"][:3]]
-    return {"ok": True, "message": f"It works. Found {found['found']} {found['what']}" + (f", such as {', '.join(names)}." if names else ".")}
+    return {"ok": True, "message": f"It works. Found {connections.counted(found['found'], found['what'])}" + (f", such as {', '.join(names)}." if names else ".")}
 
 
 @router.get("/{project_id}/agent-tools")
