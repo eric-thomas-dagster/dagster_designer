@@ -3021,6 +3021,11 @@ export interface MediaProbeResult {
 }
 
 /** One step of a pipeline component, for the editor's step picker. */
+export type MapIdea =
+  | { kind: 'unused'; component: string; step: string; index: number }
+  | { kind: 'twice'; component: string; step: string; index: number; what: string; places: Array<{ component: string; step: string; index: number }> }
+  | { kind: 'slow'; step: string; run_id: string; seconds: number; total: number };
+
 export interface PipelineRecipeStep {
   index: number;
   id: string;
@@ -3284,6 +3289,12 @@ export const assetsApi = {
   /** Have one step read through another of the project's connections. */
   useStepConnection: async (projectId: string, componentId: string, stepIndex: number, connection: string): Promise<Project> =>
     (await api.put<Project>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}/connection`, { stepIndex, connection })).data,
+
+  /** What could be simpler in a project, from its files and its last runs. */
+  mapIdeas: async (projectId: string): Promise<MapIdea[]> => (await api.get<{ ideas: MapIdea[] }>(`/assets/${projectId}/map-ideas`)).data.ideas,
+  /** Take out a step whose rows nothing uses. */
+  removeUnusedStep: async (projectId: string, componentId: string, step: string): Promise<Project> =>
+    (await api.delete<Project>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}/steps/${encodeURIComponent(step)}`)).data,
 
   /** Pipeline ops applied by the library's own code (in the project's Python): on an upstream asset, or on one step
    *  of a pipeline component (componentId + stepIndex), whose input is built the way a run builds it. */
