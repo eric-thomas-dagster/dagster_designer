@@ -59,6 +59,16 @@ export function counts(models: ModelLike[]) {
   };
 }
 
+/** A whole dbt project in one line: how much there is, and how it is doing. */
+export function howIsIt(models: ModelLike[]): { text: string; sign: 'good' | 'bad' | 'map' | 'none' } {
+  const c = counts(models), size = some(c.models, 'model');
+  if (!models.length) return { text: 'No models yet', sign: 'none' };
+  if (c.failed) return { text: `${size}, ${c.failed} failed`, sign: 'bad' };
+  if (models.every((m) => !m.asset_key)) return { text: `${size}, not on the map yet`, sign: 'map' };
+  const never = models.filter((m) => runsAlone(m) && !m.last_run_status).length;
+  return c.worked ? { text: never ? `${size}, ${never} not run yet` : c.skipped ? `${size}, ${c.skipped} skipped` : `${size}, all worked`, sign: never || c.skipped ? 'none' : 'good' } : { text: `${size}, not run yet`, sign: 'none' };
+}
+
 export type ModelFilter = 'all' | 'failed' | 'no-description' | 'no-tests';
 export const MODEL_FILTERS: Array<{ id: ModelFilter; label: string; has: (m: ModelLike) => boolean }> = [
   { id: 'all', label: 'All', has: () => true },

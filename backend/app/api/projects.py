@@ -3410,6 +3410,10 @@ class MaterializeRequest(BaseModel):
     only_these: bool = False  # Not also what they are made from and never ran
 
 
+def has_dbt(project: Any) -> bool:
+    return any("DbtProject" in (c.component_type or "") for c in project.components)
+
+
 class MaterializeResponse(BaseModel):
     """Response from materializing assets."""
     success: bool
@@ -3633,8 +3637,8 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
         if request.partition:
             cmd.extend(["--partition", request.partition])
 
-        # dg launch has no option for tags, so a small script around it adds them.
-        if request.tags:
+        # dg launch has no option for tags, nor for leaving the dbt projects alone during a run, so a small script around it does that.
+        if request.tags or has_dbt(project):
             cmd[:1] = [str(venv_python.absolute()), str(Path(__file__).parents[2] / "scripts" / "launch_with_tags.py")]
 
         print(f"[materialize] Running command: {' '.join(cmd)}")
@@ -6296,6 +6300,9 @@ def _load_dbt_artifact(path: Path) -> dict:
         if cached is not None and cached[0] == mtime:
             return cached[1]
         data = json.loads(path.read_text(encoding="utf-8"))
+        if path.name == "manifest.json":
+            from ..services.dbt_mesh import without_borrowed
+            data = without_borrowed(data)
         _dbt_artifact_cache[cache_key] = (mtime, data)
         return data
     except Exception:
@@ -6446,7 +6453,7 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
     # so that running a single model doesn't wipe out last-run status for
     # every other model in the panel.
     from ..services import dbt_on_dagster
-    as_assets = dbt_on_dagster.models_as_assets(manifest, project.graph.nodes)
+    as_assets = dbt_on_dagster.models_as_assets(manifest, project.graph.nodes, chosen.relative_path)
     made_by, used_by = dbt_on_dagster.around(manifest, as_assets, project.graph.nodes)
 
     # Build helper maps from the auxiliary artifacts. All optional —
@@ -6878,7 +6885,7 @@ async def dbt_docs_generate(project_id: str, request: ScaffoldDbtDocsRequest):
     try:
         r = await asyncio.to_thread(
             _sp.run, [dbt_bin, 'docs', 'generate', '--no-use-colors'],
-            cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+            cwd=str(dbt_root), env=await asyncio.to_thread(_proj_env, root, dbt_root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
         )
     except _sp.TimeoutExpired:
         raise HTTPException(status_code=504, detail="dbt docs generate timed out after 10 minutes")
@@ -11032,7 +11039,7 @@ async def dbt_model_preview(project_id: str, request: DbtModelPreviewRequest):
     from ..services.dbt_edit import dbt_env as _proj_env
     started = _time.time()
     try:
-        r = await asyncio.to_thread(_sp.run, cmd, cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+        r = await asyncio.to_thread(_sp.run, cmd, cwd=str(dbt_root), env=await asyncio.to_thread(_proj_env, root, dbt_root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     except _sp.TimeoutExpired:
         return DbtModelPreviewResponse(success=False, error="dbt show timed out after 3 minutes.", duration_ms=int((_time.time() - started) * 1000))
 
@@ -11377,7 +11384,7 @@ async def run_dbt_model(project_id: str, request: RunDbtModelRequest):
     cmd.append('--no-use-colors')
 
     from ..services.dbt_edit import dbt_env as _proj_env
-    env = _proj_env(root)
+    env = await asyncio.to_thread(_proj_env, root, dbt_root)
     started = _time.time()
     try:
         # Not in this loop: nothing else in Designer would answer until dbt is done.

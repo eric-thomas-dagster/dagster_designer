@@ -31,15 +31,63 @@ def _assets(nodes: Iterable[Any]) -> dict[str, dict]:
     return {n.data["asset_key"]: n.data for n in nodes if n.node_kind == "asset" and (n.data or {}).get("asset_key")}
 
 
-def models_as_assets(manifest: dict, nodes: Iterable[Any]) -> dict[str, str]:
-    """{unique id of a model, seed or snapshot: its asset key}, for those that are assets of this project."""
-    dbt = {k for k, d in _assets(nodes).items() if any("dbt" in str(x).lower() for x in d.get("kinds") or [])}
+_MADE = ("model", "seed", "snapshot")
+
+
+def key_rule(front: str, others: dict[str, str] | None = None, kind_first: bool = False) -> str:
+    """The asset keys of a dbt project, as its `translation` says it: `front` before every model. `others`: what the projects it takes models
+    from put before theirs, so the two meet. `kind_first`: after that comes models/, seeds/ or sources/. Sources get no `front`: two projects
+    that read the same table read the same asset."""
+    mine = repr(front)
+    if others:
+        mine = "{" + ", ".join(f"{k!r}: {v!r}" for k, v in others.items()) + "}.get(node['package_name'], " + mine + ")"
+    kind = "node['resource_type'] + 's/' + " if kind_first else ""
+    return "{{ ('' if node['resource_type'] == 'source' else " + mine + ") + " + kind + "spec.key.to_user_string() }}"
+
+
+def front_of(manifest: dict, nodes: Iterable[Any], rel: str) -> str:
+    """What a dbt project that is on the map already has in front of its asset keys."""
+    for uid, key in models_as_assets(manifest, nodes, rel).items():
+        plain = asset_key_of(manifest["nodes"][uid])
+        if key != plain and key.endswith("/" + plain):
+            return key.removesuffix(plain)
+    return ""
+
+
+def names_apart(name: str, manifest: dict, nodes: Iterable[Any], others: dict[str, str] | None = None) -> dict[str, str]:
+    """The `translation` for a dbt project that joins this one. Its models get a group of their own, unless dbt's files give them groups.
+    When something here has the name of one of its models already, which no Dagster project can load, they also get the dbt project's name
+    in front. Sources keep theirs: that is how they find the asset that loads them. `others`: see `key_rule`."""
+    made = [p for p in (manifest.get("nodes") or {}).values() if p.get("resource_type") in _MADE]
+    out: dict[str, str] = {}
+    clash = bool(set(_assets(nodes)) & {asset_key_of(p) for p in made})
+    if clash or any((others or {}).values()):
+        out["key"] = key_rule(f"{name}/" if clash else "", others)
+    grouped = any((p.get("config") or {}).get("group") or ((((p.get("config") or {}).get("meta") or p.get("meta") or {}).get("dagster")) or {}).get("group") for p in made)
+    if not grouped:
+        out["group_name"] = name
+    return out
+
+
+def _of_project(data: dict, rel: str) -> bool:
+    where = (data.get("component_attributes") or {}).get("project")
+    where = where.get("project_dir") if isinstance(where, dict) else where
+    return str(where or "").replace("\\", "/").rstrip("/").endswith("/" + rel.replace("\\", "/").strip("/"))
+
+
+def models_as_assets(manifest: dict, nodes: Iterable[Any], rel: str = "") -> dict[str, str]:
+    """{unique id of a model, seed or snapshot: its asset key}, for those that are assets of this project. `rel`: the folder of the dbt
+    project, to tell its models from the ones with the same name in another."""
+    made = {k: d for k, d in _assets(nodes).items() if any("dbt" in str(x).lower() for x in d.get("kinds") or [])}
+    own = {k for k, d in made.items() if rel and _of_project(d, rel)}
+    # A step that says which dbt project it is from, and it's another one, isn't ours.
+    dbt = own or {k for k, d in made.items() if not rel or not (d.get("component_attributes") or {}).get("project")}
     by_name: dict[str, list[str]] = {}
     for k in dbt:
         by_name.setdefault(k.split("/")[-1], []).append(k)
     out = {}
     for uid, props in (manifest.get("nodes") or {}).items():
-        if props.get("resource_type") not in ("model", "seed", "snapshot"):
+        if props.get("resource_type") not in _MADE:
             continue
         key = asset_key_of(props)
         # A project can name its assets its own way, for example with the schema in front.

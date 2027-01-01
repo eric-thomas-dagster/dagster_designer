@@ -3,7 +3,7 @@ import { leftOutNote, rangesOf, stepsForPart, stepsForParts } from '@/lib/partRu
 import { trackRun, useIsRunning } from '@/lib/runningAssets';
 import { deleteStep } from '@/lib/stepEdits';
 import { materializeFailure } from '@/lib/materializeError';
-import { stepAbout, stepTitle } from '@/lib/stepTitle';
+import { stepAbout, stepTitle, withoutSql } from '@/lib/stepTitle';
 import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { useQuery } from '@tanstack/react-query';
@@ -513,7 +513,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
         const overrides = (currentProject?.asset_field_overrides || {})[existingAssetKey];
         setEditableMetadata({
           // A text that comes with the component isn't about this step, and saving would have made it the person's own.
-          description: overrides?.description || (stepAbout(node.data) === (node.data.description || '') ? node.data.description : '') || '',
+          description: overrides?.description || (node.data.kinds?.includes('dbt') ? withoutSql(node.data.description || '') : stepAbout(node.data) === (node.data.description || '') ? node.data.description : '') || '',
           group_name: overrides?.group_name || node.data.group_name || '',
           owners: overrides?.owners || node.data.owners || [],
           tags: Object.entries(overrides?.tags || {}).map(([k, v]) => `${k}=${v}`).join(', '),

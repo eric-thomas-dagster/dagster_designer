@@ -83,3 +83,14 @@ def test_a_pipeline_whose_steps_are_assets_runs_in_one_process():
         assert quick_runs.steps_of_one_pipeline(p, [n.data["asset_key"] for n in p.graph.nodes]) == together
     p.components[0].attributes = {}
     assert not quick_runs.steps_of_one_pipeline(p, keys)
+
+
+def test_steps_that_share_a_duckdb_file_take_turns(tmp_path):
+    (tmp_path / "src").mkdir()
+    p = project([("a", "c"), ("b", "c")], "a", "b", "c")
+    for n in p.graph.nodes[:2]:
+        n.data["kinds"] = ["duckdb"]
+    assert quick_runs.in_one_process(p, tmp_path, ["a", "b", "c"], None) == {"execution": {"config": {"multiprocess": {"max_concurrent": 1}}}}
+    for n in p.graph.nodes[:2]:
+        n.data["component_id"] = "one_dbt_project"  # its models are one step
+    assert quick_runs.in_one_process(p, tmp_path, ["a", "b", "c"], None) is None

@@ -1580,7 +1580,11 @@ function App() {
     { value: 'resources', label: 'Resources', icon: Plug },
   ];
   // Simple mode regroups and relabels these (plain headings, advanced tabs behind a switch); tab ids never change.
-  const navGroups = buildNavGroups(navItems, { simple: simpleMode, showAdvanced });
+  const { data: dbtHere } = useQuery({
+    queryKey: ['dbt-projects', currentProject?.id, currentProject?.graph.nodes.length], queryFn: () => projectsApi.listDbtProjects(currentProject!.id), enabled: !!currentProject && !isCloudProject, staleTime: 60_000,
+  });
+  const hasDbt = !!dbtHere?.projects.length || !!currentProject?.graph.nodes.some((n) => (n.data.kinds as string[] | undefined)?.includes('dbt'));
+  const navGroups = buildNavGroups(navItems, { simple: simpleMode, showAdvanced, hasDbt });
   const visibleNavItems = navGroups.flatMap((g) => g.items);
   navRef.current = { all: navItems.map((n) => n.value), visible: visibleNavItems.map((n) => n.value) };
   const activeTabHidden = !!currentProject && navItems.some((n) => n.value === activeMainTab) && !visibleNavItems.some((n) => n.value === activeMainTab);

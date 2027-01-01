@@ -9,9 +9,10 @@ export const HOW: Record<string, string> = { view: 'View', table: 'Table', incre
 
 /** "source.shop.raw.orders" is the table `orders` of the source `raw`; "model.shop.orders" the model `orders`. */
 export function dbtName(uid: string, m?: DbtModelLike): { kind: string; title: string; detail: string } {
-  const [first, , ...rest] = uid.split('.');
+  const [first, from, ...rest] = uid.split('.');
   const kind = m?.resource_type || first;
   if (kind === 'source') return { kind, title: rest[rest.length - 1] ?? uid, detail: rest.length > 1 ? `Source ${rest[0]}` : 'Source' };
+  if (!m && from && (kind === 'model' || kind === 'snapshot')) return { kind, title: rest.join('.') || uid, detail: `From ${from}` }; // another dbt project's
   const tests = m?.tests?.length ?? 0;
   const what = kind === 'seed' ? 'Seed file' : kind === 'snapshot' ? 'Snapshot' : HOW[m?.materialization ?? ''] ?? (m?.materialization || 'Model');
   return { kind, title: rest.join('.') || uid, detail: what + (tests ? `, ${tests} ${tests === 1 ? 'test' : 'tests'}` : '') };

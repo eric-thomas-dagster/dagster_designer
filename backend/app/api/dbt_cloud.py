@@ -1,6 +1,7 @@
 """API endpoints for dbt Cloud integration."""
 
 import asyncio
+import re
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 from typing import List, Dict, Optional, Any
@@ -397,8 +398,27 @@ async def _setup_dbt_cloud_import(
             dbt_project_data["environments"],
             dbt_project_data["dbt_cloud_project"]
         )
+    if len(dbt_projects_to_setup) > 1:
+        try:
+            await asyncio.to_thread(_connect_dbt_projects, project_id, [f"dbt_projects/{d['proj_name']}" for d in dbt_projects_to_setup])
+        except Exception as e:
+            print(f"[ERROR] Could not connect the dbt projects to each other: {e}")
 
     print(f"[INFO] Background setup for dbt Cloud import complete!")
+
+
+def _connect_dbt_projects(project_id: str, relative_paths: List[str]) -> None:
+    """Once all are here: names of their own, as two models of one name can't both load, and the models they take from each other."""
+    project = project_service.get_project(project_id)
+    folder = project_service._get_project_dir(project)
+    there = [folder / r for r in relative_paths if (folder / r / "dbt_project.yml").exists()]
+    project_service._prepare_dbt_mesh(folder, there)
+    wanted = {"{{ project_root }}/" + r: r for r in relative_paths if folder / r in there}
+    for c in project.components:
+        rel = wanted.get(str(c.attributes.get("project")))
+        if rel:
+            c.attributes = {**c.attributes, **project_service._enriched_dbt_attributes(rel, folder, there)}
+    project_service.update_project(project_id, project)
 
 
 async def _clone_and_setup_dbt_project(
@@ -497,7 +517,7 @@ async def _clone_and_setup_dbt_project(
             relative_path = f"dbt_projects/{dbt_project_name}"
 
             # Create component
-            component_id = f"dbt_{dbt_project_name.replace('-', '_').replace(' ', '_').lower()}"
+            component_id = "dbt_" + re.sub(r"\W+", "_", dbt_project_name).strip("_").lower()
             component = {
                 "id": component_id,
                 "component_type": project_service._enriched_dbt_component_type(project_service.get_project_root_module(project)),

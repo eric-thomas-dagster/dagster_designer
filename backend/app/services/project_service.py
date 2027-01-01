@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import uuid
+import shutil
 import subprocess
 import toml
 import sys
@@ -528,6 +529,9 @@ class ProjectService:
                             self._install_enriched_dbt_project_component(project_dir)
                             component_module = self._enriched_dbt_component_type(full_module_name)
 
+                            several = [project_dir / repo_name / r for r in dbt_project_relative_paths]
+                            self._prepare_dbt_mesh(project_dir, several)
+
                             print(f"📦 Creating {len(dbt_project_relative_paths)} dbt components...")
                             for relative_path in dbt_project_relative_paths:
                                 component_path = repo_name / relative_path
@@ -539,7 +543,7 @@ class ProjectService:
                                     id=f"dbt-{uuid.uuid4().hex[:8]}",
                                     component_type=component_module,
                                     label=f"{component_name}",
-                                    attributes=self._enriched_dbt_attributes(component_path),
+                                    attributes=self._enriched_dbt_attributes(component_path, project_dir, several),
                                     is_asset_factory=True,
                                 )
                                 project.components.append(dbt_component)
@@ -592,6 +596,9 @@ class ProjectService:
                             self._install_enriched_dbt_project_component(project_dir)
                             component_module = self._enriched_dbt_component_type(full_module_name)
 
+                            several = [project_dir / repo_name / p.relative_to(analyze_dir) for p in dbt_projects]
+                            self._prepare_dbt_mesh(project_dir, several)
+
                             for dbt_project_path in dbt_projects:
                                 # Calculate relative path from the target_dir
                                 relative_path = dbt_project_path.relative_to(analyze_dir)
@@ -604,7 +611,7 @@ class ProjectService:
                                     id=f"dbt-{uuid.uuid4().hex[:8]}",
                                     component_type=component_module,
                                     label=f"{component_name}",
-                                    attributes=self._enriched_dbt_attributes(component_path),
+                                    attributes=self._enriched_dbt_attributes(component_path, project_dir, several),
                                     is_asset_factory=True,
                                 )
                                 project.components.append(dbt_component)
@@ -2824,8 +2831,37 @@ class ProjectService:
         """
         return f"{full_module_name}.components.enriched_dbt_project.EnrichedDbtProjectComponent"
 
-    def _enriched_dbt_attributes(self, relative_project_path) -> dict:
-        """Standard attributes for a new EnrichedDbtProjectComponent instance."""
+    def _prepare_dbt_mesh(self, project_dir: Path, dbt_roots: list[Path]) -> None:
+        """dbt-loom, when one of the dbt projects uses another's models."""
+        from . import dbt_mesh
+
+        if any(dbt_mesh.uses(project_dir, d)[0] for d in dbt_roots):
+            wrong = self.add_dbt_loom(project_dir)
+            if wrong:
+                print(f"[dbt] dbt-loom could not be installed: {wrong}", flush=True)
+
+    def _enriched_dbt_attributes(self, relative_project_path, project_dir: Path | None = None, several: list[Path] | None = None) -> dict:
+        """Standard attributes for a new EnrichedDbtProjectComponent instance. `several`: the dbt projects that come in together. Each gets
+        its own name in front of its models and a group, as two models of the same name can't both load, and learns whose models it uses."""
+        out = self._enriched_dbt_attributes_alone(relative_project_path)
+        if not several or len(several) < 2 or not project_dir:
+            return out
+        from . import dbt_mesh
+        from .dbt_on_dagster import key_rule
+
+        me = project_dir / relative_project_path
+        own, others = dbt_mesh.name_of(me), [o for o in dbt_mesh.uses(project_dir, me)[0]]
+        folders = dbt_mesh.here(project_dir)
+        out["translation"] = {"key": key_rule(f"{own}/", {o: f"{o}/" for o in others}, kind_first=True), "group_name": self._dbt_group(own)}
+        if others:
+            out["upstream_projects"] = [{"name": o, "project_dir": "{{ project_root }}/" + folders[o].relative_to(project_dir).as_posix()} for o in others]
+        return out
+
+    @staticmethod
+    def _dbt_group(name: str) -> str:
+        return "{{ spec.group_name or '" + (re.sub(r"\W+", "_", name).strip("_") or "dbt") + "' }}"
+
+    def _enriched_dbt_attributes_alone(self, relative_project_path) -> dict:
         return {
             # The base DbtProjectComponent resolves a bare relative `project`
             # path against the component's OWN directory
@@ -2851,8 +2887,17 @@ class ProjectService:
             # using the real component's own native translation hook --
             # no custom Python needed. Verified live to produce
             # byte-identical asset keys to the old translator.
-            "translation": {"key_prefix": "{{ node['resource_type'] }}s"},
+            # A group of its own, so the models don't all sit under "default". Groups that dbt's own files give stay.
+            "translation": {"key_prefix": "{{ node['resource_type'] }}s", "group_name": self._dbt_group(Path(str(relative_project_path).replace("\\", "/")).name)},
         }
+
+    def add_dbt_loom(self, project_dir: Path) -> str | None:
+        """dbt-loom, for a dbt project that uses another one's models. What went wrong, when it did."""
+        if any((project_dir / ".venv").glob("[Ll]ib/**/site-packages/dbt_loom*")):
+            return None
+        r = subprocess.run([find_uv_binary("uv"), "add", "dbt-loom"], cwd=str(project_dir), env=env_with_bundled_uv_on_path(project_subprocess_env(project_dir)),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        return "\n".join((r.stderr or r.stdout or "").strip().splitlines()[-8:]) if r.returncode else None
 
     def _install_enriched_dbt_project_component(self, project_dir: Path) -> None:
         """Install the Enriched dbt Project community component's Python
@@ -2866,6 +2911,8 @@ class ProjectService:
         always hit (see install_component_via_cli's own comment for when
         --refresh is actually needed).
         """
+        # It also adds an example, for a dbt project that doesn't exist: with it here, nothing loads.
+        examples = set(project_dir.glob("src/*/defs/enriched_dbt_project"))
         cmd = [
             find_uv_binary("uvx"),
             "--from", "dagster-community-components-cli",
@@ -2886,6 +2933,9 @@ class ProjectService:
         if result.returncode != 0:
             tail = (result.stderr or result.stdout or "").strip().splitlines()[-10:]
             raise Exception("Failed to install enriched_dbt_project component:\n" + "\n".join(tail))
+        for example in project_dir.glob("src/*/defs/enriched_dbt_project"):
+            if example not in examples:
+                shutil.rmtree(example)
 
     def _copy_component_classes_to_project(self, project: Project):
         """Copy dagster_designer_components to the project so they can be imported."""

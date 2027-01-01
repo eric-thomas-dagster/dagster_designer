@@ -36,6 +36,30 @@ def test_a_renamed_asset_is_found_when_only_one_can_be_meant():
     assert "model.shop.orders" not in dbt_on_dagster.models_as_assets(MANIFEST, [asset("x/orders", ["dbt"]), asset("y/orders", ["dbt"])])
 
 
+def test_a_second_dbt_project_gets_names_and_a_group_of_its_own():
+    first = asset("orders", ["dbt"], component_attributes={"project": "{{ project_root }}/shop"})
+    assert dbt_on_dagster.names_apart("marketing", MANIFEST, []) == {"group_name": "marketing"}
+    both = dbt_on_dagster.names_apart("marketing", MANIFEST, [first])
+    assert both["group_name"] == "marketing" and "'marketing/'" in both["key"]
+    own_groups = {"nodes": {"model.x.a": {"resource_type": "model", "name": "a", "config": {"meta": {"dagster": {"group": "finance"}}}}}}
+    assert dbt_on_dagster.names_apart("marketing", own_groups, []) == {}
+
+
+def test_a_model_is_matched_to_the_step_of_its_own_dbt_project():
+    nodes = [asset("orders", ["dbt"], component_attributes={"project": "{{ project_root }}/shop"}), asset("marketing/orders", ["dbt"], component_attributes={"project": "{{ project_root }}/marketing"})]
+    assert dbt_on_dagster.models_as_assets(MANIFEST, nodes, "shop")["model.shop.orders"] == "orders"
+    assert dbt_on_dagster.models_as_assets(MANIFEST, nodes, "marketing")["model.shop.orders"] == "marketing/orders"
+    assert dbt_on_dagster.models_as_assets(MANIFEST, nodes[:1], "marketing") == {}  # not on the map yet
+
+
+def test_a_model_is_credited_to_the_dbt_project_its_sql_is_in():
+    from app.services.asset_introspection_service import dbt_project_made as made
+    copy = "src/p/defs/.local_defs_state/DbtProjectComponent__shop_models__/project/models/marts/orders.sql"
+    assert made(copy, "{{ project_root }}/shop_models") and made(copy, "/home/me/p/shop_models") and made(copy, {"project_dir": "{{ project_root }}/dbt/shop_models"})
+    assert not made(copy, "{{ project_root }}/marketing_models") and not made(copy, None) and not made("", "shop_models")
+    assert made("shop_models/models/orders.sql", "{{ project_root }}/shop_models") and not made("shop_models/models/orders.sql", "{{ project_root }}/models_of_ours")
+
+
 def test_what_comes_before_and_after_dbt():
     nodes = [asset("orders", ["dbt"]), asset("app/raw_orders"), asset("report", deps=["orders"]), asset("other", deps=["report"])]
     before, after = dbt_on_dagster.around(MANIFEST, {"model.shop.orders": "orders"}, nodes)

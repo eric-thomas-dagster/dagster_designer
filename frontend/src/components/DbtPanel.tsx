@@ -23,6 +23,7 @@ import { SqlDiffDialog } from './SqlDiffDialog';
 import { DbtLineageView, LENS_OPTIONS, type Lens } from './DbtLineageView';
 import { DbtColumnLineageOverlay } from './DbtColumnLineageOverlay';
 import { AddDbtProjectDialog } from './AddDbtProjectDialog';
+import { DbtProjectCards, useDbtProjects } from './DbtProjectCards';
 import { AddDbtSelectorDialog } from './AddDbtSelectorDialog';
 import { PostProcessingRulesDialog } from './PostProcessingRulesDialog';
 import { AddDbtExposureDialog } from './AddDbtExposureDialog';
@@ -155,6 +156,14 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
     return () => window.removeEventListener(RUN_ENDED_EVENT, again);
   }, [refresh]);
 
+  const everyDbt = useDbtProjects(currentProject?.id, dbtProjects);
+  const lastPicked = `designer:dbt-project:${currentProject?.id}`;
+  const pickDbt = (relativePath: string) => {
+    setSelectedDbtPath(relativePath);
+    setSelectedUniqueId(null);
+    try { localStorage.setItem(lastPicked, relativePath); } catch { /* only forgets which one was open */ }
+  };
+
   // Populate the path picker's default once, from the first successful
   // fetch (mirrors what the old inline refresh() did after each call).
   useEffect(() => {
@@ -172,9 +181,10 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
     projectsApi.listDbtProjects(currentProject.id).then((r) => {
       if (cancelled) return;
       setDbtProjects(r.projects);
-      if (r.projects.length > 0 && !selectedDbtPath) {
-        setSelectedDbtPath(r.projects[0].relative_path);
-      }
+      let last: string | null = null;
+      try { last = localStorage.getItem(lastPicked); } catch { /* the first one, then */ }
+      if (r.projects.some((p) => p.relative_path === last)) setSelectedDbtPath(last!);
+      else if (r.projects.length > 0 && !selectedDbtPath) setSelectedDbtPath(r.projects[0].relative_path);
     }).catch(() => {});
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -514,6 +524,8 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
   // Otherwise they run with dbt alone: no history, no schedule, no alert.
   const offMap = !isCloudProject && !!data?.models.length && data.models.every((m) => !m.asset_key);
   const runnable = filtered.filter(runsAlone);
+  const q = search.trim().toLowerCase();
+  const elsewhere = q ? everyDbt.filter((p) => p.relative_path !== selectedDbtPath).map((p) => ({ p, hits: (p.models ?? []).filter((m) => m.name.toLowerCase().includes(q)) })).filter((e) => e.hits.length) : [];
 
   const more = MORE.find((t) => t.v === view);
 
@@ -543,30 +555,21 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
         />
       )}
 
+      {dbtProjects.length > 1 && (
+        <DbtProjectCards projects={everyDbt} picked={selectedDbtPath} onPick={pickDbt} onAdd={isCloudProject ? undefined : () => setShowAddDbtProject(true)} />
+      )}
+
       {/* Slim header ribbon — matches the asset graph: no giant title
           (the sidebar tells you the page), just the multi-dbt-project
           picker (when applicable) and the action buttons. */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          {dbtProjects.length > 1 ? (
-            <select
-              value={selectedDbtPath}
-              onChange={(e) => setSelectedDbtPath(e.target.value)}
-              className="text-xs font-mono border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-              title="Which dbt project to look at"
-            >
-              {dbtProjects.map((p) => (
-                <option key={p.relative_path} value={p.relative_path}>
-                  {p.name}{p.is_git_repo ? ' · git' : ''}
-                </option>
-              ))}
-            </select>
-          ) : data?.project_name ? (
+          {dbtProjects.length > 1 ? null : data?.project_name ? (
             <span className="text-xs font-mono text-gray-500 truncate" title={data.project_name}>
               {data.project_name}
             </span>
           ) : null}
-          {!isCloudProject && (
+          {!isCloudProject && dbtProjects.length < 2 && (
             <button
               onClick={() => setShowAddDbtProject(true)}
               className="inline-flex items-center gap-1 px-2 py-1 text-xs text-gray-600 border border-gray-200 rounded hover:bg-gray-50"
@@ -792,6 +795,15 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                   </button>
                 )}
               </div>
+              {elsewhere.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-100 px-4 py-2 text-xs text-gray-600">
+                  {elsewhere.map(({ p, hits }) => (
+                    <button key={p.relative_path} type="button" onClick={() => pickDbt(p.relative_path)} className="text-blue-600 hover:underline">
+                      {hits.length === 1 ? hits[0].name : `${hits.length} more`} in {p.name}
+                    </button>
+                  ))}
+                </div>
+              )}
               {filtered.length === 0 ? (
                 <div className="p-8 text-center">
                   <FileCode className="w-8 h-8 text-gray-300 mx-auto mb-3" />
@@ -1546,7 +1558,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
           try {
             const r = await projectsApi.listDbtProjects(currentProject.id);
             setDbtProjects(r.projects);
-            setSelectedDbtPath(relativePath);
+            pickDbt(relativePath);
           } catch {}
         }}
       />
