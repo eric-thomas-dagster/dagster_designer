@@ -54,9 +54,16 @@ class Source:
 
 
 _LIBRARY = ("dagster-community-components>=0.10.319", "pandas", "duckdb")
+# The job and its schedule are components too, so an import that needs no code has none.
+_JOBS = (
+    " The job is an `asset_job` component named after the original, and each schedule a `cron_schedule` component with that `existing_job_name`, "
+    "stopped. Write them in Python only for a setting those components lack. Give the job its assets with `asset_selection` if the component's "
+    "schema has that field, else with `asset_keys`. Run tags such as `dagster/max_runtime` go in its `tags`. The header that accounts for every "
+    "object stays a docstring in `__init__.py`."
+)
 # Alteryx: a workflow is rows going through tools.
 _ONE_PIPELINE = (
-    "So write each job as the skill's pipeline component. Python is for a tool no step covers, as a `call_python` step for that tool alone."
+    "So write each job as the skill's pipeline component. Python is for a tool no step covers, as a `call_python` step for that tool alone." + _JOBS
 )
 # Every connection is filled in once, and Designer lists it under Connections.
 _CONNECTIONS = (
@@ -66,7 +73,7 @@ _CONNECTIONS = (
 # Azure and SSIS: a pipeline or package is a list of activities or tasks, and some of them are data flows.
 _ACTIVITIES = (
     "So write each job as components. {whole}. A single copy, load or SQL statement with no such link is the component the skill names for it. "
-    "Python is for what no component or step covers, as a `call_python` step for that {part} alone." + _CONNECTIONS
+    "Python is for what no component or step covers, as a `call_python` step for that {part} alone." + _JOBS + _CONNECTIONS
 )
 _ADF_SHAPE = _ACTIVITIES.format(part="activity", whole=(
     "A data flow is the skill's pipeline component, with a step for each transformation. A pipeline whose activities pass values, branch, "
@@ -80,7 +87,7 @@ _SNAPLOGIC_SHAPE = (
     "components\" of the skill's mapping page. Read CSV values as text, as SnapLogic does, and translate each expression to SQL with the same "
     "null and type rules; what can't be the same goes in the decision record. A snap no step covers is a `call_python` step for that snap "
     "alone. Only a pipeline whose documents are nested or mix types in a field is Python with the helper module, and the summary says which "
-    "ones are." + _CONNECTIONS
+    "ones are." + _JOBS + _CONNECTIONS
 )
 
 # A DAG makes tables and files, or only runs tasks. Both have components Designer can draw and open.
