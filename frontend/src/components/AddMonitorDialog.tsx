@@ -243,7 +243,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     return () => { cancelled = true; };
   }, [open, projectId]);
 
-  const { data: dagsterColumns } = useQuery({
+  const { data: dagsterColumns, isFetching: lookingUp } = useQuery({
     queryKey: ['asset-columns', projectId, targetAsset], queryFn: () => projectsApi.assetColumns(projectId, targetAsset),
     enabled: open && implementation === 'enhanced_check' && !!targetAsset && !knownSchemas[targetAsset], staleTime: 60_000, retry: false,
   });
@@ -629,7 +629,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                       </select>
                     ) : (
                       <div className="space-y-1">
-                        <input value={column} onChange={(e) => setColumn(e.target.value)} aria-label="Column" placeholder="Type the name of the column"
+                        <input value={column} onChange={(e) => setColumn(e.target.value)} aria-label="Column" placeholder={lookingUp ? 'Looking up its columns…' : 'Type the name of the column'}
                           className="w-full h-9 px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
                         {/* Only offered for enhanced checks against a real,
                             already-picked asset -- dbt_test's own column
@@ -811,11 +811,11 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                       <option value="warn">It only warns</option>
                     </select>
                   </div>
-                  <div className="col-span-2">
+                  {implementation === 'dbt_test' && <div className="col-span-2">
                     <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Description (optional)</label>
                     <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this monitor protects against"
                       className="w-full h-9 px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                  </div>
+                  </div>}
                 </div>
                 {implementation !== 'dbt_test' && (
                   <div>

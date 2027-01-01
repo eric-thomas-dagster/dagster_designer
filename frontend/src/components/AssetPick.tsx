@@ -22,7 +22,7 @@ export function AssetPick({ assets, value, onChange, label = 'Table or file' }: 
         <input value={query} onChange={(e) => setQuery(e.target.value)} aria-label={`Search: ${label}`} placeholder={`Search ${assets.length} by name`}
           className="w-full rounded-md border border-gray-300 py-2 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40" />
       </div>
-      <div role="listbox" aria-label={label} className="max-h-64 overflow-auto rounded-md border border-gray-200">
+      <div role="listbox" aria-label={label} className="h-64 overflow-auto rounded-md border border-gray-200">
         {!shown.length && <div className="p-3 text-xs text-gray-600">{assets.length ? `Nothing matches "${query}".` : 'Nothing in this project yet.'}</div>}
         {shown.map((a) => (
           <button key={a.key} type="button" role="option" aria-label={a.key} aria-selected={a.key === value} onClick={() => onChange(a.key)}
