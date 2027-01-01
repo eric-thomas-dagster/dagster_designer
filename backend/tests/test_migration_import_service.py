@@ -73,6 +73,7 @@ def test_prompt_for_an_existing_project_merges_into_it():
     p = svc.build_prompt(s, target="existing", input_path=Path("/w/export"), out=Path("/w/project"), pkg="mine",
                          project_dir=Path("/projects/mine"))
     assert "existing Dagster project at /projects/mine" in p
+    assert "depends on that table by the key it has there" in p and "take the stand-in out there" in p  # jobs imported one after the other connect
 
 
 def test_cli_args_permissions():
@@ -260,7 +261,7 @@ def test_airflow_becomes_components_that_wait_and_keep_their_days():
     s = svc.get_source("airflow")
     p = svc.build_prompt(s, target="new", input_path=Path("/w/x"), out=Path("/w/p"), pkg="sales", prepared=True)
     assert s.shape in p and "component library isn't installed" not in p and "{" not in p
-    for piece in ("task_graph_job", "outlets_as_assets", "partition_*", "asset_to_job_trigger_sensor", "Never turn a wait into a later time"):
+    for piece in ("task_graph_job", "outlets_as_assets", "partition_*", "asset_to_job_trigger_sensor", "keeps that schedule", "`wait_until_asset`", "outside_tables_", "Never turn a wait into a later time"):
         assert piece in p
 
 
