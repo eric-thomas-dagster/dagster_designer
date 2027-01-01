@@ -8,7 +8,7 @@ vi.mock('@/services/api', async (original) => ({ ...(await original<object>()), 
 vi.mock('@/hooks/useProject', () => ({ useProjectStore: () => ({ currentProject: { id: 'p', updated_at: '1' }, loadProject: vi.fn() }) }));
 import { BrandingPage } from './BrandingPage';
 
-const state = (settings: object | null) => ({ ready: true, needs: '0.10.351', steps: [], brandings: settings ? [{ step: 'branding', key: 'branding', settings, files: [], fonts: { 'Kiln.ttf': 'Kiln' }, source: null }] : [] });
+const state = (settings: object | null) => ({ ready: true, needs: '0.10.352', steps: [], brandings: settings ? [{ step: 'branding', key: 'branding', settings, files: [], fonts: { 'Kiln.ttf': 'Kiln' }, source: null }] : [] });
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BrandingPage /></QueryClientProvider>);
 beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
@@ -95,4 +95,16 @@ it('keeps files from Notion up to date, and lets one go', async () => {
   fireEvent.click(screen.getByLabelText('Stop updating deck.pptx'));
   await waitFor(() => expect(api.letGo).toHaveBeenCalledWith('p', 'branding', 'deck.pptx'));
   await waitFor(() => expect(screen.queryByText('deck.pptx')).toBeNull());
+});
+
+it('offers the sign-ins a Notion page needs', async () => {
+  api.get.mockResolvedValue(state({ company_name: 'Kiln' }));
+  api.look.mockRejectedValueOnce({ response: { data: { detail: { code: 'notion', message: 'To read a Notion page, connect this project to Notion.' } } } });
+  show();
+  fireEvent.change(await screen.findByLabelText('Link'), { target: { value: 'https://notion.so/x' } });
+  fireEvent.click(screen.getByText("See what's there"));
+  expect(await screen.findByText('Sign in with Notion')).toBeTruthy();
+  api.look.mockResolvedValueOnce({ look: 'x', items: [], skipped: [{ name: 'Deck', url: 'https://docs.google.com/presentation/d/x', why: 'No access' }], more: false, signed_in: false });
+  fireEvent.click(screen.getByText("See what's there"));
+  expect(await screen.findByText('Sign in to Google Drive')).toBeTruthy();
 });

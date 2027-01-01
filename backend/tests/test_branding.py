@@ -257,7 +257,8 @@ def test_links_go_with_their_files_and_name_the_notion_key(tmp_path, monkeypatch
 
     notion = "https://www.notion.so/" + "a" * 32
     component = ComponentInstance(id="branding", component_type=branding.TYPE, label="", attributes={"resource_key": "branding"})
-    monkeypatch.setattr(api, "_project", lambda _id: (SimpleNamespace(components=[component, ComponentInstance(id="notion", component_type="x.NotionResourceComponent", label="", attributes={"resource_key": "notion", "token_env_var": "TEAM_NOTION"})]), tmp_path))
+    both = [component, ComponentInstance(id="notion", component_type="x.NotionResourceComponent", label="", attributes={"resource_key": "notion", "token_env_var": "TEAM_NOTION"})]
+    monkeypatch.setattr(api, "_project", lambda _id: (SimpleNamespace(components=both), tmp_path))
     monkeypatch.setattr(api.project_service, "update_project", lambda *_a: None)
 
     async def update(_step, request):
@@ -266,5 +267,8 @@ def test_links_go_with_their_files_and_name_the_notion_key(tmp_path, monkeypatch
     monkeypatch.setattr(templates_registry, "update_component_instance_attributes", update)
     asyncio.run(api._write("p", "branding", {"logo_path": "branding/a.png", "file_links": {"branding/a.png": notion, "branding/gone.png": notion}}, []))
     assert component.attributes["file_links"] == {"branding/a.png": notion} and component.attributes["notion_token_env_var"] == "TEAM_NOTION"
+    both.append(ComponentInstance(id="me", component_type="x.NotionMcpServerComponent", label="", attributes={"oauth_dir": "~/a", "state_key": "kept"}))
+    asyncio.run(api.sign_in_changed("p"))
+    assert component.attributes["notion_oauth_dir"] == "~/a" and component.attributes["notion_state_key"] == "kept"
     asyncio.run(api._write("p", "branding", {}, ["logo_path"]))
     assert component.attributes == {"resource_key": "branding"}

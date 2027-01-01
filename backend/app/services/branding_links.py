@@ -1,16 +1,20 @@
 """Branding files behind a link: a Notion page or database, a Google Drive file or folder, or a file on the web.
 
-`look` lists what is there and `fetch` gets one of them. Notion is read with the key of the project's Notion connection.
+`look` lists what is there and `fetch` gets one of them. Notion is read with the key of the project's Notion connection, or as
+whoever signed in to Notion for this project.
 Google files anybody with the link can open need nothing; for others the project's Google Drive sign-in is used.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import json
 import os
 import re
 import socket
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse
@@ -325,9 +329,246 @@ class _Notion:
         await (self.database(known, 0) if known else self.blocks(page, 0))
 
 
+# --- Notion, signed in ------------------------------------------------------------------------------------------------------
+
+MCP = "https://mcp.notion.com"
+_KEPT = "notion-file-block://"  # how Notion's tools name a file it keeps itself
+_ENDED = "The Notion sign-in of this project has run out. Sign in again."
+
+
+def notion_token(folder: str) -> str:
+    """The key of a Notion sign-in, renewed when it ran out. The component library renews the same one, so it is written under the
+    library's own lock: a renewal that is used twice makes Notion end the sign-in."""
+    at = Path(folder).expanduser()
+
+    def kept() -> dict[str, Any]:
+        try:
+            return json.loads((at / "tokens.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise LinkProblem(_ENDED, "notion") from None
+    if (now := kept()).get("expires_at", 0) > time.time() + 60:
+        return now["access_token"]
+    with open(at / "tokens.json.lock", "a+") as lock, _locked(lock.fileno()):
+        if (now := kept()).get("expires_at", 0) > time.time() + 60:
+            return now["access_token"]
+        try:
+            app = json.loads((at / "client_info.json").read_text(encoding="utf-8"))
+            r = httpx.post(f"{MCP}/token", timeout=30, headers={"Accept": "application/json"}, data={
+                "grant_type": "refresh_token", "refresh_token": now["refresh_token"], "client_id": app["client_id"], "client_secret": app.get("client_secret") or ""})
+        except (OSError, ValueError, KeyError):
+            raise LinkProblem(_ENDED, "notion") from None
+        if r.status_code in (400, 401):
+            raise LinkProblem(_ENDED, "notion")
+        if r.status_code >= 400:
+            raise LinkProblem(f"Notion answered {r.status_code}.")
+        new = r.json()
+        part = at / "tokens.json.tmp"
+        part.touch(mode=0o600)
+        part.write_text(json.dumps({"access_token": new["access_token"], "refresh_token": new.get("refresh_token") or now["refresh_token"],
+                                    "expires_at": time.time() + new.get("expires_in", 8 * 3600)}), encoding="utf-8")
+        part.replace(at / "tokens.json")
+        return new["access_token"]
+
+
+@contextmanager
+def _locked(fd: int):
+    """The same lock the library takes: a whole-file one, or on Windows its first byte."""
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, 0, 0)
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                break
+            except OSError:
+                pass
+        try:
+            yield
+        finally:
+            os.lseek(fd, 0, 0)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _plain(said: str) -> str:
+    return re.sub(r"\\(.)", r"\1", said).strip()
+
+
+def _named(ref: str) -> str:
+    return parse_qs(urlparse(ref).query).get("name", [""])[0]
+
+
+def _in_text(text: str) -> list[tuple[str, str]]:
+    """(name, address) of the pictures, files and links in the text of a page."""
+    found = re.findall(r"\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)", text)
+    found += [(said, src) for src, said in re.findall(r'<\w+ [^>]*?src="([^"]+)"[^>]*>([^<]*)', text)]
+    return [(_plain(n) or _named(u), u) for n, u in found]
+
+
+def _refs(value: Any) -> list[str]:
+    """The files in a property. A table's rows name them another way than a page does."""
+    try:
+        listed = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return []
+    out = []
+    for v in listed if isinstance(listed, list) else []:
+        if isinstance(v, str) and v.startswith("file://"):
+            try:
+                said = json.loads(unquote(v[7:]))
+                _, file, name = said["source"].split(":", 2)
+                v = f"{_KEPT}{said['permissionRecord']['id']}/{file}?" + urlencode({"space_id": said["permissionRecord"]["spaceId"], "name": name})
+            except (ValueError, KeyError, TypeError):
+                continue
+        if isinstance(v, str) and v.startswith((_KEPT, "https://")):
+            out.append(v)
+    return out
+
+
+class _SignedIn:
+    """The same as _Notion, for a sign-in: that one only opens Notion's own tools for AI apps, not its API."""
+
+    def __init__(self, http: httpx.AsyncClient, token: str):
+        self.http, self.calls, self.more = http, 0, False
+        self.headers = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
+        self.links: dict[str, tuple[str, bool, str]] = {}
+        self.ready: asyncio.Task | None = None
+
+    async def _say(self, method: str, params: dict[str, Any], answers: bool = True) -> dict[str, Any]:
+        self.calls += 1
+        r = await self.http.post(f"{MCP}/mcp", headers=self.headers, json={"jsonrpc": "2.0", "method": method, "params": params, **({"id": self.calls} if answers else {})}, timeout=120)
+        if r.status_code == 401:
+            raise LinkProblem(_ENDED, "notion")
+        if r.status_code >= 400:
+            raise LinkProblem(f"Notion answered {r.status_code}.")
+        if "mcp-session-id" in r.headers:
+            self.headers["Mcp-Session-Id"] = r.headers["mcp-session-id"]
+        if not answers:
+            return {}
+        said = [line[5:] for line in r.text.splitlines() if line.startswith("data:")] if "event-stream" in r.headers.get("content-type", "") else [r.text]
+        for line in said:
+            answer = json.loads(line)
+            if "result" in answer:
+                return answer["result"]
+            if "error" in answer:
+                raise LinkProblem("Notion didn't answer that.")
+        raise LinkProblem("Notion didn't answer.")
+
+    async def _hello(self) -> None:
+        said = await self._say("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "dagster-designer", "version": "1"}})
+        self.headers["MCP-Protocol-Version"] = said.get("protocolVersion") or "2025-06-18"
+        await self._say("notifications/initialized", {}, answers=False)
+
+    async def tool(self, name: str, asked: dict[str, Any]) -> str | bytes:
+        self.ready = self.ready or asyncio.create_task(self._hello())
+        await self.ready
+        for wait in (2, 10, 0):
+            got = await self._say("tools/call", {"name": name, "arguments": asked})
+            parts = got.get("content") or []
+            text = "\n".join(p["text"] for p in parts if p.get("text"))
+            if not got.get("isError"):
+                data = next((d for p in parts if (d := p.get("data") or (p.get("resource") or {}).get("blob"))), None)
+                return base64.b64decode(data) if data else text
+            if not re.search(r"rate.limit", text) or not wait:
+                break
+            await asyncio.sleep(wait)
+        if "file_too_large" in text:
+            raise LinkProblem("Larger than 5 MB, the most Notion hands out to a sign-in")
+        raise LinkProblem("Notion is busy. Try again in a minute." if re.search(r"rate.limit", text) else "Whoever signed in to Notion can't see that page, or it is gone.")
+
+    async def file(self, ref: str) -> bytes:
+        got = await self.tool("notion-get-file-content", {"file": ref})
+        return got if isinstance(got, bytes) else got.encode()
+
+    async def _page(self, page: str) -> dict[str, Any]:
+        return json.loads(await self.tool("notion-fetch", {"id": page}))
+
+    def _add(self, url: str, name: str, place: str) -> None:
+        if url.startswith((_KEPT, "https://", "http://")) and url not in self.links and len(self.links) < _MAX_FOUND:
+            self.links[url] = (name.strip() or _named(url) or url, url.startswith(_KEPT), place)
+
+    def _value(self, row: str, prop: str, value: Any, name: str) -> None:
+        files = _refs(value)
+        for ref in files:
+            self._add(ref, name, _place(row, _named(ref), prop))
+        if not files and isinstance(value, str) and value.startswith("https://"):
+            self._add(value, name, _place(row, "", prop))
+        elif not files and isinstance(value, str):
+            for said, url in _in_text(value):
+                self._add(url, name or said, _place(row, said, prop))
+
+    async def _database(self, text: str) -> None:
+        for source, rest in re.findall(r'<data-source url="(collection://[^"]+)"(.*?)</data-source>', text, re.S):
+            state = re.search(r"<data-source-state>\s*(\{.*\})\s*</data-source-state>", rest, re.S)
+            schema = {n: v.get("type") for n, v in (json.loads(state[1]).get("schema") or {}).items()} if state else {}
+            title = next((n for n, t in schema.items() if t == "title"), "")
+            cursor = None
+            while True:
+                if self.calls >= _MAX_CALLS or len(self.links) >= _MAX_FOUND:
+                    self.more = True
+                    return
+                got = json.loads(await self.tool("notion-query-data-sources", {"data": {"mode": "rows", "data_source_url": source, "limit": 100, **({"start_cursor": cursor} if cursor else {})}}))
+                for row in got.get("results") or []:
+                    at = notion_id(row.get("url") or "")
+                    for prop, kind in schema.items():
+                        if at and kind in ("file", "url", "text", "title"):
+                            self._value(at, prop, row.get(prop, row.get(f"userDefined:{prop}")), _plain(str(row.get(title) or "")))
+                cursor = got.get("next_cursor")
+                if not cursor:
+                    self.more = self.more or bool(got.get("has_more"))
+                    break
+
+    async def walk(self, page: str, deep: int = 0) -> None:
+        said = await self._page(page)
+        text = said["text"]
+        if (said.get("metadata") or {}).get("type") == "database":
+            await self._database(text)
+            return
+        props = re.search(r"<properties>\s*(\{.*?\})\s*</properties>", text, re.S)
+        for prop, value in (json.loads(props[1]) if props else {}).items():
+            if prop != "url":
+                self._value(page, prop.removeprefix("userDefined:"), value, _plain(said.get("title") or ""))
+        text = text[text.find("<content>"):] if "<content>" in text else ""
+        for name, url in _in_text(text):
+            self._add(url, "" if url.startswith(_KEPT) else name, _place(page, _named(url) or name) + "&within=page")
+        for kind, url in re.findall(r'<(page|database) [^>]*?url="([^"]+)"', text):
+            at = notion_id(url)
+            if self.calls >= _MAX_CALLS:
+                self.more = True
+            elif at and (kind == "database" or deep < _DEEP):
+                try:
+                    await self.walk(at, deep + 1)
+                except LinkProblem as e:
+                    if e.needs:
+                        raise  # the others wouldn't work either
+
+    async def there(self, link: str) -> str:
+        """The address of what is at a place now."""
+        asked = parse_qs(urlparse(link).query)
+        at, prop, name = notion_id(link) or "", asked.get("property", [""])[0], asked.get("name", [""])[0]
+        text = (await self._page(at))["text"]
+        if prop:
+            props = re.search(r"<properties>\s*(\{.*?\})\s*</properties>", text, re.S)
+            said = json.loads(props[1]) if props else {}
+            self._value(at, prop, said.get(prop, said.get(f"userDefined:{prop}")), "")
+        else:
+            for said_name, url in _in_text(text[text.find("<content>"):]):
+                self._add(url, said_name, _place(at, _named(url) or said_name))
+        same = [u for u, (_, _, place) in self.links.items() if parse_qs(urlparse(place).query).get("name", [""])[0] == name] or (list(self.links) if len(self.links) == 1 else [])
+        if not same:
+            raise LinkProblem("It isn't in Notion any more")
+        return same[0]
+
+
 # --- Both -------------------------------------------------------------------------------------------------------------------
 
-async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str | None) -> dict[str, Any]:
+async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str | None, notion_folder: str | None = None) -> dict[str, Any]:
     """{items: [what can be brought in], skipped: [{name, url, why}], more: whether there is more than was read}."""
     url = url.strip()
     if not re.match(r"https?://", url):
@@ -338,10 +579,18 @@ async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str
         links: dict[str, tuple[str, bool, str]] = {url: ("", False, "")}
         if at:
             key = notion_key()
-            if not key:
-                raise LinkProblem("To read a Notion page, this project needs a Notion connection.", "notion")
-            walk = _Notion(http, key)
-            await walk.walk(at)
+            if not key and not notion_folder:
+                raise LinkProblem("To read a Notion page, connect this project to Notion.", "notion")
+            try:
+                if not key:
+                    raise LinkProblem("")
+                walk: _Notion | _SignedIn = _Notion(http, key)
+                await walk.walk(at)
+            except LinkProblem:
+                if not notion_folder:
+                    raise
+                walk = _SignedIn(http, await asyncio.to_thread(notion_token, notion_folder))  # it sees what the person sees
+                await walk.walk(at)
             links, more = walk.links, walk.more
         items: list[dict[str, Any]] = []
         skipped: list[dict[str, str]] = []
@@ -356,7 +605,7 @@ async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str
                     elif notion_id(link) or (urlparse(link).hostname or "").endswith("claude.ai"):
                         return  # another page, not a file
                     elif kept:
-                        found = [{"name": name, "url": link}]
+                        found = [{"name": _named(place) or name, "url": link}]
                     else:
                         found = [{"name": (await _open(http, link, body=False))[0], "url": link}]
                     for f in found:
@@ -375,7 +624,11 @@ async def look(url: str, notion_key: Callable[[], str | None], drive_folder: str
     return {"items": sorted(items, key=lambda i: (i["kind"], i["name"].lower())), "skipped": sorted(skipped, key=lambda s: s["name"].lower()), "more": more, "signed_in": bool(drive)}
 
 
-async def _get(http: httpx.AsyncClient, drive: str | None, item: dict[str, Any]) -> bytes:
+async def _get(http: httpx.AsyncClient, drive: str | None, item: dict[str, Any], notion: _SignedIn | None = None) -> bytes:
+    if str(item.get("url") or "").startswith(_KEPT):
+        if not notion:
+            raise LinkProblem(_ENDED, "notion")
+        return await notion.file(item["url"])
     if item.get("key") and drive:
         what, file = item["google"]
         path = f"{DRIVE}/files/{file}/export?mimeType={_GOOGLE[what][1]}" if what in _GOOGLE else f"{DRIVE}/files/{file}?alt=media&supportsAllDrives=true"
@@ -383,40 +636,53 @@ async def _get(http: httpx.AsyncClient, drive: str | None, item: dict[str, Any])
     return (await _open(http, _address(*item["google"]) if item.get("google") else item["url"]))[1]
 
 
-async def fetch(items: list[dict[str, Any]], drive_folder: str | None) -> list[bytes | str]:
+async def fetch(items: list[dict[str, Any]], drive_folder: str | None, notion_folder: str | None = None) -> list[bytes | str]:
     """What is in each, or why it couldn't be had."""
     async with httpx.AsyncClient(timeout=120, headers={"User-Agent": "dagster-designer"}) as http:
         drive = await drive_key(drive_folder, http) if any(i.get("key") for i in items) else None
+        kept = any(str(i.get("url") or "").startswith(_KEPT) for i in items)
+        notion = _SignedIn(http, await asyncio.to_thread(notion_token, notion_folder)) if kept and notion_folder else None
         few = asyncio.Semaphore(4)
 
         async def one(item: dict[str, Any]) -> bytes | str:
             async with few:
                 try:
-                    return await _get(http, drive, item)
+                    return await _get(http, drive, item, notion)
                 except (LinkProblem, httpx.HTTPError) as e:
                     return str(e) if isinstance(e, LinkProblem) else "It didn't answer"
 
         return list(await asyncio.gather(*(one(i) for i in items)))
 
 
-async def newest(links: dict[str, str], notion_key: Callable[[], str | None], drive_folder: str | None) -> dict[str, bytes | str]:
+async def newest(links: dict[str, str], notion_key: Callable[[], str | None], drive_folder: str | None, notion_folder: str | None = None) -> dict[str, bytes | str]:
     """What is behind each link now, by the file it is for, or why it couldn't be had."""
     out: dict[str, bytes | str] = {}
     key = notion_key() if any(notion_id(link) for link in links.values()) else None
     async with httpx.AsyncClient(timeout=120, headers={"User-Agent": "dagster-designer"}) as http:
         drive = await drive_key(drive_folder, http)
         few = asyncio.Semaphore(4)
+        token, ended = None, "This project isn't connected to Notion"
+        if notion_folder and any(notion_id(link) for link in links.values()):
+            try:
+                token = await asyncio.to_thread(notion_token, notion_folder)
+            except (LinkProblem, httpx.HTTPError) as e:
+                ended = str(e) if isinstance(e, LinkProblem) else "Notion didn't answer"
 
         async def one(path: str, link: str) -> None:
             async with few:
                 try:
+                    notion = None
                     if notion_id(link):
-                        if not key:
-                            raise LinkProblem("This project has no Notion connection")
-                        link = await _Notion(http, key).there(link)
+                        if key and "within" not in parse_qs(urlparse(link).query):
+                            link = await _Notion(http, key).there(link)
+                        elif token:
+                            notion = _SignedIn(http, token)
+                            link = await notion.there(link)
+                        else:
+                            raise LinkProblem(ended)
                     google = google_id(link)
                     item = (await _google(http, drive, *google, ""))[0] if google and google[0] != "folder" else {"url": link}
-                    out[path] = await _get(http, drive, item)
+                    out[path] = await _get(http, drive, item, notion)
                 except (LinkProblem, httpx.HTTPError) as e:
                     out[path] = str(e) if isinstance(e, LinkProblem) else "It didn't answer"
 

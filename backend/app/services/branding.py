@@ -23,7 +23,7 @@ from .git_service import GitService
 COMPONENT = "branding_resource"
 CLASS = "BrandingResourceComponent"
 TYPE = f"dagster_community_components.{CLASS}"
-NEEDS = "0.10.351"  # the library version that has it
+NEEDS = "0.10.352"  # the library version that has it
 STEP = "branding"
 SOURCE = "from_git.json"
 # The library's components that take a `branding_key`, and what each one's own setting for a part is called.

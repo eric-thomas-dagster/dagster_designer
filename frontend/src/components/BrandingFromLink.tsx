@@ -18,7 +18,7 @@ export function BrandingFromLink({ projectId, brand, onDone }: { projectId: stri
   const [picked, setPicked] = useState<Record<number, BrandFileKind>>({});
   const [busy, setBusy] = useState<'look' | 'bring' | null>(null);
   const [problem, setProblem] = useState<{ message: string; code?: string } | null>(null);
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState<'notion_sign_in' | 'notion_resource' | 'google_drive_sign_in' | null>(null);
   const [keep, setKeep] = useState(true);
   const links = brand.follows ? [] : Object.entries(brand.settings.file_links ?? {}).map(([path, link]) => ({ name: path.split('/').pop()!, link }));
   // What is shown here keeps up too. Dagster fetches its own copies when it starts.
@@ -66,7 +66,12 @@ export function BrandingFromLink({ projectId, brand, onDone }: { projectId: stri
       </form>
       {problem && (
         <div role="alert" className="mt-3 text-sm text-red-700"><span className="whitespace-pre-line">{problem.message}</span>
-          {problem.code === 'notion' && <button type="button" className={`${button} ml-2`} onClick={() => setConnecting(true)}>Connect Notion</button>}</div>
+          {problem.code === 'notion' && (
+            <span className="mt-2 flex items-center gap-3">
+              <button type="button" className={button} onClick={() => setConnecting('notion_sign_in')}>Sign in with Notion</button>
+              <button type="button" className="text-xs text-gray-600 underline" onClick={() => setConnecting('notion_resource')}>Use a token instead</button>
+            </span>
+          )}</div>
       )}
       {found && !found.items.length && <p className="mt-3 text-sm text-gray-700">Nothing there can be used as it is.</p>}
       {found && found.items.length > 0 && (
@@ -90,21 +95,21 @@ export function BrandingFromLink({ projectId, brand, onDone }: { projectId: stri
             <label className="mt-3 flex items-start gap-2.5 text-sm text-gray-900">
               <input type="checkbox" className="mt-0.5" checked={keep} disabled={!!busy} onChange={(e) => setKeep(e.target.checked)} />
               <span>Keep them up to date<span className="block text-xs text-gray-500">A change there reaches this project when it starts here and each time you publish. If it can't be reached, your project goes on with the copy it has.
-                {keep && found.items.some((i) => i.private && i.n in picked) && ' Google files that only open with your sign-in are updated when you open this page. Dagster itself can fetch those that anybody with the link can open.'}</span></span>
+                {keep && found.items.some((i) => i.private && i.n in picked) && ' For files that only open with your sign-in to keep up on Dagster+ too, choose “Use it on Dagster+” next to that sign-in in Connections.'}</span></span>
             </label>
           )}
           <button type="button" className={`${primary} mt-3`} disabled={!count || !!busy} onClick={bring}>{busy === 'bring' && <Loader2 className="h-4 w-4 animate-spin" />}{count > 1 ? `Add ${count} files` : 'Add this file'}</button>
         </>
       )}
+      {found && !found.signed_in && found.skipped.some((s) => /google\.com/.test(s.url)) && <p className="mt-3 flex items-center gap-3 text-sm text-gray-700">Some of these are private Google files. <button type="button" className={button} onClick={() => setConnecting('google_drive_sign_in')}>Sign in to Google Drive</button></p>}
       {found && found.skipped.length > 0 && (
         <details className="mt-3 text-sm text-gray-600">
           <summary className="cursor-pointer">{found.skipped.length === 1 ? '1 link left out' : `${found.skipped.length} links left out`}</summary>
           <ul className="mt-2 space-y-1">{found.skipped.map((s) => <li key={s.url + s.name} className="flex gap-2"><a href={s.url} target="_blank" rel="noreferrer" className="min-w-0 truncate text-gray-700 underline">{s.name}</a><span className="flex-shrink-0 text-gray-500">{s.why}</span></li>)}</ul>
-          {!found.signed_in && found.skipped.some((s) => /google\.com/.test(s.url)) && <p className="mt-2 text-xs">Private Google files open once this project has the Google Drive sign-in (Agents, Tools). Or download them in your browser and add them here.</p>}
         </details>
       )}
       {found?.more && <p className="mt-2 text-xs text-gray-500">The page has more than could be read at once. Use the link of a smaller part of it for the rest.</p>}
-      {connecting && <ConnectionForm projectId={projectId} componentId="notion_resource" title="Notion" onClose={() => setConnecting(false)} onSaved={() => { setConnecting(false); void look(); }} />}
+      {connecting && <ConnectionForm projectId={projectId} componentId={connecting} title={connecting === 'google_drive_sign_in' ? 'Google Drive' : 'Notion'} onClose={() => setConnecting(null)} onSaved={() => { setConnecting(null); void look(); }} />}
     </Section>
   );
 }

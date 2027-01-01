@@ -117,7 +117,12 @@ async def _write(project_id: str, step: str, change: dict[str, Any], remove: lis
     after = {**{k: v for k, v in before.items() if k not in remove}, **change}
     links = branding.links_in_use(after)
     key = connections.key_name(project, connections._Env(root), connections.SERVICES["notion_databases"]) if any(branding_links.notion_id(v) for v in links.values()) else None
-    for k, v in (("file_links", links), ("notion_token_env_var", key if key != "NOTION_TOKEN" else None)):
+    notion = any(branding_links.notion_id(v) for v in links.values())
+    signed_in = _notion_sign_in(project) if notion else {}
+    google = _google_sign_in(project) if notion or any(branding_links.google_id(v) for v in links.values()) else {}
+    for k, v in (("file_links", links), ("notion_token_env_var", key if key != "NOTION_TOKEN" else None),
+                 ("notion_oauth_dir", signed_in.get("oauth_dir")), ("notion_state_key", signed_in.get("state_key")),
+                 ("google_oauth_dir", google.get("oauth_dir")), ("google_state_key", google.get("state_key"))):
         if v and v != before.get(k):
             change = {**change, k: v}
         elif not v and (k in before or k in change):
@@ -393,7 +398,11 @@ _KEPT = 50 * 60.0  # Notion's own links to files work for an hour
 
 def _drive_sign_in(project: Any) -> str | None:
     """Where the login of the project's Google Drive sign-in is kept."""
-    return next((a["oauth_dir"] for c in project.components or [] if "drivemcp." in str((a := c.attributes or {}).get("url") or "") and a.get("oauth_dir")), None)
+    return _google_sign_in(project).get("oauth_dir")
+
+
+def _google_sign_in(project: Any) -> dict[str, Any]:
+    return next((a for c in project.components or [] if "drivemcp." in str((a := c.attributes or {}).get("url") or "") and a.get("oauth_dir")), {})
 
 
 def _notion_key(project: Any, root: Path) -> str | None:
@@ -404,6 +413,19 @@ def _notion_key(project: Any, root: Path) -> str | None:
         return None
 
 
+def _notion_sign_in(project: Any) -> dict[str, Any]:
+    """The settings of the project's Notion sign-in, which agents use too: where it is kept here (oauth_dir), and on Dagster+ (state_key)."""
+    return next((c.attributes or {} for c in project.components or [] if (c.component_type or "").endswith("NotionMcpServerComponent")), {})
+
+
+async def sign_in_changed(project_id: str) -> None:
+    """Has a branding with files from Notion or Google use the sign-ins the project has now."""
+    project, _root = _project(project_id)
+    for c in [c for c in project.components or [] if branding.is_branding(c) and (c.attributes or {}).get("file_links")]:
+        async with _lock(project_id):
+            await _write(project_id, c.id, {}, [])
+
+
 class Link(BaseModel):
     url: str = Field(min_length=4, max_length=2000)
 
@@ -412,7 +434,7 @@ class Link(BaseModel):
 async def look(project_id: str, request: Link) -> dict[str, Any]:
     project, root = _project(project_id)
     try:
-        there = await asyncio.wait_for(branding_links.look(request.url, lambda: _notion_key(project, root), _drive_sign_in(project)), 170)
+        there = await asyncio.wait_for(branding_links.look(request.url, lambda: _notion_key(project, root), _drive_sign_in(project), _notion_sign_in(project).get("oauth_dir")), 170)
     except branding_links.LinkProblem as e:
         raise HTTPException(status_code=422, detail={"code": e.needs or "problem", "message": str(e)})
     except (httpx.HTTPError, TimeoutError):
@@ -443,7 +465,7 @@ async def bring_links(project_id: str, step: str, request: Wanted) -> dict[str, 
     project, _root = _project(project_id)
     _one(project, step)
     picked = [(found[n], kind) for n, kind in request.items.items()]
-    got = await branding_links.fetch([i for i, _ in picked], _drive_sign_in(project))
+    got = await branding_links.fetch([i for i, _ in picked], _drive_sign_in(project), _notion_sign_in(project).get("oauth_dir"))
     failed: list[dict[str, str]] = []
     async with _lock(project_id):
         project, root = _project(project_id)
@@ -498,7 +520,7 @@ async def newest_links(project_id: str, step: str) -> dict[str, Any]:
     """The copies here of the files that stay up to date. Dagster fetches its own (the library's `file_links`)."""
     project, root = _project(project_id)
     links = (_one(project, step).attributes or {}).get("file_links") or {}
-    got = await branding_links.newest(links, lambda: _notion_key(project, root), _drive_sign_in(project))
+    got = await branding_links.newest(links, lambda: _notion_key(project, root), _drive_sign_in(project), _notion_sign_in(project).get("oauth_dir"))
     async with _lock(project_id):
         project, root = _project(project_id)
         attributes, folder = _one(project, step).attributes or {}, branding.folder_of(root, step)
