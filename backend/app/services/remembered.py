@@ -19,7 +19,8 @@ _A_DAY = 86_400
 def _version() -> str:
     """An answer from before an update can have another shape: it goes with the code that made it."""
     app, seen = Path(__file__).resolve().parents[1], hashlib.sha256()
-    for part in (app / "services" / "agent_history.py", app / "api" / "projects.py", app.parent / "scripts" / "query_local_runs.py"):
+    for part in (app / "services" / "agent_history.py", app / "api" / "projects.py", app.parent / "scripts" / "query_local_runs.py",
+                 app.parent / "scripts" / "extract_asset_run_status.py"):
         try:
             seen.update(part.read_bytes())
         except OSError:

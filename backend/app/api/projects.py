@@ -2021,19 +2021,26 @@ async def _merge_local_last_run_status(project: Project) -> None:
 
     try:
         from ..core.uv_binary import project_subprocess_env
-        result = await asyncio.to_thread(
-            _sp.run,
-            [str(venv_python.absolute()), "-m", "scripts.extract_asset_run_status", str(dagster_home), "-"],
-            input=",".join(asset_keys),  # via stdin: tens of thousands of keys overflow the OS argv limit
-            cwd=Path.cwd(),  # backend dir -- same convention as materialize_assets' extract_run_metadata call
-            env=project_subprocess_env(project_dir),
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=15,
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            return
-        status_by_key = _json.loads(result.stdout.strip().splitlines()[-1])
+        from ..services import remembered
+        # Reading it starts a Python with Dagster, about a second. Mostly nothing has run since the last time.
+        mark = await asyncio.to_thread(remembered.runs_mark, dagster_home)
+        status_by_key = await asyncio.to_thread(remembered.recall, dagster_home, "last-run-status", asset_keys) if mark else None
+        if status_by_key is None:
+            result = await asyncio.to_thread(
+                _sp.run,
+                [str(venv_python.absolute()), "-m", "scripts.extract_asset_run_status", str(dagster_home), "-"],
+                input=",".join(asset_keys),  # via stdin: tens of thousands of keys overflow the OS argv limit
+                cwd=Path.cwd(),  # backend dir -- same convention as materialize_assets' extract_run_metadata call
+                env=project_subprocess_env(project_dir),
+                capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                timeout=15,
+            )
+            if result.returncode != 0 or not result.stdout.strip():
+                return
+            status_by_key = _json.loads(result.stdout.strip().splitlines()[-1])
+            if mark:
+                await asyncio.to_thread(remembered.keep, dagster_home, "last-run-status", asset_keys, status_by_key, mark)
     except Exception as e:
         print(f"[local] extract_asset_run_status failed for {project.id}: {e}", flush=True)
         return
