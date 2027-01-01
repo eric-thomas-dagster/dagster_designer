@@ -11,7 +11,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -19,6 +19,7 @@ from ..core.config import settings
 from ..services import disk_sync, project_watcher
 from ..services.open_folder import resolve_folder
 from ..services.project_service import project_service
+from ..services.local_only import local_only
 
 router = APIRouter(prefix="/projects", tags=["live"])
 
@@ -68,7 +69,7 @@ class SyncFromDiskRequest(BaseModel):
     changes: list[dict] = Field(default_factory=list, description="A batch from /watch: [{kind, path}]")
 
 
-@router.post("/{project_id}/sync-from-disk")
+@router.post("/{project_id}/sync-from-disk", dependencies=[Depends(local_only)])
 async def sync_from_disk(project_id: str, request: SyncFromDiskRequest):
     """Add, update or remove the components whose defs.yaml the batch names. Returns what changed."""
     project, summary = disk_sync.sync_components(project_service, project_id, request.changes)

@@ -8,6 +8,7 @@ from typing import Any
 from ..services.dagster_cli_service import dagster_cli_service
 from ..services.project_service import project_service
 from ..services.component_installer import component_installer
+from ..services.local_only import local_only
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
 
 router = APIRouter(prefix="/dagster", tags=["dagster"])
@@ -92,6 +93,7 @@ async def scaffold_component(request: ScaffoldComponentRequest):
     Args:
         request: Component scaffold request
     """
+    local_only(request.project_id)
     # Get project to find Dagster project path
     project = project_service.get_project(request.project_id)
     if not project:
@@ -258,6 +260,7 @@ async def install_component(request: InstallComponentRequest):
     Args:
         request: Installation request
     """
+    local_only(request.project_id)
     # Get project
     project = project_service.get_project(request.project_id)
     if not project:

@@ -412,37 +412,6 @@ query DagsterPlusAgents($keys: [AssetKeyInput!]) {
 """
 
 
-ASSET_CHECKS_QUERY = """
-query DagsterPlusAssetChecks {
-  assetChecksOrError {
-    __typename
-    ... on AssetChecks {
-      checks {
-        name
-        description
-        assetKey { path }
-        canExecuteIndividually
-        executionForLatestMaterialization {
-          id
-          status
-          evaluation {
-            timestamp
-            severity
-            targetMaterialization { runId storageId timestamp }
-            metadataEntries {
-              label
-              description
-            }
-          }
-        }
-      }
-    }
-    ... on PythonError { message stack }
-  }
-}
-"""
-
-
 DEPLOYMENTS_QUERY = """
 query DagsterPlusDeployments {
   fullDeployments {
@@ -473,8 +442,8 @@ query DagsterPlusRepositories {
 
 # Asset checks are best fetched through assetNodes, which lets us
 # also pull hasAssetChecks + jobNames + a cursor-friendly limit.
-# The top-level assetChecksOrError we were using earlier isn't the
-# documented shape at the deployment layer.
+# There is no top-level assetChecksOrError
+# at the deployment layer.
 ASSET_NODES_WITH_CHECKS_QUERY = """
 query DagsterPlusAssetNodes($checkLimit: Int) {
   assetNodes {

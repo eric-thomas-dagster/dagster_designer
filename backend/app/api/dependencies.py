@@ -1,10 +1,11 @@
 """API endpoints for dependency management."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services.dependency_manager import dependency_manager
 from ..services.project_service import project_service
+from ..services.local_only import local_only
 
 router = APIRouter(prefix="/dependencies", tags=["dependencies"])
 
@@ -81,7 +82,7 @@ async def analyze_dependencies(project_id: str):
         )
 
 
-@router.post("/{project_id}/sync", response_model=DependencySyncResponse)
+@router.post("/{project_id}/sync", response_model=DependencySyncResponse, dependencies=[Depends(local_only)])
 async def sync_dependencies(project_id: str):
     """
     Sync dependencies for all components in a project.

@@ -3,13 +3,14 @@ import asyncio
 import re
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services import agent_tools, cloud_sign_in, component_dependencies, connection_form, connections, google_app, key_help, library_versions, plus_change, server_sign_in, table_notes, web_service_tools
 from ..services.mcp_tools import env_names
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import read_env_file
+from ..services.local_only import local_only
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 
@@ -632,7 +633,7 @@ class SaveRequest(BaseModel):
     sign_in: str | None = None  # the sign-in that was just finished
 
 
-@router.post("/{project_id}/save")
+@router.post("/{project_id}/save", dependencies=[Depends(local_only)])
 async def save_connection(project_id: str, request: SaveRequest) -> dict[str, Any]:
     from .templates_registry import (BatchInstallItem, BatchInstallRequest, UpdateComponentAttributesRequest, install_components_batch,
                                      update_component_instance_attributes)

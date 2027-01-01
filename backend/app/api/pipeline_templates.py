@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 
 from ..services.project_service import project_service
+from ..services.local_only import local_only
 from .templates_registry import (
     detect_project_structure,
     validate_component_config,
@@ -291,6 +292,7 @@ async def install_pipeline_template(
     Returns:
         Details about installed components and created assets
     """
+    local_only(request.project_id)
     try:
         print(f"[InstallPipeline] Starting installation of pipeline: {pipeline_id}")
         print(f"[InstallPipeline] Pipeline config: {json.dumps(request.config, indent=2)}")

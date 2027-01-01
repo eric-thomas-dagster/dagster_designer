@@ -12,7 +12,7 @@ import importlib.util
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Any, Optional
 
@@ -21,6 +21,7 @@ from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
 from ..services.dagster_plus_client import query as dagster_plus_query, ASSET_RUNS_QUERY, DagsterPlusError
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
+from ..services.local_only import local_only
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -1661,7 +1662,7 @@ def _translate_transform_config_to_sql_attrs(transform_config: "TransformConfig"
     return sql_attrs
 
 
-@router.post("/{project_id}/create-sql-transformer")
+@router.post("/{project_id}/create-sql-transformer", dependencies=[Depends(local_only)])
 async def create_sql_source_transformer(project_id: str, request: CreateSqlSourceTransformerRequest):
     """Start a SQL transform straight from a resource or a bare connection
     string -- the "let me visually transform my data by a resource or
@@ -1773,7 +1774,7 @@ async def _community_package_importable(project_dir: Path) -> bool:
         return False
 
 
-@router.post("/{project_id}/create-transformer")
+@router.post("/{project_id}/create-transformer", dependencies=[Depends(local_only)])
 async def create_transformer_asset(project_id: str, request: CreateTransformerRequest):
     """Create a new transformer asset that applies transformations to a source asset.
 
@@ -2235,7 +2236,7 @@ async def create_transformer_asset(project_id: str, request: CreateTransformerRe
     return updated_project if updated_project else project
 
 
-@router.post("/{project_id}/create-join")
+@router.post("/{project_id}/create-join", dependencies=[Depends(local_only)])
 async def create_join_asset(project_id: str, request: CreateJoinRequest):
     """Create a new asset joining two existing assets together.
 
@@ -3128,7 +3129,7 @@ async def get_map_ideas(project_id: str):
     return {"ideas": await asyncio.to_thread(ideas, pipelines, read) + ([slow] if slow else [])}
 
 
-@router.delete("/{project_id}/pipeline-recipe/{component_id}/steps/{step}")
+@router.delete("/{project_id}/pipeline-recipe/{component_id}/steps/{step}", dependencies=[Depends(local_only)])
 async def remove_unused_step(project_id: str, component_id: str, step: str):
     """Take out one step whose rows nothing uses. The rest of the file stays as it was written."""
     import yaml as _yaml
@@ -3180,7 +3181,7 @@ class StepConnection(BaseModel):
     connection: str
 
 
-@router.put("/{project_id}/pipeline-recipe/{component_id}/connection")
+@router.put("/{project_id}/pipeline-recipe/{component_id}/connection", dependencies=[Depends(local_only)])
 async def update_step_connection(project_id: str, component_id: str, request: StepConnection):
     """Have one step read its rows through another of the project's connections. Nothing else in the file changes."""
     from ..models.project import ProjectUpdate
@@ -3211,7 +3212,7 @@ async def update_step_connection(project_id: str, component_id: str, request: St
     return project_service.update_project(project_id, ProjectUpdate(components=project.components)) or project
 
 
-@router.put("/{project_id}/pipeline-recipe/{component_id}")
+@router.put("/{project_id}/pipeline-recipe/{component_id}", dependencies=[Depends(local_only)])
 async def update_pipeline_recipe(project_id: str, component_id: str, request: UpdatePipelineRecipeRequest):
     """Save edited steps into the component's own defs.yaml, in place: same type, same shape, every other attribute
     kept. The project's copy of the component's attributes follows, so a later save doesn't write the old steps back."""
@@ -3256,7 +3257,7 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
     return updated_project or project
 
 
-@router.post("/{project_id}/create-pipeline")
+@router.post("/{project_id}/create-pipeline", dependencies=[Depends(local_only)])
 async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest):
     """Save a recipe as a new asset from Eric's component library.
 

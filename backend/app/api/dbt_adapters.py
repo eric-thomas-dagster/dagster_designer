@@ -5,10 +5,11 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services.project_service import project_service
+from ..services.local_only import local_only
 from ..core.uv_binary import find_uv_binary
 
 router = APIRouter(prefix="/dbt-adapters", tags=["dbt-adapters"])
@@ -242,7 +243,7 @@ async def get_adapter_status(project_id: str):
     )
 
 
-@router.post("/{project_id}/install", response_model=InstallAdapterResponse)
+@router.post("/{project_id}/install", response_model=InstallAdapterResponse, dependencies=[Depends(local_only)])
 async def install_adapter(project_id: str, request: InstallAdapterRequest):
     """Install a DBT adapter in the project's virtual environment.
 

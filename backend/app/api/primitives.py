@@ -7,13 +7,14 @@ import json
 import time
 import yaml
 from pathlib import Path
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from typing import Dict, Tuple, Any, List
 
 from app.services.primitives_service import PrimitivesService, PrimitiveCategory
 from app.core.uv_binary import venv_bin_path
 from app.core.config import settings
 from app.services import late_rules
+from app.services.local_only import local_only
 
 router = APIRouter(prefix="/primitives", tags=["primitives"])
 primitives_service = PrimitivesService(str(settings.projects_dir))
@@ -709,7 +710,7 @@ def _save_target(project, defs_yaml: Path, data: dict, field: str, keys: list[st
             project_service._save_project(project)
 
 
-@router.post("/attach-asset/{project_id}/{category}/{name:path}")
+@router.post("/attach-asset/{project_id}/{category}/{name:path}", dependencies=[Depends(local_only)])
 async def attach_asset_to_primitive(project_id: str, category: PrimitiveCategory, name: str, request: dict):
     """Add an asset to the ones an existing schedule or job runs.
 
@@ -728,7 +729,7 @@ async def attach_asset_to_primitive(project_id: str, category: PrimitiveCategory
     return {"message": f"Added to {category} '{name}'", "updated": True, "asset_selection": existing}
 
 
-@router.post("/detach-asset/{project_id}/{category}/{name:path}")
+@router.post("/detach-asset/{project_id}/{category}/{name:path}", dependencies=[Depends(local_only)])
 async def detach_asset_from_primitive(project_id: str, category: PrimitiveCategory, name: str, request: dict):
     """Inverse of attach-asset. Exists specifically so a caller that
     attached an asset and then found the resulting project fails to

@@ -6,7 +6,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, List, Literal
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 
 from app.core.config import settings
@@ -20,6 +20,7 @@ from app.services.dagster_plus_client import (
     DagsterPlusError,
 )
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
+from ..services.local_only import local_only
 from .projects import RUN_LIMIT
 
 router = APIRouter(prefix="/pipelines", tags=["pipelines"])
@@ -357,7 +358,7 @@ from .job import {job_name}
     return code
 
 
-@router.post("/create/{project_id}")
+@router.post("/create/{project_id}", dependencies=[Depends(local_only)])
 async def create_pipeline(
     project_id: str,
     pipeline: PipelineCreateRequest

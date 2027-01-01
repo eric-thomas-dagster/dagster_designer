@@ -559,6 +559,8 @@ export const projectsApi = {
     /** Assets of this project that load a source, and that read a model. */
     made_by?: DbtNeighbour[];
     used_by?: DbtNeighbour[];
+    /** False when Dagster+ didn't say how the last runs went. */
+    runs_known?: boolean;
   }> => {
     const response = await api.get(`/projects/${projectId}/dbt-models`, {
       params: dbtRelativePath ? { dbt_relative_path: dbtRelativePath } : {},
@@ -875,46 +877,6 @@ export const projectsApi = {
     useAccount = false,
   ): Promise<{ id: string }> => {
     const response = await api.put(`/projects/${projectId}/dagster-plus/token`, { token, use_account: useAccount });
-    return response.data as any;
-  },
-
-  getDagsterPlusAssets: async (
-    projectId: string,
-  ): Promise<{
-    assets: Array<{
-      id: string;
-      asset_key: string;
-      group_name: string | null;
-      description: string | null;
-      compute_kind: string | null;
-      is_source: boolean;
-      is_partitioned: boolean;
-      partition_definition: any;
-      upstream: string[];
-      downstream: string[];
-    }>;
-    total: number;
-  }> => {
-    const response = await api.get(`/projects/${projectId}/dagster-plus/assets`);
-    return response.data as any;
-  },
-
-  getDagsterPlusAssetChecks: async (
-    projectId: string,
-  ): Promise<{
-    checks: Array<{
-      name: string;
-      description: string | null;
-      asset_key: string;
-      can_execute: boolean;
-      last_status: string | null;
-      last_run_id: string | null;
-      last_timestamp: number | null;
-      last_severity: string | null;
-    }>;
-    total: number;
-  }> => {
-    const response = await api.get(`/projects/${projectId}/dagster-plus/asset-checks`);
     return response.data as any;
   },
 

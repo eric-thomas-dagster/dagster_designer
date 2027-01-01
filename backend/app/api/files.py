@@ -7,11 +7,12 @@ import sys
 from typing import AsyncGenerator
 
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services.file_service import FileService, split_command
+from app.services.local_only import local_only
 from app.core.config import settings
 from app.core.uv_binary import venv_bin_path
 
@@ -136,7 +137,7 @@ def _invalidate_if_definition_file(project_id: str, file_path: str) -> None:
         invalidate_project_caches(project_id)
 
 
-@router.post("/write/{project_id}/{file_path:path}")
+@router.post("/write/{project_id}/{file_path:path}", dependencies=[Depends(local_only)])
 async def write_file(project_id: str, file_path: str, request: WriteFileRequest):
     """
     Write content to a file.
@@ -190,7 +191,7 @@ def _cascade_after_component_delete(info, key: str, result: dict) -> dict:
     return result
 
 
-@router.delete("/delete/{project_id}/{file_path:path}")
+@router.delete("/delete/{project_id}/{file_path:path}", dependencies=[Depends(local_only)])
 async def delete_file(project_id: str, file_path: str):
     """
     Delete a file.
@@ -218,7 +219,7 @@ async def delete_file(project_id: str, file_path: str):
         raise HTTPException(status_code=500, detail=f"Failed to delete file: {str(e)}")
 
 
-@router.post("/mkdir/{project_id}/{dir_path:path}")
+@router.post("/mkdir/{project_id}/{dir_path:path}", dependencies=[Depends(local_only)])
 async def create_directory(project_id: str, dir_path: str):
     """
     Create a new directory.
@@ -243,7 +244,7 @@ async def create_directory(project_id: str, dir_path: str):
         )
 
 
-@router.delete("/rmdir/{project_id}/{dir_path:path}")
+@router.delete("/rmdir/{project_id}/{dir_path:path}", dependencies=[Depends(local_only)])
 async def delete_directory(project_id: str, dir_path: str):
     """
     Delete a directory and all its contents.
@@ -273,7 +274,7 @@ async def delete_directory(project_id: str, dir_path: str):
         )
 
 
-@router.post("/rename/{project_id}/{old_path:path}")
+@router.post("/rename/{project_id}/{old_path:path}", dependencies=[Depends(local_only)])
 async def rename_file(project_id: str, old_path: str, request: RenameFileRequest):
     """
     Rename a file or directory.
@@ -299,7 +300,7 @@ async def rename_file(project_id: str, old_path: str, request: RenameFileRequest
         )
 
 
-@router.post("/execute/{project_id}")
+@router.post("/execute/{project_id}", dependencies=[Depends(local_only)])
 async def execute_command(project_id: str, request: ExecuteCommandRequest):
     """
     Execute a shell command in the project directory.

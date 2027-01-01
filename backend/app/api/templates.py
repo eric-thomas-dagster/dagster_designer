@@ -9,6 +9,7 @@ from app.services.partition_validation import validate_partition_compatibility, 
 from app.models.partition import PartitionConfig
 from app.core.uv_binary import venv_bin_path
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
+from ..services.local_only import local_only
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 template_service = TemplateService()
@@ -590,6 +591,7 @@ async def create_python_asset_file(request: CreatePythonAssetFileRequest):
     Returns:
         Path to created file
     """
+    local_only(request.project_id)
     import subprocess
     from pathlib import Path
 

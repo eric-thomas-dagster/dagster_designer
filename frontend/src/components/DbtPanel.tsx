@@ -773,7 +773,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
             <Kpi label="Models" value={c.models} hint={c.besides ? `and ${c.besides}` : undefined} icon={Layers} tone="neutral" />
             <Kpi label="Described" value={c.described} hint={`of ${c.models}`} icon={Book} tone={c.described === c.models ? 'success' : 'warning'} />
             <Kpi label="With tests" value={c.tested} hint={`of ${c.models}`} icon={TestTube2} tone="neutral" />
-            <Kpi label="Worked last time" value={c.worked} hint={c.lastRun} icon={CheckCircle2} tone={c.failed ? 'warning' : c.worked ? 'success' : 'neutral'} />
+            {data.runs_known !== false && <Kpi label="Worked last time" value={c.worked} hint={c.lastRun} icon={CheckCircle2} tone={c.failed ? 'warning' : c.worked ? 'success' : 'neutral'} />}
           </div>
 
           {/* Cost summary — shown when at least one run has surfaced
@@ -865,7 +865,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Model</th>
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Built as</th>
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tests</th>
-                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last run</th>
+                      {data.runs_known !== false && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last run</th>}
                       <th className="text-right px-4 py-2 text-xs font-medium text-gray-700">Actions</th>
                     </tr>
                   </thead>
@@ -898,9 +898,9 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
                             <span className="text-gray-400">None</span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5">
+                        {data.runs_known !== false && <td className="px-4 py-2.5">
                           {runsAlone(m) ? <LastRunPill status={m.last_run_status} durationMs={m.last_run_duration_ms} at={m.last_run_at} message={m.last_run_message} /> : <span className="text-xs text-gray-500">Runs inside others</span>}
-                        </td>
+                        </td>}
                         <td className="px-4 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1">
                             <button
@@ -2148,7 +2148,7 @@ function ModelDetail({
         {/* Facts — compact key/value grid, no header (facts speak for themselves) */}
         <div className="grid grid-cols-2 gap-2 text-xs border-t border-gray-100 pt-3">
           <Fact label="Built as" value={builtAs(model)} />
-          <Fact label="Schema" value={model.schema ?? '—'} mono />
+          {model.schema && <Fact label="Schema" value={model.schema} mono />}
           {model.row_count != null && <Fact label="Rows" value={model.row_count.toLocaleString()} />}
           {model.bytes_bytes != null && <Fact label="Size" value={formatBytes(model.bytes_bytes)} />}
         </div>

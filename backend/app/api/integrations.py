@@ -5,10 +5,11 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services.project_service import project_service
+from ..services.local_only import local_only
 from ..core.uv_binary import find_uv_binary
 
 router = APIRouter(prefix="/integrations", tags=["integrations"])
@@ -93,7 +94,7 @@ async def get_integration_status(project_id: str, package: str):
     )
 
 
-@router.post("/{project_id}/install", response_model=InstallIntegrationResponse)
+@router.post("/{project_id}/install", response_model=InstallIntegrationResponse, dependencies=[Depends(local_only)])
 async def install_integration(project_id: str, request: InstallIntegrationRequest):
     """Install a Dagster integration in the project's virtual environment.
 
