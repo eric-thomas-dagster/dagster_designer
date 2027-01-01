@@ -139,6 +139,7 @@ html.tauri body {
 .dark .divide-gray-50 > :not([hidden]) ~ :not([hidden]),
 .dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) { border-color: #141a33; }
 .dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]) { border-color: #1c2242; }
+.dark .hover\:bg-white:hover { @apply bg-[#141a38]; }
 .dark .hover\:bg-gray-50:hover { @apply bg-[#141a38]; }
 .dark .hover\:bg-gray-100:hover { @apply bg-[#141a38]; }
 /* hover:text-gray-* (used ~110 times across the app for icon buttons, tab
