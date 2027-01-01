@@ -28,6 +28,7 @@ import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, ty
 import { PipelineOpEditor } from './PipelineOpEditor';
 import { StepNeedsConnection, stepInTrouble } from './StepNeedsConnection';
 import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
+import { neighbors, notMadeYet, type Neighbor } from '@/lib/pipelineNeighbors';
 import { RecipeStepSection } from './RecipeStepSection';
 import { SavedStepsNote } from './SavedStepsNote';
 import { applyStep, columnTraits, createdColumn, describeStep, isComplete, newStep, stepForColumn, STEP_KINDS, type RecipeStep as OrderedStep, type StepKind } from '@/lib/recipeSteps';
@@ -543,28 +544,28 @@ export function DataPreviewModal({
   // Empty-state "Run to here" — same materialize + auto-preview loop as the
   // node's play button, but triggered from inside the modal when the initial
   // preview came back with "not materialized". Keeps the click count low.
-  const handleRunToHere = async () => {
-    if (await partitionsApi.isPartitioned(projectId, assetKey)) {
+  const handleRunToHere = async (target: string = assetKey) => {
+    if (await partitionsApi.isPartitioned(projectId, target)) {
       if (onOpenLaunchpad) {
-        onOpenLaunchpad(assetKey);
+        onOpenLaunchpad(target);
       } else {
-        notify.info(`${assetKey} runs one part at a time, such as a day. Run it from the map, where you can choose which.`);
+        notify.info(`${target} runs one part at a time, such as a day. Run it from the map, where you can choose which.`);
       }
       return;
     }
     setRunningToHere(true);
     try {
-      const result = await projectsApi.materialize(projectId, [`+${assetKey}`]);
+      const result = await projectsApi.materialize(projectId, [`+${target}`]);
       if (!result.success) {
         const tail = (result.stderr || result.stdout || '').split('\n').slice(-4).join(' | ');
-        notify.problem(tail || 'It stopped without saying why.', { title: `${assetKey} didn’t run` });
+        notify.problem(tail || 'It stopped without saying why.', { title: `${target} didn’t run` });
         return;
       }
-      notify.success(`${assetKey} has run. Loading its data…`);
+      notify.success(`${target} has run. Loading its data…`);
       // Reload the preview — the cache was just invalidated by materialize.
       await loadData();
     } catch (e) {
-      notify.problem(e, { title: `${assetKey} didn’t run` });
+      notify.problem(e, { title: `${target} didn’t run` });
     } finally {
       setRunningToHere(false);
     }
@@ -574,8 +575,12 @@ export function DataPreviewModal({
   // (typically a dbt / multi-key group where the underlying table doesn't
   // exist yet). Detect that so we can render the Run-to-here empty state
   // instead of just showing the raw error text.
-  const trouble = stepInTrouble(error, existingPipeline?.steps);
-  const isNotMaterializedError = !!error && (
+  const project = useProjectStore((s) => s.currentProject);
+  const around = useMemo(() => (existingPipeline ? neighbors(project, existingPipeline.componentId) : { from: [], to: [] }), [project, existingPipeline]);
+  const waitsFor = notMadeYet(error, around.from);
+  const trouble = waitsFor ? undefined : stepInTrouble(error, existingPipeline?.steps);
+  const isNotMaterializedError = !!error && !trouble && (
+    !!waitsFor ||
     /run to here/i.test(error) ||
     /only runs when you say so/i.test(error) ||
     /not materialized/i.test(error) ||
@@ -2098,6 +2103,10 @@ export function DataPreviewModal({
   // ---- Sidebar layout: only the sections in use (or just opened) are shown; "Add a step" opens the rest. ----
   /** Something to save, when a pipeline's step is open. */
   const changed = !!existingPipeline && (recipeSteps.some((st) => !st.saved) || JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations));
+  const mayLeave = async (what: string): Promise<boolean> => {
+    const unsaved = recipeSteps.filter((st) => !st.saved).length || (changed ? 1 : 0);
+    return unsaved === 0 || await confirmDialog(`${what}? ${unsaved === 1 ? 'The change you made here isn\'t' : `The ${unsaved} changes you made here aren't`} saved yet.`, { title: 'Not saved yet', destructive: true, confirmLabel: 'Open it' });
+  };
   const sectionsInUse = useMemo(
     () => new Set(recipeSteps.map((st) => sectionForStep(st.id)).filter((x): x is string => !!x)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4238,10 +4247,10 @@ export function DataPreviewModal({
                       No data to show yet
                     </h3>
                     <p className="text-sm text-gray-600 mb-4">
-                      This step hasn’t run yet. Run it, and the steps before it, to see its data here.
+                      {waitsFor ? `“${stepTitle(waitsFor)}” isn’t made yet. Run the steps that make it, and the rows show up here.` : 'This step hasn’t run yet. Run it, and the steps before it, to see its data here.'}
                     </p>
                     <button
-                      onClick={handleRunToHere}
+                      onClick={() => void handleRunToHere(waitsFor)}
                       disabled={runningToHere}
                       className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-60"
                     >
@@ -4672,6 +4681,10 @@ export function DataPreviewModal({
             )}
             {mode === 'transform' && (
               <RecipePanel
+                runsIn={existingPipeline?.engine === 'warehouse' ? 'database' : undefined}
+                from={around.from}
+                to={around.to}
+                onOpenNeighbor={async (n: Neighbor) => { if (n.open && await mayLeave(`Open ${n.title}`)) openRecipeEditor(n.open.componentId, n.open.step); }}
                 steps={recipeSteps}
                 hasStart={!!existingPipeline && baseOps.length > 0}
                 onSave={existingPipeline && changed ? handleSaveAsNewAsset : undefined}
@@ -4679,11 +4692,7 @@ export function DataPreviewModal({
                 pipeline={existingPipeline && existingPipeline.steps.length > 1 ? {
                   current: existingPipeline.stepIndex,
                   rows: existingPipeline.steps.map((st) => ({ index: st.index, title: stepTitle(st.id), count: st.op_count ?? 0, closed: st.editable ? undefined : st.reason || "It can't be changed here." })),
-                  onOpen: async (next) => {
-                    const unsaved = recipeSteps.filter((st) => !st.saved).length || (JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations) ? 1 : 0);
-                    if (unsaved > 0 && !(await confirmDialog(`Open another step? ${unsaved === 1 ? 'The change you made here isn\'t' : `The ${unsaved} changes you made here aren't`} saved yet.`, { title: 'Not saved yet', destructive: true, confirmLabel: 'Open it' }))) return;
-                    openRecipeEditor(existingPipeline.componentId, next);
-                  },
+                  onOpen: async (next) => { if (await mayLeave('Open another step')) openRecipeEditor(existingPipeline.componentId, next); },
                 } : undefined}
                 previewAtStep={baseStepView ?? (previewAtStep !== null ? baseOps.length + previewAtStep : null)}
                 onSelectStep={(i) => {

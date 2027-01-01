@@ -31,4 +31,15 @@ describe('RecipePanel', () => {
     rerender(panel(-1)); key('ArrowUp'); expect(onOpen).toHaveBeenLastCalledWith(0);
     rerender(panel(1)); key('ArrowDown'); expect(onOpen).toHaveBeenLastCalledWith(3);
   });
+
+  it('says where the steps run, and opens the pipeline before or after', () => {
+    const onOpenNeighbor = vi.fn();
+    const before = { key: 'read', title: 'Large orders', assets: ['large_orders'], runsIn: 'python' as const, open: { componentId: 'read' } };
+    render(<RecipePanel steps={ops} runsIn="database" from={[before, { key: 'regions', title: 'Regions', assets: ['regions'] }]} to={[]} onOpenNeighbor={onOpenNeighbor} />);
+    expect(screen.getByText(/run in your database/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Large orders.*in Python/ }));
+    expect(onOpenNeighbor).toHaveBeenCalledWith(before);
+    expect(screen.queryByRole('button', { name: /Regions/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Goes to' })).toBeNull();
+  });
 });

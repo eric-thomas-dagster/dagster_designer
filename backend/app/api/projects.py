@@ -3564,6 +3564,11 @@ async def _upstream_without_that_day(project, asset_keys: list[str], day: str, h
     return found[::-1]
 
 
+def _with_all_before(selection: str) -> str:
+    """"+orders" is "run to here": orders and every step before it. Dagster reads that spelling as only one step back."""
+    return f'+key:"{selection[1:]}"' if selection.startswith("+") and ":" not in selection else selection
+
+
 @router.post("/{project_id}/materialize", response_model=MaterializeResponse)
 async def materialize_assets(project_id: str, request: MaterializeRequest):
     """Materialize assets using dg launch command.
@@ -3610,7 +3615,7 @@ async def materialize_assets(project_id: str, request: MaterializeRequest):
                 return MaterializeResponse(success=False, stdout="", stderr="",
                                            message="This project only reads that. It is made somewhere else, so there is nothing to run")
             request = request.model_copy(update={"asset_keys": made_here})
-            cmd.extend(["--assets", ",".join(request.asset_keys)])
+            cmd.extend(["--assets", ",".join(_with_all_before(k) for k in request.asset_keys)])
         else:
             # Everything this project can make.
             asset_keys = [node.data.get("asset_key", node.id) for node in project.graph.nodes if node.node_kind == "asset" and not _made_elsewhere(node.data)]
