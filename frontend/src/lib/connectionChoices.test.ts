@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectionLabel, severalOf, connectionsIn, fits, isOfType, typesToSetUp, wantedService, wantedTypes } from './connectionChoices';
+import { CONNECTION_HELP, connectionHelp, connectionLabel, severalOf, connectionsIn, fits, isOfType, typesToSetUp, wantedService, wantedTypes } from './connectionChoices';
 
 const project = [
   { component_type: 'dagster_community_components.SlackResourceComponent', attributes: { resource_key: 'team_slack' } },
@@ -37,6 +37,17 @@ describe('which connections a step can use', () => {
     expect(connectionLabel(slack, catalog)).toBe('Slack connection');
     expect(connectionLabel({ 'x-dagster-resource-type': ['SlackResource', 'PostgresResource'] }, catalog)).toBe('Connection');
     expect(connectionLabel({}, catalog)).toBeUndefined();
+  });
+  it('tells the connections of one step apart', () => {
+    const databases = { 'x-dagster-resource-type': ['PostgresResource', 'MssqlResource', 'MongoDBResource'] };
+    expect(connectionLabel(databases, catalog, 'resource_key')).toBe('Database connection');
+    expect(connectionLabel(databases, catalog, 'source_resource_key')).toBe('Connection to read from');
+    expect(connectionLabel(databases, catalog, 'destination_resource_key')).toBe('Connection to write to');
+    expect(connectionLabel(slack, catalog, 'slack_resource_key')).toBe('Slack connection');
+    expect(connectionHelp('Key of a Kafka connection in this project (KafkaResourceComponent)')).toBe(CONNECTION_HELP);
+    expect(connectionHelp('Where the approvals are kept.')).toBe('Where the approvals are kept.');
+  });
+  it('finds what to set up', () => {
     expect(typesToSetUp(catalog, ['SlackResource']).map((c) => c.id)).toEqual(['slack_resource']);
   });
 

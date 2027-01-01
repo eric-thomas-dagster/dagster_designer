@@ -51,7 +51,7 @@ export function SchemaField({
   const catalog = useConnectionCatalog();
   const { simple } = useSimpleMode();
   const words = fieldWords(name, field, simple, labelFor(name, field));
-  const label = (isResourceField(name, field) && connectionLabel(field, catalog)) || words.label;
+  const label = (isResourceField(name, field) && connectionLabel(field, catalog, name)) || words.label;
   const description = typeof field.description === 'string' ? words.help : undefined;
 
   if (isResourceField(name, field)) {

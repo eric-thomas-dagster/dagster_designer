@@ -13,7 +13,7 @@ import { TranslationEditor } from './TranslationEditor';
 import { EnhancedDataQualityChecksBuilder } from './EnhancedDataQualityChecksBuilder';
 import { useProjectStore } from '@/hooks/useProject';
 import { heldKeyHelp, keyHelp, keyLabel, savedTwinShown } from '@/lib/savedKeys';
-import { CONNECTION_HELP, connectionLabel, connectionsIn, DATABASES, severalOf, wantedService, picksConnection, wantedTypes } from '@/lib/connectionChoices';
+import { CONNECTION_HELP, connectionHelp, connectionLabel, connectionsIn, DATABASES, severalOf, wantedService, picksConnection, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from './FieldHelp';
 import { saveGuided } from '@/lib/addStep';
 import { optionLabel } from '@/lib/fieldHelp';
@@ -3000,9 +3000,10 @@ export function ComponentConfigModal({
                 // two fields both labeled bare "resource_key" with nothing
                 // to tell them apart, confirmed confusing live.
                 const isDestinationResourceKey = fieldName === 'resource_key' && fieldSchema.type !== 'object' && !isResourceComponentType;
-                const connection = isDestinationResourceKey ? connectionLabel(fieldSchema, connectionCatalog) : undefined;
+                const connection = isDestinationResourceKey || takesConnection(fieldName) ? connectionLabel(fieldSchema, connectionCatalog, fieldName) : undefined;
                 const words = isUnifiedSource ? { label: 'Data source', help: "Where this step's data comes from." }
                   : isDestinationResourceKey ? { label: connection ?? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource'), help: connection ? CONNECTION_HELP : fieldSchema.description }
+                    : connection ? { label: connection, help: connectionHelp(fieldSchema.description) }
                     : wordsFor(fieldName, fieldSchema);
                 const star = (componentSchema.schema?.required?.includes(fieldName) || needed.includes(fieldName)) && <span className="text-red-500 ml-1">*</span>;
                 if (fieldSchema.type === 'boolean') {

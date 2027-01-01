@@ -71,12 +71,26 @@ export function typesToSetUp(catalog: Array<ConnectionType & { component_type?: 
 /** Shown under the setting, in place of the library's own text about resource keys. */
 export const CONNECTION_HELP = 'Set it up once and reuse it, or fill in the login just for this step.';
 
-/** "Slack connection" when only one kind fits, otherwise "Connection". */
-export function connectionLabel(field: Field, catalog: Array<ConnectionType & { component_type?: string }>): string | undefined {
+/** What a connection is for, in steps that take more than one: the start of the setting's name says so. */
+const ROLES: Record<string, string> = {
+  llm: 'AI connection', embedding: 'Embedding connection', rerank: 'Reranking connection', vector_store: 'Vector store connection',
+  graph: 'Graph database connection', bucket: 'File storage connection', source: 'Connection to read from', destination: 'Connection to write to',
+};
+const DATABASE_KINDS = new Set([...DATABASES, 'MongoDBResource']);
+
+/** The library's text about a resource key is for people who write YAML. Anything else it says is worth reading. */
+export const connectionHelp = (description: unknown) =>
+  typeof description === 'string' && !/^(optional )?((the )?(key|name)( \([^)]*\))? of|(optional )?resource key|resource_key)\b/i.test(description.trim()) ? description : CONNECTION_HELP;
+
+/** "Slack connection" when only one kind fits, "Database connection" when it can be any database, otherwise "Connection". */
+export function connectionLabel(field: Field, catalog: Array<ConnectionType & { component_type?: string }>, name = ''): string | undefined {
   const wanted = wantedTypes(field);
   if (!wanted?.length) return undefined;
   const service = wantedService(field);
   if (service) return `${service} connection`;
+  const role = ROLES[name.replace(/_resource_(key|name)$/, '')];
+  if (role) return role;
   const types = typesToSetUp(catalog, wanted);
+  if (wanted.length > 1 && wanted.every((w) => DATABASE_KINDS.has(w))) return 'Database connection';
   return types.length === 1 ? `${connectionName(types[0].name)} connection` : 'Connection';
 }
