@@ -11,6 +11,12 @@
  */
 type HasId = { id: string };
 
+/** Components the library has replaced with a better one (`deprecated` in its list) aren't offered any more. What a
+ *  project already uses keeps working, and can still be opened and edited. */
+export function current<T>(components: T[] | undefined | null): T[] {
+  return (components ?? []).filter((c) => !(c as { deprecated?: unknown }).deprecated);
+}
+
 const SUPERSEDED_SUFFIXES = ['_to_database_asset', '_to_file_asset'];
 
 export function dropSuperseded<T extends HasId>(components: T[]): T[] {

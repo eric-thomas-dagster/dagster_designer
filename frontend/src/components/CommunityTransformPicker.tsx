@@ -5,6 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Search, Package, Loader2, Download, Info } from 'lucide-react';
 import { notify } from './Notifications';
 import { API_BASE, projectsApi } from '@/services/api';
+import { current } from '../lib/ingestionCatalog';
 import { sayNotAdded, installViaCli } from '../lib/installViaCli';
 import { useProjectStore } from '@/hooks/useProject';
 import { DBT_UPSTREAM_REASON, isDbtBackedType } from '@/lib/dbtUpstream';
@@ -68,7 +69,7 @@ export function CommunityTransformPicker({
   const filtered = useMemo<ManifestComponent[]>(() => {
     if (!manifest?.components) return [];
     const q = query.toLowerCase().trim();
-    const transforms = manifest.components.filter((c) => c.category === 'transformation');
+    const transforms = current(manifest.components).filter((c) => c.category === 'transformation');
     return q ? findComponents(transforms, q) : transforms;
   }, [manifest, query]);
 

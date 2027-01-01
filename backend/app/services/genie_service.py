@@ -1789,7 +1789,7 @@ async def plan(
         fetch_claude_md(),
         return_exceptions=False,
     )
-    components: list[dict[str, Any]] = manifest.get("components") or []
+    components: list[dict[str, Any]] = [c for c in manifest.get("components") or [] if not c.get("deprecated")]
     if not components:
         raise GenieError("Manifest returned no components")
 

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Loader2, Plus, X } from 'lucide-react';
+import { current } from '@/lib/ingestionCatalog';
 import { useLiveAgent } from '@/lib/liveAgent';
 import { useProjectStore } from '@/hooks/useProject';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
@@ -234,7 +235,7 @@ export function ComponentFields({ step, set }: { step: Step; set: SetStep }) {
       return res.json() as Promise<{ components: { id: string; name: string; category: string; description?: string; component_type?: string }[] }>;
     },
   });
-  const all = useMemo(() => (manifest?.components ?? []).filter((c) => c.category === 'transformation' && c.component_type), [manifest]);
+  const all = useMemo(() => current(manifest?.components).filter((c) => c.category === 'transformation' && c.component_type), [manifest]);
   const chosen = all.find((c) => c.component_type === step.component_type);
   const { data: form, isFetching, error } = useQuery({ queryKey: ['component-in-agent', chosen?.id], queryFn: () => agentsApi.componentForm(chosen!.id), enabled: !!chosen, staleTime: 15 * 60_000, retry: false });
   const found = all.filter((c) => `${c.name} ${c.description ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()));

@@ -1882,6 +1882,8 @@ export interface CommunityTemplate {
    *  community-templates repo. Consumers should degrade to schema-field
    *  heuristics when absent. */
   produces?: Produces[];
+  /** Replaced by another component (`superseded_by`): no longer offered. */
+  deprecated?: unknown;
 }
 
 export const communityTemplatesApi = {

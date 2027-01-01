@@ -1,8 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { dropSuperseded } from './ingestionCatalog';
+import { current, dropSuperseded } from './ingestionCatalog';
 
 const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
 const mk = (...list: string[]) => list.map((id) => ({ id }));
+
+describe('current', () => {
+  it('leaves out what the library has replaced', () => {
+    expect(current([{ id: 's3_copy_object_asset', deprecated: true }, { id: 'object_store_copy_asset' }]).map((c) => c.id)).toEqual(['object_store_copy_asset']);
+    expect(current(undefined)).toEqual([]);
+  });
+});
 
 describe('dropSuperseded', () => {
   it('hides the older load-only component when the one-stop ingestion exists', () => {

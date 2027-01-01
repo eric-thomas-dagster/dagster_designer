@@ -106,7 +106,7 @@ async def steps_for(component: Any) -> list[dict[str, Any]]:
     kind, service = _type(component).split(".")[-1].removesuffix("Component"), (component.attributes or {}).get("service")
     out = []
     for c in (await fetch_manifest()).get("components", []):
-        if c.get("category") == "resource" or c.get("produces") == ["resource"]:
+        if c.get("category") == "resource" or c.get("produces") == ["resource"] or c.get("deprecated"):
             continue
         for takes in (index.get("connections") or {}).get(c["id"], []):
             if kind in takes["types"] and (kind != "ServiceLoginResource" or takes.get("service") == service):

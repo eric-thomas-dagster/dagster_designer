@@ -614,6 +614,7 @@ async def plan_stream(
     manifest = await genie_service.fetch_manifest()
     components = [c for c in manifest.get("components", []) if c.get("id")]
     by_id = {c["id"]: c for c in components}
+    components = [c for c in components if not c.get("deprecated")]  # replaced ones still resolve, but aren't offered
     components, scope_note = scoped_pool(components, scope)
     cwd = str(project_dir) if project_dir and project_dir.is_dir() else tempfile.gettempdir()
     overview = project_overview(project_dir)
