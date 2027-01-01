@@ -14,8 +14,10 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 import { projectsApi } from '@/services/api';
 import { classifyStatus, type StatusBucket } from '@/lib/status';
-import { dbtPicture, DBT_BOX, type DbtBox } from '@/lib/dbtPicture';
-import { AlertCircle, Camera, CheckCircle2, Database, Layers as LayersIcon, MinusCircle, Table as TableIcon, XCircle } from 'lucide-react';
+import { runWord } from '@/lib/dbtPage';
+import { dbtPicture, DBT_BOX, HOW, type Around, type DbtBox } from '@/lib/dbtPicture';
+import { stepTitle } from '@/lib/stepTitle';
+import { AlertCircle, Box, Camera, ChartColumn, CheckCircle2, Database, Layers as LayersIcon, MinusCircle, Table as TableIcon, XCircle } from 'lucide-react';
 
 // dbt Cloud calls this "Lenses" -- coloring the DAG by a chosen dimension
 // instead of (or alongside) resource type. "freshness" isn't here: dbt
@@ -24,9 +26,9 @@ import { AlertCircle, Camera, CheckCircle2, Database, Layers as LayersIcon, Minu
 // adding it as a lens would mean fabricating a signal, not surfacing one.
 export type Lens = 'status' | 'materialization' | 'tests';
 export const LENS_OPTIONS: { value: Lens; label: string }[] = [
-  { value: 'status', label: 'Last run status' },
-  { value: 'materialization', label: 'Materialization' },
-  { value: 'tests', label: 'Test status' },
+  { value: 'status', label: 'How the last run went' },
+  { value: 'tests', label: 'How the tests went' },
+  { value: 'materialization', label: 'What it is built as' },
 ];
 
 const MATERIALIZATION_COLORS: Record<string, string> = {
@@ -66,21 +68,24 @@ function lensDot(lens: Lens, model: any): { color: string; title: string } | nul
   if (lens === 'materialization') {
     const mat = model?.materialization as string | undefined;
     if (!mat) return null;
-    return { color: MATERIALIZATION_COLORS[mat] || '#cbd5e1', title: `Materialization: ${mat}` };
+    return { color: MATERIALIZATION_COLORS[mat] || '#cbd5e1', title: HOW[mat] ?? mat };
   }
   if (lens === 'tests') {
     const bucket = worstTestStatus(model);
     if (!bucket || !STATUS_DOT_COLOR[bucket]) return null;
-    return { color: STATUS_DOT_COLOR[bucket], title: `Worst test status: ${bucket}` };
+    return { color: STATUS_DOT_COLOR[bucket], title: `Tests: ${{ success: 'all passed', failure: "one or more didn't pass", warning: 'one or more gave a warning', skipped: 'skipped', unknown: '' }[bucket]}` };
   }
   // 'status'
   const bucket = classifyStatus(model?.last_run_status);
   if (!STATUS_DOT_COLOR[bucket]) return null;
-  return { color: STATUS_DOT_COLOR[bucket], title: `Last run: ${model?.last_run_status}` };
+  return { color: STATUS_DOT_COLOR[bucket], title: `Last run: ${runWord(model?.last_run_status).toLowerCase()}` };
 }
 
 interface DbtLineageViewProps {
   models: Awaited<ReturnType<typeof projectsApi.listDbtModels>>['models'];
+  /** What this project does before and after dbt. */
+  around?: Around;
+  onAssetClick?: (assetKey: string) => void;
   onModelClick?: (uniqueId: string) => void;
   selectedUniqueId?: string | null;
   /** Owned by the caller (DbtPanel's tab-bar row), not this component --
@@ -94,9 +99,9 @@ interface DbtLineageViewProps {
  * The models, sources, seeds and snapshots of a dbt project from left to right, drawn like the steps of an agent.
  * The mark on a box says what the chosen lens shows. Clicking one opens the same details as in the table.
  */
-export function DbtLineageView({ models, onModelClick, selectedUniqueId, lens = 'status' }: DbtLineageViewProps) {
+export function DbtLineageView({ models, around, onAssetClick, onModelClick, selectedUniqueId, lens = 'status' }: DbtLineageViewProps) {
   // Where the boxes go depends only on the models, so picking one or another lens doesn't work it out again.
-  const placed = useMemo(() => dbtPicture(models), [models]);
+  const placed = useMemo(() => dbtPicture(models, around, (k) => stepTitle(k)), [models, around]);
   const near = useMemo(() => {
     const lit = new Set<string>();
     if (selectedUniqueId) for (const l of placed.lines) if (l.source === selectedUniqueId || l.target === selectedUniqueId) lit.add(`${l.source}>${l.target}`);
@@ -133,7 +138,7 @@ export function DbtLineageView({ models, onModelClick, selectedUniqueId, lens = 
           nodesConnectable={false}
           proOptions={{ hideAttribution: true }}
           // A source that isn't read in full has no details to open.
-          onNodeClick={(_, node) => { if (node.data.model) onModelClick?.(node.id); }}
+          onNodeClick={(_, node) => { if (node.data.model) onModelClick?.(node.id); else if (node.data.assetKey) onAssetClick?.(node.data.assetKey); }}
         >
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
           <Controls showInteractive={false} />
@@ -173,6 +178,8 @@ const KIND: Record<string, { icon: typeof Database; look: string; mini: string }
   seed: { icon: TableIcon, look: 'text-amber-600', mini: '#fbbf24' },
   snapshot: { icon: Camera, look: 'text-purple-600', mini: '#a78bfa' },
   model: { icon: LayersIcon, look: 'text-indigo-600', mini: '#818cf8' },
+  asset: { icon: Box, look: 'text-gray-600', mini: '#9ca3af' },
+  exposure: { icon: ChartColumn, look: 'text-emerald-600', mini: '#34d399' },
 };
 type BoxData = DbtBox & { lens: Lens; picked: boolean };
 
@@ -188,7 +195,7 @@ function Mark({ lens, model }: { lens: Lens; model: any }) {
 function DbtGraphNode({ data }: NodeProps<BoxData>) {
   const { icon: Icon, look } = KIND[data.kind] ?? KIND.model;
   return (
-    <div style={DBT_BOX} title={data.full} className={`relative flex items-center gap-2 rounded-lg border px-3 ${data.kind === 'source' ? 'bg-gray-100' : 'bg-white'} ${data.model ? 'cursor-pointer hover:border-violet-400' : ''} ${data.picked ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300'}`}>
+    <div style={DBT_BOX} title={data.full} className={`relative flex items-center gap-2 rounded-lg border px-3 ${data.model ? 'bg-white' : 'bg-gray-100'} ${data.model || data.assetKey ? 'cursor-pointer hover:border-violet-400' : ''} ${data.picked ? 'border-violet-500 ring-1 ring-violet-500' : 'border-gray-300'}`}>
       {data.before && <Handle type="target" position={Position.Left} style={DOT} />}
       <Icon className={`h-4 w-4 flex-shrink-0 ${look}`} aria-hidden />
       <span className="min-w-0 flex-1">

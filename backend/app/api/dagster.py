@@ -244,6 +244,8 @@ class InstallComponentRequest(BaseModel):
 
     project_id: str
     component_type: str
+    # The dbt project it is for, from the project's folder. Without it, the folders at the top are looked through.
+    dbt_relative_path: str | None = None
 
 
 @router.post("/install-component")
@@ -277,7 +279,7 @@ async def install_component(request: InstallComponentRequest):
             adapter_type = 'duckdb'  # default
 
             # Look for git repos in the project directory
-            for item in dagster_project_path.iterdir():
+            for item in [dagster_project_path / request.dbt_relative_path] if request.dbt_relative_path else dagster_project_path.iterdir():
                 if item.is_dir() and not item.name.startswith('.') and item.name not in ['src', 'tests']:
                     detected = project_service._detect_dbt_adapter(item)
                     if detected != 'duckdb':  # Use non-default if found

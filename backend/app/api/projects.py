@@ -5950,7 +5950,7 @@ def _find_dbt_projects(project_root: Path) -> list[DbtProjectSummary]:
     # showed every dbt project twice once its component had built.
     for p in find_files(project_root, 'dbt_project.yml', SKIP_DIRS | {'target', 'dbt_packages'}):
         try:
-            parsed = _yaml.safe_load(p.read_text()) or {}
+            parsed = _yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         except Exception:
             continue
         model_paths = parsed.get('model-paths') or parsed.get('source-paths') or ['models']
@@ -6228,6 +6228,7 @@ class DbtTestDetail(BaseModel):
     last_run_message: str | None = None
     last_run_failures: int | None = None
     duration_ms: int | None = None
+    last_run_at: float | None = None
 
 
 class DbtModelSummary(BaseModel):
@@ -6249,6 +6250,10 @@ class DbtModelSummary(BaseModel):
     tests_detail: list[DbtTestDetail] = [] # enriched list — for the Tests section in the drawer
     last_run_status: str | None = None    # success | fail | error | skip | None
     last_run_duration_ms: int | None = None
+    last_run_at: float | None = None
+    last_run_message: str | None = None   # why it broke
+    last_run_id: str | None = None        # the Dagster run, when Dagster ran it last
+    asset_key: str | None = None          # the same model as a Dagster asset
     row_count: int | None = None
     bytes_bytes: int | None = None
 
@@ -6258,6 +6263,8 @@ class DbtModelListResponse(BaseModel):
     project_name: str | None = None
     models: list[DbtModelSummary]
     stats: dict[str, int] = {}
+    made_by: list[dict] = []   # assets that load a source: {asset_key, models: [unique ids]}
+    used_by: list[dict] = []   # assets that read a model, the same
 
 
 _dbt_artifact_cache: dict[str, tuple[float, dict]] = {}
@@ -6377,6 +6384,7 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
             model_columns = n.data.get('columns') or {}
             cloud_models.append(DbtModelSummary(
                 unique_id=f"model.cloud.{asset_key}",
+                asset_key=asset_key,
                 name=name,
                 resource_type=('seed' if 'dbt seed' in (n.data.get('description') or '').lower()
                                else 'snapshot' if 'dbt snapshot' in (n.data.get('description') or '').lower()
@@ -6437,17 +6445,19 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
     # Prefer the accumulated results file (maintained by the run endpoint)
     # so that running a single model doesn't wipe out last-run status for
     # every other model in the panel.
-    acc_path = dbt_root / 'target' / 'accumulated_run_results.json'
-    run_results = _load_dbt_artifact(acc_path if acc_path.exists() else dbt_root / 'target' / 'run_results.json')
+    from ..services import dbt_on_dagster
+    as_assets = dbt_on_dagster.models_as_assets(manifest, project.graph.nodes)
+    made_by, used_by = dbt_on_dagster.around(manifest, as_assets, project.graph.nodes)
 
     # Build helper maps from the auxiliary artifacts. All optional —
     # freshly-scaffolded projects have no target/ dir yet.
     catalog_nodes = (catalog.get('nodes') or {})
-    run_by_id: dict[str, dict] = {}
-    for r in run_results.get('results', []):
-        uid = r.get('unique_id')
-        if uid:
-            run_by_id[uid] = r
+    target = dbt_root / 'target'
+    run_by_id = await asyncio.to_thread(
+        dbt_on_dagster.with_dagster,
+        dbt_on_dagster.newest_results(_load_dbt_artifact(target / 'accumulated_run_results.json'), _load_dbt_artifact(target / 'run_results.json')),
+        manifest, as_assets, root,
+    )
 
     # Aggregate tests that reference each model. We keep the legacy
     # `unique_id list per model` for backwards compatibility AND build
@@ -6482,8 +6492,10 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
             last_run_message=(rr.get('message') or None),
             last_run_failures=rr.get('failures') if isinstance(rr.get('failures'), int) else None,
             duration_ms=int(rr.get('execution_time', 0) * 1000) if rr.get('execution_time') is not None else None,
+            last_run_at=rr.get('at') or None,
         )
-        for target in refs:
+        # A test between two models is the one's it is written on.
+        for target in ([node['attached_node']] if node.get('attached_node') else refs):
             tests_by_model.setdefault(target, []).append(uid)
             tests_detail_by_model.setdefault(target, []).append(detail)
 
@@ -6556,6 +6568,10 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
             tests_detail=tests_detail_by_model.get(uid, []),
             last_run_status=(rr or {}).get('status'),
             last_run_duration_ms=int((rr or {}).get('execution_time', 0) * 1000) if rr and (rr.get('execution_time') is not None) else None,
+            last_run_at=(rr or {}).get('at') or None,
+            last_run_message=((rr or {}).get('message') or None) if (rr or {}).get('status') not in ('success', None) else None,
+            last_run_id=(rr or {}).get('run_id'),
+            asset_key=as_assets.get(uid),
             row_count=row_count,
             bytes_bytes=bytes_bytes,
         ))
@@ -6573,6 +6589,8 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
         project_name=chosen.name,
         models=models,
         stats=stats,
+        made_by=made_by,
+        used_by=used_by,
     )
 
 
@@ -6644,7 +6662,7 @@ async def get_dbt_docs(project_id: str, dbt_relative_path: str | None = None):
     ]:
         if candidate.exists() and candidate.is_file():
             try:
-                overview_md = candidate.read_text()
+                overview_md = _docs_block_pattern().sub(lambda m: m.group(2).strip(), candidate.read_text(encoding="utf-8"))
                 overview_rel = str(candidate.relative_to(dbt_root))
                 break
             except Exception:
@@ -6662,10 +6680,12 @@ async def get_dbt_docs(project_id: str, dbt_relative_path: str | None = None):
         if any(part in skip for part in rel.parts):
             continue
         try:
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
         except Exception:
             continue
         for m in pat.finditer(text):
+            if str(rel) == overview_rel and m.group(1).strip('_').endswith('overview'):
+                continue  # shown above
             blocks.append(DbtDocsBlock(
                 name=m.group(1),
                 content=m.group(2).strip(),
@@ -6850,13 +6870,14 @@ async def dbt_docs_generate(project_id: str, request: ScaffoldDbtDocsRequest):
         raise HTTPException(status_code=404, detail=f"No dbt_project.yml at {request.dbt_relative_path}")
 
     # Use the venv's dbt if present; falls back to whatever is on PATH.
-    from ..core.uv_binary import venv_bin_path as _venv_bin_path, project_subprocess_env as _proj_env
+    from ..core.uv_binary import venv_bin_path as _venv_bin_path
+    from ..services.dbt_edit import dbt_env as _proj_env
     _dbt_resolved = _venv_bin_path(root / '.venv', 'dbt')
     dbt_bin = str(_dbt_resolved) if _dbt_resolved.exists() else 'dbt'
     started = _time.time()
     try:
-        r = _sp.run(
-            [dbt_bin, 'docs', 'generate', '--no-use-colors'],
+        r = await asyncio.to_thread(
+            _sp.run, [dbt_bin, 'docs', 'generate', '--no-use-colors'],
             cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
         )
     except _sp.TimeoutExpired:
@@ -7735,94 +7756,28 @@ async def add_dbt_test(project_id: str, request: AddDbtTestRequest):
         if test_path.exists():
             raise HTTPException(status_code=409, detail=f"Test already exists at {test_path.relative_to(dbt_root)}")
         header = f"-- {request.description or f'Custom test: {name}'}\n\n"
-        test_path.write_text(header + request.sql.strip() + '\n')
+        from ..services import dbt_edit
+        try:
+            await asyncio.to_thread(dbt_edit.changing, project_service._get_project_dir(project), dbt_root, [test_path],
+                                    lambda: test_path.write_text(header + request.sql.strip() + '\n', encoding='utf-8'))
+        except dbt_edit.DbtEditError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         return DbtTestOpResponse(success=True, relative_path=str(test_path.relative_to(dbt_root)), detail=f"Wrote {name}.sql")
 
-    # Generic tests — need a schema.yml to edit. Use the manifest's
-    # patch_path if the model already has a yml entry; otherwise write
-    # to models/schema.yml adjacent to the sql file so dbt picks it up.
-    patch_path = node.get('patch_path')  # e.g. "jaffle_shop://models/schema.yml"
-    if patch_path:
-        # Strip the "<package>://" prefix
-        rel = patch_path.split('://', 1)[-1]
-        yml_path = dbt_root / rel
-    else:
-        sql_rel = node.get('original_file_path') or ''
-        yml_path = dbt_root / (Path(sql_rel).parent / 'schema.yml' if sql_rel else 'models/schema.yml')
-
-    existing: dict = {}
-    if yml_path.exists():
-        try:
-            existing = _yaml.safe_load(yml_path.read_text()) or {}
-        except Exception:
-            existing = {}
-    existing.setdefault('version', 2)
-    models = list(existing.get('models') or [])
-
-    model_entry = next((m for m in models if m.get('name') == model_name), None)
-    if model_entry is None:
-        model_entry = {'name': model_name}
-        models.append(model_entry)
-
-    # Build the test entry — dbt yaml accepts either a bare string
-    # (e.g. `- not_null`) or a `- name: config` mapping.
-    def _test_entry() -> Any:
-        if request.kind == 'not_null':
-            return 'not_null'
-        if request.kind == 'unique':
-            return 'unique'
-        if request.kind == 'accepted_values':
-            values = request.values or []
-            if not values:
-                raise HTTPException(status_code=400, detail="accepted_values needs at least one value.")
-            return {'accepted_values': {'values': values}}
-        if request.kind == 'relationships':
-            if not request.to_model_name or not request.to_field:
-                raise HTTPException(status_code=400, detail="relationships needs to_model_name + to_field.")
-            return {'relationships': {'to': f"ref('{request.to_model_name}')", 'field': request.to_field}}
+    from ..services import dbt_edit
+    try:
         if request.kind == 'dbt_utils':
             if not request.package_test_name:
                 raise HTTPException(status_code=400, detail="package_test_name required for dbt_utils tests.")
-            return {request.package_test_name: (request.package_test_config or {})}
-        raise HTTPException(status_code=400, detail=f"Unknown test kind: {request.kind}")
-
-    entry = _test_entry()
-
-    if request.column:
-        # Column-level test — upsert the column block, then append.
-        cols = list(model_entry.get('columns') or [])
-        col_entry = next((c for c in cols if c.get('name') == request.column), None)
-        if col_entry is None:
-            col_entry = {'name': request.column}
-            cols.append(col_entry)
-        tests = list(col_entry.get('tests') or [])
-        # De-dupe: if identical entry already exists, skip.
-        tests.append(entry)
-        col_entry['tests'] = _dedupe_tests(tests)
-        model_entry['columns'] = cols
-    else:
-        # Model-level test.
-        tests = list(model_entry.get('tests') or [])
-        tests.append(entry)
-        model_entry['tests'] = _dedupe_tests(tests)
-
-    existing['models'] = models
-    yml_path.parent.mkdir(parents=True, exist_ok=True)
-    yml_path.write_text(_yaml.dump(existing, sort_keys=False))
+            entry = {request.package_test_name: (request.package_test_config or {})}
+        else:
+            entry = dbt_edit.test_entry(request.kind, values=request.values, to_model=request.to_model_name, to_field=request.to_field)
+        yml_path = dbt_edit.file_of(dbt_root, node)
+        await asyncio.to_thread(dbt_edit.changing, project_service._get_project_dir(project), dbt_root, [yml_path],
+                                lambda: dbt_edit.change_model(dbt_root, node, tests=[(request.column, entry)]))
+    except dbt_edit.DbtEditError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return DbtTestOpResponse(success=True, relative_path=str(yml_path.relative_to(dbt_root)), detail=f"Added {request.kind} test to {model_name}")
-
-
-def _dedupe_tests(tests: list) -> list:
-    """Preserve order but drop exact duplicates (e.g. hitting Add twice
-    on `not_null` for the same column)."""
-    seen = []
-    out = []
-    for t in tests:
-        key = json.dumps(t, sort_keys=True) if not isinstance(t, str) else t
-        if key in seen: continue
-        seen.append(key)
-        out.append(t)
-    return out
 
 
 class DeleteDbtTestRequest(BaseModel):
@@ -7837,7 +7792,7 @@ async def delete_dbt_test(project_id: str, request: DeleteDbtTestRequest):
     is looked up in manifest.json — for singular tests we delete the
     .sql file; for generic tests we scrub the corresponding entry from
     the schema.yml identified by patch_path."""
-    import yaml as _yaml
+    from ..services import dbt_edit
     project = project_service.get_project(project_id)
     dbt_root = _resolve_dbt_root_for_write(project, request.dbt_relative_path)
 
@@ -7859,13 +7814,14 @@ async def delete_dbt_test(project_id: str, request: DeleteDbtTestRequest):
         p = dbt_root / rel
         if p.exists() and p.suffix == '.sql':
             p.unlink()
+            await asyncio.to_thread(dbt_edit.read_again, project_service._get_project_dir(project), dbt_root)
             return DbtTestOpResponse(success=True, relative_path=str(p.relative_to(dbt_root)), detail="Removed singular test file.")
         raise HTTPException(status_code=404, detail=f"Singular test file not found at {rel}")
 
     # Generic test — locate schema.yml via patch_path on the *model*
     # this test attaches to.
     depends_on = (test_node.get('depends_on') or {}).get('nodes') or []
-    model_uid = next((d for d in depends_on if d.startswith('model.') or d.startswith('source.') or d.startswith('seed.')), None)
+    model_uid = test_node.get('attached_node') or next((d for d in depends_on if d.startswith('model.') or d.startswith('source.') or d.startswith('seed.')), None)
     if not model_uid:
         raise HTTPException(status_code=400, detail="Cannot locate the model this test attaches to.")
     model_node = (manifest.get('nodes') or {}).get(model_uid) or (manifest.get('sources') or {}).get(model_uid)
@@ -7880,12 +7836,12 @@ async def delete_dbt_test(project_id: str, request: DeleteDbtTestRequest):
         raise HTTPException(status_code=404, detail=f"schema.yml not found at {rel}")
 
     try:
-        yml_data = _yaml.safe_load(yml_path.read_text()) or {}
-    except Exception as e:
+        y, yml_data = dbt_edit.load(yml_path)
+    except dbt_edit.DbtEditError as e:
         raise HTTPException(status_code=500, detail=f"Failed to parse schema.yml: {e}")
 
     changed = False
-    for entries_key in ('models', 'sources'):
+    for entries_key in ('models', 'seeds', 'snapshots', 'sources'):
         for m in (yml_data.get(entries_key) or []):
             if m.get('name') != model_node.get('name'):
                 continue
@@ -7897,23 +7853,29 @@ async def delete_dbt_test(project_id: str, request: DeleteDbtTestRequest):
                     for c in cols:
                         if c.get('name') != target_col:
                             continue
-                        tests = c.get('tests') or []
-                        new_tests = _filter_out_test(tests, test_kind, kwargs)
-                        if len(new_tests) != len(tests):
-                            c['tests'] = new_tests
-                            changed = True
+                        changed = _drop_test(c, test_kind, kwargs) or changed
                 else:
-                    tests = tbl.get('tests') or []
-                    new_tests = _filter_out_test(tests, test_kind, kwargs)
-                    if len(new_tests) != len(tests):
-                        tbl['tests'] = new_tests
-                        changed = True
+                    changed = _drop_test(tbl, test_kind, kwargs) or changed
 
     if not changed:
         raise HTTPException(status_code=404, detail="Test entry not found in schema.yml (may have been removed manually).")
 
-    yml_path.write_text(_yaml.dump(yml_data, sort_keys=False))
+    dbt_edit.save(yml_path, y, yml_data)
+    await asyncio.to_thread(dbt_edit.read_again, project_service._get_project_dir(project), dbt_root)
     return DbtTestOpResponse(success=True, relative_path=str(yml_path.relative_to(dbt_root)), detail=f"Removed {test_kind} test from {model_node.get('name')}")
+
+
+def _drop_test(holder: dict, kind: str, kwargs: dict) -> bool:
+    for key in ('tests', 'data_tests'):
+        tests = holder.get(key) or []
+        left = _filter_out_test(tests, kind, kwargs)
+        if len(left) != len(tests):
+            if left:
+                holder[key] = left
+            else:
+                del holder[key]
+            return True
+    return False
 
 
 def _filter_out_test(tests: list, kind: str, kwargs: dict) -> list:
@@ -7934,7 +7896,7 @@ def _filter_out_test(tests: list, kind: str, kwargs: dict) -> list:
         if isinstance(t, dict) and len(t) == 1:
             k = next(iter(t.keys()))
             if not dropped and k == kind:
-                cfg = t[k] or {}
+                cfg = {**(t[k] or {}), **((t[k] or {}).get('arguments') or {})}  # newer dbt puts them one deeper
                 # For accepted_values: compare `values`. For
                 # relationships: compare `to` + `field`. Otherwise
                 # drop the first match (best-effort).
@@ -10844,8 +10806,9 @@ async def dbt_source_freshness(project_id: str, dbt_relative_path: str | None = 
             table_name=node.get('name', ''),
             schema=node.get('schema'),
             loaded_at_field=loaded_at,
-            max_loaded_at_field_pass=(freshness.get('warn_after') if isinstance(freshness.get('warn_after'), dict) else None),
-            max_loaded_at_field_error=(freshness.get('error_after') if isinstance(freshness.get('error_after'), dict) else None),
+            # dbt writes a limit nobody set as one with an empty count.
+            max_loaded_at_field_pass=(freshness.get('warn_after') if (freshness.get('warn_after') or {}).get('count') else None),
+            max_loaded_at_field_error=(freshness.get('error_after') if (freshness.get('error_after') or {}).get('count') else None),
             last_run_status=(fresh or {}).get('status'),
             last_loaded_at=(fresh or {}).get('max_loaded_at'),
             max_age_seconds=max_age,
@@ -11066,10 +11029,10 @@ async def dbt_model_preview(project_id: str, request: DbtModelPreviewRequest):
     if request.target:
         cmd.extend(['--target', request.target])
 
-    from ..core.uv_binary import project_subprocess_env as _proj_env
+    from ..services.dbt_edit import dbt_env as _proj_env
     started = _time.time()
     try:
-        r = _sp.run(cmd, cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+        r = await asyncio.to_thread(_sp.run, cmd, cwd=str(dbt_root), env=_proj_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     except _sp.TimeoutExpired:
         return DbtModelPreviewResponse(success=False, error="dbt show timed out after 3 minutes.", duration_ms=int((_time.time() - started) * 1000))
 
@@ -11357,7 +11320,8 @@ class RunDbtModelRequest(BaseModel):
     """Run one (or a small set of) dbt models via `dbt build`. Uses the
     project's venv so it inherits every adapter the user installed."""
     dbt_relative_path: str
-    select: str                    # dbt --select expression (e.g. 'stg_orders' or 'stg_orders+')
+    select: str = ''               # dbt --select expression (e.g. 'stg_orders' or 'stg_orders+')
+    selector: str | None = None    # the name of a saved selector instead
     exclude: str | None = None
     defer: bool = False            # --defer for state-aware dev runs
     state_dir: str | None = None   # --state path (relative to dbt project root)
@@ -11398,7 +11362,7 @@ async def run_dbt_model(project_id: str, request: RunDbtModelRequest):
             detail="dbt CLI not found in the project venv — install a dbt adapter first (see the dbt component's Adapters section).",
         )
 
-    cmd: list[str] = [str(dbt_bin), 'build', '--select', request.select]
+    cmd: list[str] = [str(dbt_bin), 'build', *(['--selector', request.selector] if request.selector else ['--select', *request.select.split()])]
     if request.exclude:
         cmd.extend(['--exclude', request.exclude])
     if request.defer:
@@ -11412,11 +11376,12 @@ async def run_dbt_model(project_id: str, request: RunDbtModelRequest):
     # No color codes in stdout so the UI can render as plain text.
     cmd.append('--no-use-colors')
 
-    from ..core.uv_binary import project_subprocess_env as _proj_env
+    from ..services.dbt_edit import dbt_env as _proj_env
     env = _proj_env(root)
     started = _time.time()
     try:
-        r = _sp.run(cmd, cwd=str(dbt_root), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+        # Not in this loop: nothing else in Designer would answer until dbt is done.
+        r = await asyncio.to_thread(_sp.run, cmd, cwd=str(dbt_root), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     except _sp.TimeoutExpired:
         raise HTTPException(status_code=504, detail="dbt run timed out after 10 minutes")
     duration_ms = int((_time.time() - started) * 1000)

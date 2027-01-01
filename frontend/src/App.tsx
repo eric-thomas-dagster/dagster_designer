@@ -2225,7 +2225,7 @@ function App() {
           </Tabs.Content>
 
           <Tabs.Content value="dbt" className="flex-1 overflow-hidden">
-            <DbtPanel onOpenFile={handleOpenFile} />
+            <DbtPanel onOpenFile={handleOpenFile} onOpenAsset={(key) => { setActiveMainTab('assets'); setDetailNodeId(key); }} />
           </Tabs.Content>
 
           {/* Monitors Tab Content — unified Monte-Carlo-style surface

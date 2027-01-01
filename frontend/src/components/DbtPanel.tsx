@@ -1,9 +1,16 @@
 import { CellValue } from './CellValue';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useQuery } from '@tanstack/react-query';
-import { FileCode, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, TestTube2, Book, FileText, Search, Layers, GitCommit, GitCompare, Clock, Eye, DollarSign, X, Network, Filter, Share2, ExternalLink, Sparkles, Plus, Trash2, Sigma, Copy, Tags } from 'lucide-react';
+import { FileCode, Play, Loader2, CheckCircle2, XCircle, AlertTriangle, TestTube2, Book, FileText, Search, Layers, GitCommit, GitCompare, Clock, Eye, DollarSign, X, Network, Filter, Share2, ExternalLink, Sparkles, Plus, Trash2, Sigma, Copy, Tags, ChevronDown, Map as MapIcon, Pencil, RefreshCw } from 'lucide-react';
 import { projectsApi } from '@/services/api';
 import { classifyStatus } from '@/lib/status';
+import { counts, lateAfter, MODEL_FILTERS, runsAlone, runWord, selectorWords, TEST_GROUPS, testAbout, testGroup, testWord, type ModelFilter, type TestGroup } from '@/lib/dbtPage';
+import { HOW } from '@/lib/dbtPicture';
+import { RUN_ENDED_EVENT } from '@/lib/runResult';
+import { openRun } from '@/lib/runLink';
+import { useDbtRuns, type DbtOutput } from '@/hooks/useDbtRuns';
+import { DbtDescribeDialog } from './DbtDescribeDialog';
 import { useProjectStore } from '@/hooks/useProject';
 import { notify, confirmDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
@@ -27,9 +34,20 @@ import { CloseOnEsc } from './CloseOnEsc';
 
 interface DbtPanelProps {
   onOpenFile?: (path: string) => void;
+  /** Show a step on the map. */
+  onOpenAsset?: (assetKey: string) => void;
 }
 
 type Model = Awaited<ReturnType<typeof projectsApi.listDbtModels>>['models'][number];
+
+const MORE = [
+  { v: 'docs', label: 'Docs', about: 'What the project is about, and texts used in many places', icon: Book },
+  { v: 'selectors', label: 'Saved selections', about: 'Sets of models you run together', icon: Filter },
+  { v: 'exposures', label: 'Used by', about: 'Dashboards, notebooks and apps that read your models', icon: Share2 },
+  { v: 'semantic-models', label: 'Metrics', about: 'What can be counted, and by what (semantic models)', icon: Sigma },
+  { v: 'freshness', label: 'Source freshness', about: 'How old the data you start from may get', icon: Clock },
+] as const;
+const MENU_ITEM = 'flex cursor-pointer select-none items-start gap-2 rounded px-2 py-1.5 outline-none data-[highlighted]:bg-gray-100';
 
 /**
  * Top-level "dbt Models" tab — everything a modeler needs about the
@@ -43,7 +61,7 @@ type Model = Awaited<ReturnType<typeof projectsApi.listDbtModels>>['models'][num
  * pulled from manifest and empty run/catalog metrics, degrading
  * gracefully.
  */
-export function DbtPanel({ onOpenFile }: DbtPanelProps) {
+export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
   const { currentProject, loadProject } = useProjectStore();
   // Dagster+ projects are read-only from the Dagster Designer side —
   // hide the "New model" / "Commit" / "Scaffold" affordances that
@@ -52,8 +70,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
 
   const [search, setSearch] = useState('');
   const [selectedUniqueId, setSelectedUniqueId] = useState<string | null>(null);
-  const [runningModels, setRunningModels] = useState<Set<string>>(new Set());
-  const [runOutput, setRunOutput] = useState<{ uid: string; stdout: string; stderr: string; success: boolean } | null>(null);
+  const [modelFilter, setModelFilter] = useState<ModelFilter>('all');
+  const [describing, setDescribing] = useState<{ models: Model[]; ask: boolean } | null>(null);
+  const [puttingOnMap, setPuttingOnMap] = useState(false);
+  const [checkingFreshness, setCheckingFreshness] = useState(false);
   const [showAddModel, setShowAddModel] = useState(false);
   const [showGitCommit, setShowGitCommit] = useState(false);
   const [lineage, setLineage] = useState<Awaited<ReturnType<typeof projectsApi.getDbtColumnLineage>> | null>(null);
@@ -67,7 +87,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
   // target model + column are populated by whichever button opens it.
   const [addTestFor, setAddTestFor] = useState<{ model: Model; column?: string } | null>(null);
   const [testSearch, setTestSearch] = useState('');
-  const [testStatusFilter, setTestStatusFilter] = useState<'all' | 'pass' | 'fail' | 'never'>('all');
+  const [testStatusFilter, setTestStatusFilter] = useState<'all' | TestGroup>('all');
   const [testKindFilter, setTestKindFilter] = useState<string>('all');
   // Docs / selectors / exposures — fetched lazily when the user visits
   // the tab. Small responses so we can also grab them proactively if
@@ -126,7 +146,14 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
   const error = queryError
     ? (queryError as any)?.response?.data?.detail || (queryError as any)?.message || String(queryError)
     : null;
-  const refresh = async () => { await refetch(); };
+  const refresh = useCallback(async () => { await refetch(); }, [refetch]);
+  const { run, running: runningModels, output: runOutput } = useDbtRuns(data?.dbt_project_relative_path, refresh);
+  // Also after a run started somewhere else: on the map, by a schedule's page or an agent.
+  useEffect(() => {
+    const again = () => void refresh();
+    window.addEventListener(RUN_ENDED_EVENT, again);
+    return () => window.removeEventListener(RUN_ENDED_EVENT, again);
+  }, [refresh]);
 
   // Populate the path picker's default once, from the first successful
   // fetch (mirrors what the old inline refresh() did after each call).
@@ -187,17 +214,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
   // "Scaffold docs" — bootstraps models/overview.md from the manifest
   // when the user lands on an empty Docs tab. Safe to click even when
   // an overview already exists (backend leaves it alone).
-  // Common helper: 404s on our new endpoints almost always mean the
-  // backend hasn't been restarted since these routes were added. Show
-  // a helpful hint instead of the raw error.
-  const formatEndpointError = (e: any, action: string): string => {
-    const status = e?.response?.status;
-    const detail = e?.response?.data?.detail;
-    if (status === 404 && (!detail || /not found/i.test(detail))) {
-      return `${action} — endpoint not found. Restart the backend so the new dbt endpoints load.`;
-    }
-    return `${action}: ${detail || e?.message || e}`;
-  };
+  const formatEndpointError = (e: any, action: string): string => `${action}: ${e?.response?.data?.detail || e?.message || e}`;
 
   const scaffoldDocs = async () => {
     if (!currentProject || !data?.dbt_project_relative_path) return;
@@ -230,8 +247,8 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
       const r = await projectsApi.generateDbtDocs(currentProject.id, {
         dbt_relative_path: data.dbt_project_relative_path,
       });
-      if (r.success) notify.success(`dbt docs generate finished in ${(r.duration_ms / 1000).toFixed(1)}s`);
-      else notify.error('dbt docs generate failed — check the terminal or run it locally to diagnose.');
+      if (r.success) notify.success('Column types and sizes are up to date.');
+      else notify.problem((r.stdout || r.stderr || '').slice(-1500) || 'dbt gave no reason.', { title: 'dbt couldn’t read the column types' });
       // Refresh models so the new catalog data lights up column types etc.
       refresh();
     } catch (e: any) {
@@ -268,11 +285,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
       onSuccess?.();
     } catch (e: any) {
       const detail = e?.response?.data?.detail;
-      if (e?.response?.status === 404) {
-        notify.error('Endpoint not found — restart the backend so the new dbt endpoints load.');
-      } else {
-        notify.error(detail || e?.message || `Failed to remove ${what}.`);
-      }
+      notify.error(detail || e?.message || `Failed to remove ${what}.`);
     }
   };
 
@@ -375,34 +388,24 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
       });
       notify.success(r.detail || 'Test removed.');
       refresh();
+      void syncAssetGraph();
     } catch (e: any) {
       const detail = e?.response?.data?.detail;
-      if (e?.response?.status === 404) {
-        notify.error('Endpoint not found — restart the backend so the new dbt-test endpoints load.');
-      } else {
-        notify.error(detail || e?.message || 'Failed to remove test.');
-      }
+      notify.error(detail || e?.message || 'Failed to remove test.');
     }
   };
 
-  // "Run selector" — dbt build --selector <name>. Uses the same runner
-  // endpoint as the model actions; the CLI is happy with `--selector`
-  // in place of `--select`.
+  // dbt says which models the selector picks; they run like any others.
   const runSelector = async (name: string) => {
     if (!currentProject || !data?.dbt_project_relative_path) return;
     setRunningSelector(name);
     try {
-      // dbt CLI takes `--selector <name>` for saved selectors. Our
-      // /dbt/run endpoint accepts a `select` string — pass the flag
-      // form so the CLI resolves the saved selector.
-      const r = await projectsApi.runDbtModel(currentProject.id, {
-        dbt_relative_path: data.dbt_project_relative_path,
-        select: `selector:${name}`,
-      });
-      if (r.success) notify.success(`Selector "${name}" built in ${(r.duration_ms / 1000).toFixed(1)}s`);
-      else notify.error(`Selector "${name}" failed. Check the run output for details.`);
-    } catch (e: any) {
-      notify.error(`Selector run failed: ${e?.message ?? e}`);
+      const ids = await projectsApi.dbtSelectorPicks(currentProject.id, { dbt_relative_path: data.dbt_project_relative_path, selector: name });
+      const picked = data.models.filter((m) => ids.includes(m.unique_id));
+      if (picked.length) await run(picked, `“${name}”`);
+      else notify.info(`“${name}” doesn’t pick any model right now.`);
+    } catch (e) {
+      notify.problem(e, { title: `“${name}” didn’t run` });
     } finally {
       setRunningSelector(null);
     }
@@ -438,94 +441,87 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
     return m;
   }, [cost]);
 
-  // "Run modified" — CI-mode-lite. Instead of relying on dbt --state,
-  // read git status for the dbt project, extract .sql files changed
-  // under models/, derive the model names, and dbt-build them.
+  // The models whose SQL changed since the last commit.
   const runModified = async () => {
     if (!currentProject || !data?.dbt_project_relative_path) return;
     setRunningModified(true);
     try {
       const st = await projectsApi.projectGitStatus(currentProject.id, data.dbt_project_relative_path);
-      if (!st.is_git_repo) {
-        notify.warning('This dbt project isn\'t a git repo — no modified state to detect.');
-        return;
-      }
-      const changed = [...st.modified, ...st.untracked, ...st.staged];
-      const modelNames = new Set<string>();
-      for (const f of changed) {
-        // Only .sql under any models/ path counts. Extract the file
-        // stem — dbt --select accepts bare model names.
-        const m = f.match(/(?:^|\/)models\/(?:.*\/)?([^\/]+)\.sql$/i);
-        if (m) modelNames.add(m[1]);
-      }
-      if (modelNames.size === 0) {
-        notify.info('No modified dbt models — commit some changes to trigger a modified run.');
-        return;
-      }
-      const select = Array.from(modelNames).join(' ');
-      notify.info(`Building ${modelNames.size} modified model${modelNames.size === 1 ? '' : 's'}: ${select}`);
-      const r = await projectsApi.runDbtModel(currentProject.id, {
-        dbt_relative_path: data.dbt_project_relative_path,
-        select,
-      });
-      if (r.success) notify.success(`Modified models built in ${(r.duration_ms / 1000).toFixed(1)}s`);
-      else notify.error('Modified-model build failed. See dbt output in the model drawer.');
-      refresh();
-    } catch (e: any) {
-      notify.error(`Modified run failed: ${e?.message ?? e}`);
+      if (!st.is_git_repo) { notify.info('This dbt project isn’t in git, so there is no telling what changed.'); return; }
+      const names = new Set([...st.modified, ...st.untracked, ...st.staged].flatMap((f) => f.match(/(?:^|\/)(?:models|snapshots|seeds)\/(?:.*\/)?([^/]+)\.(?:sql|csv)$/i)?.[1] ?? []));
+      const changed = data.models.filter((m) => names.has(m.name));
+      if (changed.length) await run(changed, changed.length === 1 ? changed[0].name : `${changed.length} changed models`);
+      else notify.info('No model changed since the last commit.');
+    } catch (e) {
+      notify.problem(e, { title: 'The changed models didn’t run' });
     } finally {
       setRunningModified(false);
+    }
+  };
+
+  const putOnMap = async () => {
+    if (!currentProject || !data?.dbt_project_relative_path) return;
+    setPuttingOnMap(true);
+    try {
+      await projectsApi.putDbtOnMap(currentProject.id, data.dbt_project_relative_path);
+      await syncAssetGraph();
+      await refresh();
+      notify.success('Your models are on the map.');
+    } catch (e) {
+      notify.problem(e, { title: 'The models aren’t on the map yet' });
+    } finally {
+      setPuttingOnMap(false);
+    }
+  };
+
+  const checkFreshness = async () => {
+    if (!currentProject || !data?.dbt_project_relative_path) return;
+    setCheckingFreshness(true);
+    try {
+      await projectsApi.checkDbtFreshness(currentProject.id, data.dbt_project_relative_path);
+      setFreshness(await projectsApi.getDbtSourceFreshness(currentProject.id, data.dbt_project_relative_path));
+    } catch (e) {
+      notify.problem(e, { title: 'The sources couldn’t be checked' });
+    } finally {
+      setCheckingFreshness(false);
     }
   };
 
   const filtered = useMemo(() => {
     if (!data) return [] as Model[];
     const q = search.trim().toLowerCase();
-    if (!q) return data.models;
-    return data.models.filter((m) =>
+    const those = data.models.filter(MODEL_FILTERS.find((f) => f.id === modelFilter)!.has);
+    if (!q) return those;
+    return those.filter((m) =>
       m.name.toLowerCase().includes(q) ||
       m.unique_id.toLowerCase().includes(q) ||
       (m.description || '').toLowerCase().includes(q) ||
       (m.materialization || '').toLowerCase().includes(q) ||
       m.tags.some((t) => t.toLowerCase().includes(q)),
     );
-  }, [data, search]);
+  }, [data, search, modelFilter]);
 
   const selected = useMemo(() => data?.models.find((m) => m.unique_id === selectedUniqueId) || null, [data, selectedUniqueId]);
 
-  const runOne = async (model: Model) => {
-    if (!currentProject || !data) return;
-    setRunningModels((prev) => new Set(prev).add(model.unique_id));
-    setRunOutput(null);
-    try {
-      const r = await projectsApi.runDbtModel(currentProject.id, {
-        dbt_relative_path: data.dbt_project_relative_path,
-        select: model.name,
-      });
-      setRunOutput({ uid: model.unique_id, stdout: r.stdout, stderr: r.stderr, success: r.success });
-      if (r.success) notify.success(`Ran ${model.name} in ${(r.duration_ms / 1000).toFixed(1)}s`);
-      else notify.error(`dbt run failed for ${model.name}`);
-      // Refresh so run_results.json is re-read
-      refresh();
-    } catch (e: any) {
-      const msg = e?.response?.data?.detail || e?.message || String(e);
-      notify.error(`Run failed: ${msg}`);
-    } finally {
-      setRunningModels((prev) => { const s = new Set(prev); s.delete(model.unique_id); return s; });
-    }
-  };
+  const runOne = (model: Model) => run([model]);
+  const around = useMemo(() => ({ before: data?.made_by, after: data?.used_by, exposures: exposures?.exposures }), [data, exposures]);
 
   if (!currentProject) {
     return <div className="p-8 text-center text-sm text-gray-500">Open a project first.</div>;
   }
 
-  const stats = data?.stats ?? {};
+  const c = counts(data?.models ?? []);
+  // Otherwise they run with dbt alone: no history, no schedule, no alert.
+  const offMap = !isCloudProject && !!data?.models.length && data.models.every((m) => !m.asset_key);
+  const runnable = filtered.filter(runsAlone);
+
+  const more = MORE.find((t) => t.v === view);
 
   return (
     <div className="h-full overflow-y-auto bg-gray-50">
       {data && view === 'models' && data.dbt_project_relative_path && (
         <AiAssistantPanel
-          subtitle="Coverage gaps, failing tests, and doc suggestions across your dbt models."
+          subtitle="Ask about your models, or what needs a look."
           suggestions={isCloudProject ? [
             'Why did model X last fail?',
             "What's the status of my last run?",
@@ -557,7 +553,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
               value={selectedDbtPath}
               onChange={(e) => setSelectedDbtPath(e.target.value)}
               className="text-xs font-mono border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-              title="Multiple dbt projects orchestrated by this Dagster project — pick one to view"
+              title="Which dbt project to look at"
             >
               {dbtProjects.map((p) => (
                 <option key={p.relative_path} value={p.relative_path}>
@@ -574,7 +570,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             <button
               onClick={() => setShowAddDbtProject(true)}
               className="inline-flex items-center gap-1 px-2 py-1 text-xs text-gray-600 border border-gray-200 rounded hover:bg-gray-50"
-              title="Clone another dbt repo or scaffold a new one"
+              title="Bring in another dbt project, or start a new one"
             >
               <Plus className="w-3 h-3" /> Add dbt project
             </button>
@@ -588,18 +584,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             onClick={runModified}
             disabled={runningModified || isCloudProject}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-            title={isCloudProject ? "Not available on Dagster+ (read-only)" : "Detects changed .sql files vs the git working tree and dbt-builds only those"}
+            title={isCloudProject ? "Not available on Dagster+ (read-only)" : "Runs the models whose SQL changed since the last commit"}
           >
             {runningModified ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-            Run modified
-          </button>
-          <button
-            onClick={() => setShowPostProcessingRules(true)}
-            disabled={isCloudProject}
-            title={isCloudProject ? "Not available on Dagster+ (read-only)" : "Apply group_name/owners/tags to many assets at once via a selector (tag:/key:/*), e.g. tagging every staging model"}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Tags className="w-4 h-4" /> Post-processing rules
+            Run what changed
           </button>
           <button
             onClick={() => setShowGitCommit(true)}
@@ -627,20 +615,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             {([
-              // Cloud projects reconstruct dbt data from the asset graph
-              // via GraphQL -- no manifest.json access, so tabs that
-              // depend on manifest-only content (docs, selectors,
-              // exposures, freshness) don't have anything to render.
-              // Hide them entirely rather than surface empty states.
-              { v: 'models',    label: 'Models',    icon: Layers,   cloud: true },
-              { v: 'lineage',   label: 'Lineage',   icon: Network,  cloud: true },
-              { v: 'tests',     label: 'Tests',     icon: TestTube2, cloud: true },
-              { v: 'docs',      label: 'Docs',      icon: Book,     cloud: false },
-              { v: 'selectors', label: 'Selectors', icon: Filter,   cloud: false },
-              { v: 'exposures', label: 'Exposures', icon: Share2,   cloud: false },
-              { v: 'semantic-models', label: 'Semantic Models', icon: Sigma, cloud: false },
-              { v: 'freshness', label: 'Freshness', icon: Clock,    cloud: false },
-            ] as const).filter(({ cloud }) => !isCloudProject || cloud).map(({ v, label, icon: Icon }) => (
+              { v: 'models',    label: 'Models',    icon: Layers },
+              { v: 'lineage',   label: 'Lineage',   icon: Network },
+              { v: 'tests',     label: 'Tests',     icon: TestTube2 },
+            ] as const).map(({ v, label, icon: Icon }) => (
               <button
                 key={v}
                 onClick={() => setView(v)}
@@ -654,6 +632,29 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                 {label}
               </button>
             ))}
+            {/* Read from the dbt project's files, which a Dagster+ deployment doesn't show us. */}
+            {!isCloudProject && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger className={`inline-flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 -mb-px transition-colors ${more ? 'text-blue-600 border-blue-600' : 'text-gray-600 border-transparent hover:text-gray-900'}`}>
+                  {more?.label ?? 'More'} <ChevronDown className="w-4 h-4" />
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="start" sideOffset={4} className="z-[80] w-[340px] rounded-md border border-gray-200 bg-white p-1 shadow-lg">
+                    {MORE.map(({ v, label, about, icon: Icon }) => (
+                      <DropdownMenu.Item key={v} onSelect={() => setView(v)} className={MENU_ITEM}>
+                        <Icon className={`mt-0.5 h-4 w-4 flex-shrink-0 ${view === v ? 'text-blue-600' : 'text-gray-500'}`} />
+                        <span><span className="block text-sm text-gray-900">{label}</span><span className="block text-xs text-gray-500">{about}</span></span>
+                      </DropdownMenu.Item>
+                    ))}
+                    <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />
+                    <DropdownMenu.Item onSelect={() => setShowPostProcessingRules(true)} className={MENU_ITEM}>
+                      <Tags className="mt-0.5 h-4 w-4 flex-shrink-0 text-gray-500" />
+                      <span><span className="block text-sm text-gray-900">Rules for many steps…</span><span className="block text-xs text-gray-500">Give many at once a group, an owner or tags</span></span>
+                    </DropdownMenu.Item>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            )}
           </div>
           {/* Lens control -- only relevant on the Lineage tab. Lives in
               this toolbar (not floating over the canvas) to match the
@@ -664,10 +665,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                 value={dbtLens}
                 onChange={(e) => setDbtLens(e.target.value as Lens)}
                 className="text-xs px-2 py-1 border border-gray-300 rounded bg-white"
-                title="Color nodes by"
+                title="What the mark on a box shows"
               >
                 {LENS_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>Color by: {o.label}</option>
+                  <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
               </select>
             </div>
@@ -677,7 +678,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
 
       {loading && !data && (
         <div className="p-8 text-center text-sm text-gray-500 flex items-center justify-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" /> Parsing dbt manifest…
+          <Loader2 className="w-4 h-4 animate-spin" /> Reading your dbt project…
         </div>
       )}
       {error && (
@@ -692,29 +693,36 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
       {data && !data.dbt_project_relative_path && isCloudProject && (
         <div className="mx-8 mt-6 p-8 bg-white border border-dashed border-gray-300 rounded-lg text-center">
           <FileCode className="w-8 h-8 text-gray-300 mx-auto mb-3" />
-          <p className="text-sm text-gray-700 font-medium">No dbt-kinded assets found in this deployment</p>
+          <p className="text-sm text-gray-700 font-medium">No dbt models in this deployment</p>
           <p className="text-xs text-gray-500 mt-1">
-            Dagster+ surfaces dbt models via the asset graph's <code className="bg-gray-100 px-1 rounded">computeKind</code>
-            + description. If you know this deployment has dbt models, the classifier didn't catch them --
-            they'll still appear on the Assets tab.
+            They show here once a code location in it has a dbt project.
           </p>
         </div>
       )}
       {data && !data.dbt_project_relative_path && !isCloudProject && (
         <div className="mx-8 mt-6 p-8 bg-white border border-dashed border-gray-300 rounded-lg text-center">
           <FileCode className="w-8 h-8 text-gray-300 mx-auto mb-3" />
-          <p className="text-sm text-gray-700 font-medium">No dbt project detected in this Dagster project</p>
+          <p className="text-sm text-gray-700 font-medium">No dbt project here yet</p>
           <p className="text-xs text-gray-500 mt-1 mb-3">
-            Import a dbt repo at project creation, or scaffold a new model right here to bootstrap one.
-          </p>
-          <p className="text-[11px] text-amber-700 mb-4">
-            If you know you have a dbt project here, <strong>restart the backend</strong> so the new dbt endpoints load — this tab needs them.
+            Bring in one you have, or start a new one.
           </p>
           <button
-            onClick={() => setShowAddModel(true)}
+            onClick={() => setShowAddDbtProject(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-white rounded-md hover:bg-accent"
           >
-            <FileCode className="w-4 h-4" /> Scaffold a model
+            <Plus className="w-4 h-4" /> Add dbt project
+          </button>
+        </div>
+      )}
+      {offMap && (
+        <div className="mx-8 mt-4 flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+          <MapIcon className="h-5 w-5 flex-shrink-0 text-blue-600" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-gray-900">These models aren’t on your map yet</p>
+            <p className="text-xs text-gray-600">They run with dbt alone. On the map they get a schedule, a history and alerts, like the rest of your project.</p>
+          </div>
+          <button type="button" onClick={putOnMap} disabled={puttingOnMap} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-accent disabled:opacity-50">
+            {puttingOnMap && <Loader2 className="h-4 w-4 animate-spin" />} {puttingOnMap ? 'Setting it up…' : 'Put them on the map'}
           </button>
         </div>
       )}
@@ -722,26 +730,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
         <>
           {/* KPI cards */}
           <div className="px-8 py-6 grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Kpi label="Models" value={stats.total ?? 0} icon={Layers} tone="neutral" />
-            <Kpi
-              label="Documented"
-              value={stats.with_docs ?? 0}
-              hint={stats.total ? `${Math.round(((stats.with_docs ?? 0) / stats.total) * 100)}%` : undefined}
-              icon={Book}
-              tone={(stats.with_docs ?? 0) === (stats.total ?? 0) ? 'success' : 'warning'}
-            />
-            <Kpi label="With tests" value={stats.with_tests ?? 0} icon={TestTube2} tone="neutral" />
-            <Kpi
-              label="Last-run success"
-              value={stats.run_success ?? 0}
-              hint={
-                (stats.run_success ?? 0) + (stats.run_failure ?? 0) > 0
-                  ? `${stats.run_failure ?? 0} failed`
-                  : 'never run'
-              }
-              icon={CheckCircle2}
-              tone={(stats.run_failure ?? 0) > 0 ? 'warning' : 'success'}
-            />
+            <Kpi label="Models" value={c.models} hint={c.besides ? `and ${c.besides}` : undefined} icon={Layers} tone="neutral" />
+            <Kpi label="Described" value={c.described} hint={`of ${c.models}`} icon={Book} tone={c.described === c.models ? 'success' : 'warning'} />
+            <Kpi label="With tests" value={c.tested} hint={`of ${c.models}`} icon={TestTube2} tone="neutral" />
+            <Kpi label="Worked last time" value={c.worked} hint={c.lastRun} icon={CheckCircle2} tone={c.failed ? 'warning' : c.worked ? 'success' : 'neutral'} />
           </div>
 
           {/* Cost summary — shown when at least one run has surfaced
@@ -775,10 +767,30 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search models…"
+                    aria-label="Search models"
                     className="w-full pl-7 pr-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
-                <span className="text-xs text-gray-500">{filtered.length} / {data.models.length}</span>
+                <div className="flex items-center gap-0.5 rounded bg-gray-100 p-0.5" role="group" aria-label="Which models">
+                  {MODEL_FILTERS.map((f) => {
+                    const n = data.models.filter(f.has).length;
+                    return (
+                      <button key={f.id} type="button" aria-pressed={modelFilter === f.id} onClick={() => setModelFilter(f.id)} className={`whitespace-nowrap rounded px-2 py-1 text-xs ${modelFilter === f.id ? 'bg-white font-medium text-gray-900 shadow-sm' : 'text-gray-600'}`}>
+                        {f.label} <span className="text-gray-500">{n}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {!isCloudProject && filtered.length > 0 && ['no-description', 'no-tests'].includes(modelFilter) && (
+                  <button type="button" onClick={() => setDescribing({ models: filtered, ask: true })} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                    <Sparkles className="h-3.5 w-3.5 text-violet-600" /> {modelFilter === 'no-tests' ? 'Suggest tests' : 'Write them with AI'}
+                  </button>
+                )}
+                {!isCloudProject && runnable.length > 1 && (
+                  <button type="button" onClick={() => run(runnable, runnable.length === data.models.filter(runsAlone).length ? 'the dbt project' : undefined)} disabled={runningModels.size > 0} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    {runningModels.size > 1 ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} {runnable.length === data.models.filter(runsAlone).length ? 'Run all' : `Run these ${runnable.length}`}
+                  </button>
+                )}
               </div>
               {filtered.length === 0 ? (
                 <div className="p-8 text-center">
@@ -786,7 +798,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                   <p className="text-sm text-gray-600 mb-3">
                     {data.models.length === 0
                       ? "This dbt project has no models yet."
-                      : 'No models match the current search.'}
+                      : search.trim() ? 'No model matches.' : modelFilter === 'failed' ? 'Nothing failed.' : modelFilter === 'no-tests' ? 'Every model has a test.' : 'Everything is described.'}
                   </p>
                   {data.models.length === 0 && (
                     <button
@@ -802,7 +814,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                   <thead className="bg-gray-50 border-b border-gray-100">
                     <tr>
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Model</th>
-                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Materialization</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Built as</th>
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tests</th>
                       <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last run</th>
                       <th className="text-right px-4 py-2 text-xs font-medium text-gray-700">Actions</th>
@@ -824,46 +836,39 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                         <td className="px-4 py-2.5">
                           <div className="text-gray-900 font-medium">{m.name}</div>
                           <div className="text-[11px] text-gray-500 truncate max-w-[280px]" title={m.description ?? ''}>
-                            {m.description || <span className="italic text-gray-400">no docs</span>}
+                            {m.description?.replace(/\s+/g, ' ') || <span className="text-gray-400">No description</span>}
                           </div>
                         </td>
                         <td className="px-4 py-2.5 text-xs">
-                          {m.materialization ? (
-                            <span className="px-1.5 py-0.5 text-[11px] rounded bg-gray-100 text-gray-700 font-mono">
-                              {m.materialization}
-                            </span>
-                          ) : (
-                            <span className="text-gray-400 italic">—</span>
-                          )}
+                          <span className="text-gray-700">{builtAs(m)}</span>
                         </td>
                         <td className="px-4 py-2.5 text-xs">
                           {m.tests.length > 0 ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-700">
-                              <TestTube2 className="w-3 h-3" /> {m.tests.length}
-                            </span>
+                            <TestCount tests={m.tests_detail} n={m.tests.length} />
                           ) : (
-                            <span className="text-gray-400 italic">none</span>
+                            <span className="text-gray-400">None</span>
                           )}
                         </td>
                         <td className="px-4 py-2.5">
-                          <LastRunPill status={m.last_run_status} durationMs={m.last_run_duration_ms} />
+                          {runsAlone(m) ? <LastRunPill status={m.last_run_status} durationMs={m.last_run_duration_ms} at={m.last_run_at} message={m.last_run_message} /> : <span className="text-xs text-gray-500">Runs inside others</span>}
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           <div className="inline-flex items-center gap-1">
                             <button
                               onClick={() => runOne(m)}
-                              disabled={runningModels.has(m.unique_id)}
+                              disabled={runningModels.has(m.unique_id) || !runsAlone(m)}
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-40"
-                              title="dbt build --select this model"
+                              title={runsAlone(m) ? `Run ${m.name} and its tests` : 'This is part of the models that read it, so it runs with them'}
                             >
                               {runningModels.has(m.unique_id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                               {runningModels.has(m.unique_id) ? 'Running…' : 'Run'}
                             </button>
                             {m.relative_sql_path && (
                               <button
-                                onClick={() => onOpenFile?.(m.relative_sql_path!)}
+                                onClick={() => onOpenFile?.(`${data.dbt_project_relative_path}/${m.relative_sql_path!}`)}
                                 className="inline-flex items-center gap-1 px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 rounded"
-                                title="Open SQL in code editor"
+                                title="Open the SQL"
+                                aria-label={`Open the SQL of ${m.name}`}
                               >
                                 <FileText className="w-3 h-3" />
                               </button>
@@ -872,7 +877,8 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                               <button
                                 onClick={() => handleDeleteModel(m)}
                                 className="p-1 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded"
-                                title="Delete this model (removes .sql + schema.yml block)"
+                                title="Delete this model"
+                                aria-label={`Delete ${m.name}`}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -898,34 +904,12 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
         <div className="relative bg-white" style={{ height: 'calc(100vh - 154px)' }}>
           <DbtLineageView
             models={data.models}
+            around={around}
+            onAssetClick={onOpenAsset}
             onModelClick={(uid) => setSelectedUniqueId(uid)}
             selectedUniqueId={selectedUniqueId}
             lens={dbtLens}
           />
-          {/* Count badge -- split models vs source refs. The lineage
-              view also renders source uids referenced by depends_on
-              but not present in `data.models`, so the pure "models"
-              count would mismatch what the user sees on screen. */}
-          {(() => {
-            const modelIds = new Set(data.models.map((m) => m.unique_id));
-            const sourceRefs = new Set<string>();
-            for (const m of data.models) {
-              for (const dep of m.depends_on_nodes || []) {
-                if (!modelIds.has(dep)) sourceRefs.add(dep);
-              }
-            }
-            const seedsAndSnaps = data.models.filter((m) => m.resource_type === 'seed' || m.resource_type === 'snapshot').length;
-            const pureModels = data.models.length - seedsAndSnaps;
-            const parts: string[] = [];
-            parts.push(`${pureModels} model${pureModels === 1 ? '' : 's'}`);
-            if (seedsAndSnaps) parts.push(`${seedsAndSnaps} seed/snapshot${seedsAndSnaps === 1 ? '' : 's'}`);
-            if (sourceRefs.size) parts.push(`${sourceRefs.size} source${sourceRefs.size === 1 ? '' : 's'}`);
-            return (
-              <div className="absolute top-3 left-3 px-2 py-1 text-[11px] text-gray-600 bg-white/95 border border-gray-200 rounded shadow-sm pointer-events-none">
-                {parts.join(' · ')} · click one for its details
-              </div>
-            );
-          })()}
         </div>
       )}
 
@@ -957,30 +941,25 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
               to re-run. */}
           <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex items-center gap-3 flex-wrap">
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-semibold text-gray-900">Docs actions</div>
-              <div className="text-[11px] text-gray-500">
-                Scaffold generates <code className="bg-gray-100 px-1 rounded">models/overview.md</code> + a per-model
-                doc-blocks file from the manifest. Generate calls dbt's <code className="bg-gray-100 px-1 rounded">docs generate</code> for
-                warehouse metadata (column types, row counts).
-              </div>
+              <p className="text-sm text-gray-700">What your dbt project is about, for people who read its tables.</p>
             </div>
             <button
               onClick={scaffoldDocs}
               disabled={scaffoldingDocs}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50"
-              title="Bootstrap overview.md + doc blocks from the current manifest"
+              title="Writes a page that lists every model with its description. One you already have stays as it is."
             >
               {scaffoldingDocs ? <Loader2 className="w-4 h-4 animate-spin" /> : <Book className="w-4 h-4" />}
-              Scaffold overview
+              Write an overview
             </button>
             <button
               onClick={generateDocsFromDbt}
               disabled={generatingDocs}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium bg-primary text-primary-foreground rounded-md disabled:opacity-50"
-              title="Run `dbt docs generate` — populates target/catalog.json from the warehouse"
+              title="Asks your database for the type of every column and the size of every table (dbt docs generate)"
             >
               {generatingDocs ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-              Run dbt docs generate
+              Read column types
             </button>
           </div>
 
@@ -988,7 +967,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             <div className="bg-white border border-gray-200 rounded-lg p-6">
               <div className="flex items-center justify-between mb-2">
                 <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                  <Book className="w-4 h-4 text-orange-500" /> Project overview
+                  <Book className="w-4 h-4 text-gray-500" /> Project overview
                 </h2>
                 {docs.overview_relative_path && (
                   <button
@@ -1004,10 +983,9 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
           ) : (
             <div className="bg-white border border-dashed border-gray-300 rounded-lg p-8 text-center">
               <Book className="w-8 h-8 text-gray-300 mx-auto mb-3" />
-              <p className="text-sm text-gray-700 font-medium">No project overview yet</p>
+              <p className="text-sm text-gray-700 font-medium">No overview yet</p>
               <p className="text-xs text-gray-500 mt-1 mb-3">
-                Click <strong>Scaffold overview</strong> above to bootstrap
-                <code className="bg-gray-100 px-1 rounded">models/overview.md</code> from your current manifest.
+                Start with a list of every model and its description, then make it yours.
               </p>
               <button
                 onClick={scaffoldDocs}
@@ -1015,7 +993,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded disabled:opacity-50"
               >
                 {scaffoldingDocs ? <Loader2 className="w-4 h-4 animate-spin" /> : <Book className="w-4 h-4" />}
-                Scaffold overview
+                Write an overview
               </button>
             </div>
           )}
@@ -1023,9 +1001,9 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
           <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-orange-500" /> Doc blocks
+                <FileText className="w-4 h-4 text-gray-500" /> Texts used in many places
               </h2>
-              <span className="text-xs text-gray-500">{docs?.blocks.length ?? 0} blocks</span>
+              <span className="text-xs text-gray-500">{docs?.blocks.length ?? 0}</span>
             </div>
             {!docs || docs.blocks.length === 0 ? (
               <div className="p-8 text-center text-xs text-gray-500">
@@ -1065,10 +1043,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                  <Filter className="w-4 h-4 text-orange-500" /> Saved selectors
+                  <Filter className="w-4 h-4 text-gray-500" /> Saved selections
                 </h2>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  Selectors defined in <code className="bg-gray-100 px-1 rounded">selectors.yml</code> — click to run.
+                  Sets of models you run together.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1077,21 +1055,20 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                   onClick={() => setShowAddSelector(true)}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-primary text-primary-foreground rounded"
                 >
-                  <Plus className="w-3 h-3" /> Add selector
+                  <Plus className="w-3 h-3" /> Add selection
                 </button>
               </div>
             </div>
             {!selectors || selectors.selectors.length === 0 ? (
               <div className="p-8 text-center text-xs text-gray-500 space-y-3">
                 <p>
-                  No selectors defined yet. Selectors are named <code className="bg-gray-100 px-1 rounded">--select</code> recipes
-                  stored in <code className="bg-gray-100 px-1 rounded">selectors.yml</code>.
+                  None yet. Save a set of models, such as everything for the morning report, and run it with one click.
                 </p>
                 <button
                   onClick={() => setShowAddSelector(true)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded"
                 >
-                  <Plus className="w-4 h-4" /> Create your first selector
+                  <Plus className="w-4 h-4" /> Add a selection
                 </button>
               </div>
             ) : (
@@ -1100,17 +1077,15 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                   <li key={s.name} className="px-4 py-3 flex items-start gap-3">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline gap-2">
-                        <span className="font-mono text-sm font-semibold text-gray-900">{s.name}</span>
+                        <span className="text-sm font-semibold text-gray-900">{s.name}</span>
                         {s.default && (
-                          <span className="px-1 py-0.5 text-[10px] rounded bg-emerald-100 text-emerald-700 font-mono">default</span>
+                          <span className="text-xs text-gray-500">Used when none is named</span>
                         )}
                       </div>
                       {s.description && (
-                        <p className="text-xs text-gray-600 mt-1">{s.description}</p>
+                        <p className="text-xs text-gray-700 mt-1">{s.description}</p>
                       )}
-                      <pre className="text-[10px] font-mono text-gray-500 bg-gray-50 border border-gray-100 rounded p-2 mt-2 overflow-auto max-h-32">
-                        {JSON.stringify(s.definition, null, 2)}
-                      </pre>
+                      <p className="mt-0.5 text-xs text-gray-500">{selectorWords(s.definition)}</p>
                     </div>
                     <div className="flex items-center gap-1 flex-shrink-0">
                       <button
@@ -1124,7 +1099,8 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                       <button
                         onClick={() => handleDeleteSelector(s.name)}
                         className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded"
-                        title="Remove this selector from selectors.yml"
+                        title="Remove this selection"
+                        aria-label={`Remove ${s.name}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1145,10 +1121,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                  <Share2 className="w-4 h-4 text-orange-500" /> Exposures
+                  <Share2 className="w-4 h-4 text-gray-500" /> Used by
                 </h2>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  Downstream consumers of this dbt project — dashboards, ML models, notebooks.
+                  Dashboards, notebooks and apps that read your models. dbt calls them exposures.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1157,21 +1133,20 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                   onClick={() => setShowAddExposure(true)}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-primary text-primary-foreground rounded"
                 >
-                  <Plus className="w-3 h-3" /> Add exposure
+                  <Plus className="w-3 h-3" /> Add
                 </button>
               </div>
             </div>
             {!exposures || exposures.exposures.length === 0 ? (
               <div className="p-8 text-center text-xs text-gray-500 space-y-3">
                 <p>
-                  No exposures declared yet. Exposures document downstream consumers of your dbt project — dashboards,
-                  ML models, notebooks — so lineage extends past the warehouse.
+                  None yet. Add a dashboard, notebook or app that reads your models, and the lineage shows what a change would reach.
                 </p>
                 <button
                   onClick={() => setShowAddExposure(true)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded"
                 >
-                  <Plus className="w-4 h-4" /> Declare your first exposure
+                  <Plus className="w-4 h-4" /> Add the first one
                 </button>
               </div>
             ) : (
@@ -1181,7 +1156,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-baseline gap-2">
-                          <span className="font-mono text-sm font-semibold text-gray-900">{e.name}</span>
+                          <span className="text-sm font-semibold text-gray-900">{e.name}</span>
                           {e.type && (
                             <span className="px-1.5 py-0.5 text-[10px] rounded bg-indigo-50 border border-indigo-200 text-indigo-700 font-mono">
                               {e.type}
@@ -1226,7 +1201,8 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                         <button
                           onClick={() => handleDeleteExposure(e.name)}
                           className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded"
-                          title="Remove this exposure from exposures.yml"
+                          title="Remove"
+                          aria-label={`Remove ${e.name}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1251,10 +1227,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-                  <Sigma className="w-4 h-4 text-purple-500" /> Semantic Models
+                  <Sigma className="w-4 h-4 text-purple-500" /> Metrics
                 </h2>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  dbt's semantic layer (MetricFlow) — entities, dimensions, and measures declared on top of a model.
+                  What can be counted in a model, and by what. dbt calls these semantic models.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1269,12 +1245,12 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             </div>
             {!semanticModels || semanticModels.semantic_models.length === 0 ? (
               <div className="p-8 text-center text-xs text-gray-500 space-y-2">
-                <p>No semantic models declared yet.</p>
+                <p>None yet. They let other tools ask for “revenue by month” without writing SQL.</p>
                 <button
                   onClick={() => setShowAddSemanticModel(true)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded"
                 >
-                  <Plus className="w-4 h-4" /> Declare your first semantic model
+                  <Plus className="w-4 h-4" /> Add the first one
                 </button>
               </div>
             ) : (
@@ -1368,7 +1344,12 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-gray-900">Source freshness</h2>
               <div className="flex items-center gap-2">
-                <span className="text-xs text-gray-500">{freshness?.sources.length ?? 0} sources</span>
+                <span className="text-xs text-gray-500">{freshness?.sources.length ?? 0} {freshness?.sources.length === 1 ? 'source' : 'sources'}</span>
+                {freshness?.sources.some((x) => x.max_loaded_at_field_pass || x.max_loaded_at_field_error) && (
+                  <button type="button" onClick={checkFreshness} disabled={checkingFreshness} className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    {checkingFreshness ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} {checkingFreshness ? 'Checking…' : 'Check now'}
+                  </button>
+                )}
                 <button
                   onClick={() => setShowAddSource(true)}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium bg-primary text-primary-foreground rounded"
@@ -1380,16 +1361,15 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             {!freshness || freshness.sources.length === 0 ? (
               <div className="p-8 text-center space-y-3">
                 <Clock className="w-8 h-8 text-gray-300 mx-auto mb-1" />
-                <p className="text-sm text-gray-600">No sources declared in this dbt project.</p>
+                <p className="text-sm text-gray-600">This dbt project has no sources yet.</p>
                 <p className="text-xs text-gray-500">
-                  Add a source to <code className="bg-gray-100 px-1 rounded">models/sources.yml</code> and run{' '}
-                  <code className="bg-gray-100 px-1 rounded">dbt source freshness</code> to populate this view.
+                  A source is a table something else fills. Add one to be told when its data gets old.
                 </p>
                 <button
                   onClick={() => setShowAddSource(true)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded"
                 >
-                  <Plus className="w-4 h-4" /> Declare your first source
+                  <Plus className="w-4 h-4" /> Add a source
                 </button>
               </div>
             ) : (
@@ -1398,9 +1378,9 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                   <tr>
                     <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Source</th>
                     <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Schema</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Timestamp column</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Warn / Error after</th>
-                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Last loaded</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">How its age is read</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Late</th>
+                    <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Newest data</th>
                     <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Status</th>
                     <th className="w-8" />
                   </tr>
@@ -1410,17 +1390,9 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                     <tr key={s.unique_id} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/50">
                       <td className="px-4 py-2.5 font-mono text-gray-900">{s.source_name}.{s.table_name}</td>
                       <td className="px-4 py-2.5 text-xs font-mono text-gray-700">{s.schema ?? '—'}</td>
-                      <td className="px-4 py-2.5 text-xs font-mono text-gray-700">{s.loaded_at_field ?? <span className="italic text-gray-400">not declared</span>}</td>
+                      <td className="px-4 py-2.5 text-xs font-mono text-gray-700">{s.loaded_at_field ?? <span className="font-sans text-gray-400">Not set</span>}</td>
                       <td className="px-4 py-2.5 text-xs">
-                        {s.max_loaded_at_field_pass ? (
-                          <div className="text-amber-700">warn: {s.max_loaded_at_field_pass.count} {s.max_loaded_at_field_pass.period}</div>
-                        ) : null}
-                        {s.max_loaded_at_field_error ? (
-                          <div className="text-rose-700">err: {s.max_loaded_at_field_error.count} {s.max_loaded_at_field_error.period}</div>
-                        ) : null}
-                        {!s.max_loaded_at_field_pass && !s.max_loaded_at_field_error && (
-                          <span className="italic text-gray-400">no thresholds</span>
-                        )}
+                        {lateAfter(s.max_loaded_at_field_pass, s.max_loaded_at_field_error)}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-gray-700">
                         {s.last_loaded_at ? (
@@ -1431,7 +1403,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                             )}
                           </>
                         ) : (
-                          <span className="italic text-gray-400">never</span>
+                          <span className="text-gray-400">Not known</span>
                         )}
                       </td>
                       <td className="px-4 py-2.5">
@@ -1441,7 +1413,8 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                         <button
                           onClick={() => handleDeleteSource(s.source_name, s.table_name)}
                           className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded"
-                          title="Remove this source from sources.yml"
+                          title="Remove this source"
+                          aria-label={`Remove ${s.source_name}.${s.table_name}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1455,6 +1428,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
         </div>
       )}
 
+      {describing && data?.dbt_project_relative_path && (
+        <DbtDescribeDialog projectId={currentProject.id} dbtPath={data.dbt_project_relative_path} models={describing.models} ask={describing.ask}
+          onClose={() => setDescribing(null)} onSaved={() => { void refresh(); void syncAssetGraph(); }} />
+      )}
       <AddDbtModelDialog
         open={showAddModel}
         onOpenChange={setShowAddModel}
@@ -1502,7 +1479,10 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
         <ModelDetail
           model={selected}
           dbtRelativePath={data.dbt_project_relative_path}
-          runOutput={runOutput?.uid === selected.unique_id ? runOutput : null}
+          runOutput={runOutput?.uids.includes(selected.unique_id) ? runOutput : null}
+          around={around}
+          onOpenAsset={onOpenAsset}
+          onDescribe={isCloudProject ? undefined : (ask) => setDescribing({ models: [selected], ask })}
           lineage={lineage}
           cost={costByUid.get(selected.unique_id) ?? null}
           onOpenFile={onOpenFile}
@@ -1643,7 +1623,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
               modelName={addTestFor.model.name}
               columns={Object.keys(addTestFor.model.columns ?? {})}
               defaultColumn={addTestFor.column ?? null}
-              onSaved={() => { refresh(); }}
+              onSaved={() => { void refresh(); void syncAssetGraph(); }}
             />
           )}
         </>
@@ -1672,7 +1652,7 @@ function TestsView({
   onDelete?: (testUniqueId: string) => void;
   onOpenModel: (uid: string) => void;
   search: string; setSearch: (v: string) => void;
-  statusFilter: 'all' | 'pass' | 'fail' | 'never'; setStatusFilter: (v: 'all' | 'pass' | 'fail' | 'never') => void;
+  statusFilter: 'all' | TestGroup; setStatusFilter: (v: 'all' | TestGroup) => void;
   kindFilter: string; setKindFilter: (v: string) => void;
 }) {
   const all = data.models.flatMap((m) =>
@@ -1681,14 +1661,7 @@ function TestsView({
   const kinds = Array.from(new Set(all.map((r) => r.test.test_kind))).sort();
   const q = search.trim().toLowerCase();
   const filtered = all.filter(({ model, test }) => {
-    if (statusFilter !== 'all') {
-      const c = classifyStatus(test.last_run_status);
-      const passLike = c === 'success';
-      const failLike = c === 'failure';
-      if (statusFilter === 'pass' && !passLike) return false;
-      if (statusFilter === 'fail' && !failLike) return false;
-      if (statusFilter === 'never' && !!test.last_run_status) return false;
-    }
+    if (statusFilter !== 'all' && testGroup(test.last_run_status) !== statusFilter) return false;
     if (kindFilter !== 'all' && test.test_kind !== kindFilter) return false;
     if (q) {
       const hay = `${model.name} ${test.test_kind} ${test.target_column ?? ''} ${test.unique_id}`.toLowerCase();
@@ -1698,9 +1671,8 @@ function TestsView({
   });
   // Aggregate stats for the header
   const total = all.length;
-  const passing = all.filter((r) => classifyStatus(r.test.last_run_status) === 'success').length;
-  const failing = all.filter((r) => classifyStatus(r.test.last_run_status) === 'failure').length;
-  const never = all.filter((r) => !r.test.last_run_status).length;
+  const inGroup = (g: TestGroup) => all.filter((r) => testGroup(r.test.last_run_status) === g).length;
+  const groups = TEST_GROUPS.map((g) => ({ ...g, n: inGroup(g.id) })).filter((g) => g.n > 0 || g.id === 'pass' || g.id === 'fail');
 
   // Group by model for the render
   const byModel = new Map<string, { model: Model; tests: typeof filtered[number]['test'][] }>();
@@ -1713,11 +1685,9 @@ function TestsView({
   return (
     <div className="px-8 py-6 space-y-4">
       {/* KPI band */}
-      <div className="grid grid-cols-4 gap-4">
-        <TestKpi label="Total tests" value={total} tone="neutral" />
-        <TestKpi label="Passing" value={passing} tone="success" hint={total ? `${Math.round((passing / total) * 100)}%` : undefined} />
-        <TestKpi label="Failing" value={failing} tone={failing > 0 ? 'warning' : 'neutral'} />
-        <TestKpi label="Never run" value={never} tone="neutral" />
+      <div className="flex flex-wrap gap-4 [&>*]:min-w-[150px] [&>*]:flex-1">
+        <TestKpi label="Tests" value={total} tone="neutral" />
+        {groups.map((g) => <TestKpi key={g.id} label={g.label} value={g.n} tone={g.id === 'pass' ? 'success' : (g.id === 'fail' || g.id === 'broken') && g.n ? 'warning' : g.id === 'warn' ? 'caution' : 'neutral'} />)}
       </div>
 
       {/* Filter row */}
@@ -1728,10 +1698,10 @@ function TestsView({
             className="w-full pl-7 pr-2 py-1.5 text-xs border border-gray-300 rounded" />
         </div>
         <div className="flex items-center gap-0.5 bg-gray-100 rounded p-0.5">
-          {(['all', 'pass', 'fail', 'never'] as const).map((s) => (
-            <button key={s} onClick={() => setStatusFilter(s)}
-              className={`px-2 py-1 text-[11px] rounded ${statusFilter === s ? 'bg-white text-gray-900 shadow-sm font-medium' : 'text-gray-600'}`}>
-              {s === 'all' ? 'All' : s === 'pass' ? 'Passing' : s === 'fail' ? 'Failing' : 'Never run'}
+          {[{ id: 'all' as const, label: 'All' }, ...groups].map((s) => (
+            <button key={s.id} type="button" aria-pressed={statusFilter === s.id} onClick={() => setStatusFilter(s.id)}
+              className={`px-2 py-1 text-[11px] rounded ${statusFilter === s.id ? 'bg-white text-gray-900 shadow-sm font-medium' : 'text-gray-600'}`}>
+              {s.label}
             </button>
           ))}
         </div>
@@ -1748,18 +1718,18 @@ function TestsView({
         <div className="bg-white border border-dashed border-gray-300 rounded-lg p-8 text-center">
           <TestTube2 className="w-8 h-8 text-gray-300 mx-auto mb-3" />
           <p className="text-sm text-gray-700 font-medium">
-            {total === 0 ? "No tests defined in this dbt project yet." : "No tests match the current filters."}
+            {total === 0 ? "This dbt project has no tests yet." : "No test matches."}
           </p>
           {total === 0 && (
             <p className="text-xs text-gray-500 mt-1">
-              Click "+ Add test" on any model in the Models tab (or its drawer) to protect it with not_null / unique / accepted_values / relationships / custom SQL assertions.
+              Open a model and choose “Suggest” or “Add test”.
             </p>
           )}
         </div>
       ) : (
         <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
           {Array.from(byModel.values()).map(({ model, tests }) => {
-            const modelFailing = tests.filter((t) => classifyStatus(t.last_run_status) === 'failure').length;
+            const modelFailing = tests.filter((t) => ['fail', 'broken'].includes(testGroup(t.last_run_status))).length;
             return (
               <div key={model.unique_id} className="border-b border-gray-100 last:border-0">
                 <div className="px-4 py-2.5 bg-gray-50/50 flex items-center gap-2 border-b border-gray-100">
@@ -1769,10 +1739,9 @@ function TestsView({
                   >
                     {model.name}
                   </button>
-                  <span className="text-[10px] text-gray-500">· {model.resource_type}</span>
                   <span className="text-[10px] text-gray-500">· {tests.length} test{tests.length === 1 ? '' : 's'}</span>
                   {modelFailing > 0 && (
-                    <span className="text-[10px] text-rose-700 font-medium">{modelFailing} failing</span>
+                    <span className="text-[10px] text-rose-700 font-medium">{modelFailing} to look at</span>
                   )}
                   {onAdd && (
                     <button
@@ -1787,17 +1756,14 @@ function TestsView({
                   {tests.map((t) => (
                     <li key={t.unique_id} className="px-4 py-1.5 flex items-center gap-2 text-xs group">
                       <TestStatusIcon status={t.last_run_status} />
-                      <span className="font-mono text-gray-800">
-                        {t.test_kind}
-                        {t.target_column && (
-                          <span className="text-gray-500">.<span className="text-gray-700">{t.target_column}</span></span>
-                        )}
+                      <span className="text-gray-800">
+                        {testAbout(t.test_kind, t.target_column, t.name)}
                       </span>
                       {t.last_run_failures != null && t.last_run_failures > 0 && (
-                        <span className="text-[10px] text-rose-700 font-medium">{t.last_run_failures} failed</span>
+                        <span className="text-[10px] text-rose-700 font-medium">{t.last_run_failures} {t.last_run_failures === 1 ? 'row' : 'rows'}</span>
                       )}
                       <span className="text-[10px] text-gray-500 ml-auto">
-                        {t.last_run_status ? t.last_run_status : 'never run'}
+                        {testWord(t.last_run_status)}
                         {t.duration_ms != null && ` · ${(t.duration_ms / 1000).toFixed(1)}s`}
                       </span>
                       {onDelete && (
@@ -1821,8 +1787,9 @@ function TestsView({
   );
 }
 
-function TestKpi({ label, value, hint, tone }: { label: string; value: number; hint?: string; tone: 'neutral' | 'success' | 'warning' }) {
+function TestKpi({ label, value, hint, tone }: { label: string; value: number; hint?: string; tone: 'neutral' | 'success' | 'warning' | 'caution' }) {
   const cls = {
+    caution: 'text-amber-600 bg-amber-50',
     neutral: 'text-gray-500 bg-gray-100',
     success: 'text-emerald-600 bg-emerald-50',
     warning: 'text-rose-600 bg-rose-50',
@@ -1850,9 +1817,35 @@ function TestStatusIcon({ status }: { status: string | null }) {
   return <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${tone}`} />;
 }
 
-function LastRunPill({ status, durationMs }: { status: string | null; durationMs: number | null }) {
+/** How long ago, in the fewest words. */
+function ago(at: number): string {
+  const s = Math.max(0, Date.now() / 1000 - at);
+  return s < 60 ? 'just now' : `${formatDuration(Math.round(s))} ago`;
+}
+const builtAs = (m: Model) => (m.resource_type === 'seed' ? 'Seed file' : m.resource_type === 'snapshot' ? 'Snapshot' : HOW[m.materialization ?? ''] ?? m.materialization ?? 'Model');
+
+function TestCount({ tests, n }: { tests: Model['tests_detail']; n: number }) {
+  const bad = (tests ?? []).filter((t) => ['fail', 'broken'].includes(testGroup(t.last_run_status))).length, warn = (tests ?? []).filter((t) => testGroup(t.last_run_status) === 'warn').length;
+  const Icon = bad ? XCircle : warn ? AlertTriangle : TestTube2;
+  return <span className={`inline-flex items-center gap-1 ${bad ? 'text-rose-700' : warn ? 'text-amber-700' : 'text-gray-700'}`}><Icon className="h-3 w-3" /> {bad ? `${bad} of ${n} didn’t pass` : warn ? `${warn} of ${n} with a warning` : n}</span>;
+}
+
+function Names({ title, names, onOpen }: { title: string; names: Array<{ name: string; assetKey?: string }>; onOpen?: (assetKey: string) => void }) {
+  return (
+    <section>
+      <h4 className="mb-1 text-[10px] uppercase tracking-wider text-gray-500">{title}</h4>
+      <div className="flex flex-wrap gap-1">
+        {names.map((n) => (n.assetKey && onOpen
+          ? <button key={n.name} type="button" onClick={() => onOpen(n.assetKey!)} className="rounded border border-gray-200 bg-white px-1.5 py-0.5 text-xs text-blue-700 hover:bg-gray-50">{n.name}</button>
+          : <span key={n.name} className="rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-xs text-gray-700">{n.name}</span>))}
+      </div>
+    </section>
+  );
+}
+
+function LastRunPill({ status, durationMs, at, message }: { status: string | null; durationMs: number | null; at?: number | null; message?: string | null }) {
   if (!status) {
-    return <span className="text-[11px] text-gray-400 italic">never run</span>;
+    return <span className="text-xs text-gray-500">Not run yet</span>;
   }
   const c = classifyStatus(status);
   const ok = c === 'success';
@@ -1864,11 +1857,11 @@ function LastRunPill({ status, durationMs }: { status: string | null; durationMs
     : skip ? 'bg-gray-100 text-gray-700 border-gray-200'
     : 'bg-amber-50 text-amber-700 border-amber-200';
   return (
-    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border ${tone}`}>
+    <span className="inline-flex items-center gap-1.5"><span title={message ?? undefined} className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border ${tone}`}>
       <Icon className="w-3 h-3" />
-      {status}
+      {runWord(status)}
       {durationMs != null && <span className="text-[10px] opacity-70">· {(durationMs / 1000).toFixed(1)}s</span>}
-    </span>
+    </span>{at ? <span className="text-xs text-gray-500" title={new Date(at * 1000).toLocaleString()}>{ago(at)}</span> : null}</span>
   );
 }
 
@@ -1876,6 +1869,9 @@ function ModelDetail({
   model,
   dbtRelativePath,
   runOutput,
+  around,
+  onOpenAsset,
+  onDescribe,
   lineage,
   cost,
   onOpenFile,
@@ -1890,7 +1886,11 @@ function ModelDetail({
 }: {
   model: Model;
   dbtRelativePath: string;
-  runOutput: { stdout: string; stderr: string; success: boolean } | null;
+  runOutput: DbtOutput | null;
+  around: { before?: Array<{ asset_key: string; models: string[] }>; after?: Array<{ asset_key: string; models: string[] }> };
+  onOpenAsset?: (assetKey: string) => void;
+  /** Change its descriptions, with AI writing first or not. */
+  onDescribe?: (ask: boolean) => void;
   lineage: Awaited<ReturnType<typeof projectsApi.getDbtColumnLineage>> | null;
   cost: Awaited<ReturnType<typeof projectsApi.getDbtCost>>['per_model'][number] | null;
   onOpenFile?: (path: string) => void;
@@ -1906,6 +1906,8 @@ function ModelDetail({
   running: boolean;
 }) {
   const cols = Object.entries(model.columns);
+  const reads = model.depends_on_nodes.map((d) => ({ name: d.split('.').slice(d.startsWith('source.') ? -2 : 2).join('.') }));
+  const readBy = (around.after ?? []).filter((a) => a.models.includes(model.unique_id)).map((a) => ({ name: a.asset_key, assetKey: a.asset_key }));
   // Column-level edges scoped to this model — group by which output
   // column they feed so users see "col X ← foo.col_a, bar.col_b".
   const incomingByCol = useMemo(() => {
@@ -1947,7 +1949,7 @@ function ModelDetail({
       <div className="px-4 py-3 border-b border-gray-200 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <FileCode className="w-4 h-4 text-orange-500 flex-shrink-0" />
+            <FileCode className="w-4 h-4 text-gray-500 flex-shrink-0" />
             <h3 className="text-sm font-semibold text-gray-900 truncate" title={model.name}>
               {model.name}
             </h3>
@@ -1970,8 +1972,8 @@ function ModelDetail({
         <div className="flex flex-wrap gap-2">
           <button
             onClick={onRun}
-            disabled={running || dbtRelativePath === '__cloud__'}
-            title={dbtRelativePath === '__cloud__' ? 'Not available on Dagster+ (read-only) — no local dbt project to run' : undefined}
+            disabled={running || !runsAlone(model)}
+            title={runsAlone(model) ? undefined : 'This is part of the models that read it, so it runs with them'}
             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-primary text-primary-foreground rounded disabled:opacity-40"
           >
             {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
@@ -1989,16 +1991,16 @@ function ModelDetail({
             <button
               onClick={onDiff}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-700 border border-gray-200 rounded hover:bg-gray-50"
-              title="Diff working copy vs HEAD"
+              title="What changed since the last commit"
             >
-              <GitCompare className="w-3 h-3" /> Diff
+              <GitCompare className="w-3 h-3" /> What changed
             </button>
           )}
           {onPreview && (
             <button
               onClick={onPreview}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-700 border border-gray-200 rounded hover:bg-gray-50"
-              title="Compile the SQL and preview results against the dev warehouse (dbt show)"
+              title="Run the SQL and look at the first rows, without saving anything"
             >
               <Eye className="w-3 h-3" /> Preview data
             </button>
@@ -2007,24 +2009,47 @@ function ModelDetail({
             <button
               onClick={onColumnLineage}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-700 border border-gray-200 rounded hover:bg-gray-50"
-              title="Visual column-to-column lineage — bezier lines between matched columns across models"
+              title="Where every column comes from"
             >
-              <Sparkles className="w-3 h-3" /> Column lineage
+              <Sparkles className="w-3 h-3" /> Where columns come from
+            </button>
+          )}
+          {model.asset_key && onOpenAsset && (
+            <button
+              onClick={() => onOpenAsset(model.asset_key!)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-gray-700 border border-gray-200 rounded hover:bg-gray-50"
+              title="Its history, schedule and data"
+            >
+              <MapIcon className="w-3 h-3" /> See it on the map
             </button>
           )}
         </div>
+
+        {runsAlone(model) && (model.last_run_status || model.last_run_message) && (
+          <section>
+            <div className="flex flex-wrap items-center gap-2">
+              <LastRunPill status={model.last_run_status} durationMs={model.last_run_duration_ms} at={model.last_run_at} />
+              {model.last_run_id && <button type="button" onClick={() => openRun(model.last_run_id!)} className="text-xs text-blue-700 hover:underline">See the run</button>}
+            </div>
+            {classifyStatus(model.last_run_status) === 'skipped' && <p className="mt-1 text-xs text-gray-600">Something it reads broke first, so it never started.</p>}
+            {model.last_run_message && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-900">{model.last_run_message}</pre>}
+          </section>
+        )}
 
         {/* Description — first-class, rendered markdown. dbt docs live
             here for most users, so treat it like docs, not a caption. */}
         <section>
           <h4 className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 flex items-center gap-1">
-            <Book className="w-3 h-3" /> Docs
+            <Book className="w-3 h-3" /> What it is
+            {onDescribe && !generatedDoc && model.description && (
+              <button type="button" onClick={() => onDescribe(false)} className="ml-auto inline-flex items-center gap-1 normal-case tracking-normal text-xs text-blue-700 hover:underline"><Pencil className="h-3 w-3" /> Change</button>
+            )}
           </h4>
           {generatedDoc ? (
             <div>
               <div className="flex items-center justify-between mb-1">
                 <p className="text-[11px] text-gray-400 italic">
-                  Auto-generated from source — no custom description set for this {generatedDoc.kind}.
+                  Nobody has described this {generatedDoc.kind} yet. This is its SQL.
                 </p>
                 <button
                   onClick={() => { navigator.clipboard.writeText(generatedDoc.code); notify.success('SQL copied'); }}
@@ -2039,9 +2064,15 @@ function ModelDetail({
           ) : model.description ? (
             <SimpleMarkdown text={model.description} />
           ) : (
-            <p className="text-xs text-gray-400 italic">
-              Not documented yet — add a <code className="bg-gray-100 px-1 rounded">description</code> field in the model's schema.yml.
-            </p>
+            <div>
+              <p className="text-xs text-gray-500">Nobody has described it yet.</p>
+              {onDescribe && (
+                <div className="mt-1.5 flex gap-2">
+                  <button type="button" onClick={() => onDescribe(true)} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Sparkles className="h-3 w-3 text-violet-600" /> Write it with AI</button>
+                  <button type="button" onClick={() => onDescribe(false)} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50"><Pencil className="h-3 w-3" /> Write it myself</button>
+                </div>
+              )}
+            </div>
           )}
           {model.tags.length > 0 && (
             <div className="flex flex-wrap gap-1 mt-2">
@@ -2056,10 +2087,10 @@ function ModelDetail({
 
         {/* Facts — compact key/value grid, no header (facts speak for themselves) */}
         <div className="grid grid-cols-2 gap-2 text-xs border-t border-gray-100 pt-3">
-          <Fact label="Materialization" value={model.materialization ?? '—'} mono />
+          <Fact label="Built as" value={builtAs(model)} />
           <Fact label="Schema" value={model.schema ?? '—'} mono />
-          <Fact label="Row count" value={model.row_count != null ? model.row_count.toLocaleString() : '—'} />
-          <Fact label="Bytes" value={model.bytes_bytes != null ? formatBytes(model.bytes_bytes) : '—'} />
+          {model.row_count != null && <Fact label="Rows" value={model.row_count.toLocaleString()} />}
+          {model.bytes_bytes != null && <Fact label="Size" value={formatBytes(model.bytes_bytes)} />}
         </div>
 
         {/* Cost — only when at least one run has surfaced adapter numbers. */}
@@ -2093,14 +2124,10 @@ function ModelDetail({
             <h4 className="text-[10px] uppercase tracking-wider text-gray-500 flex items-center gap-1">
               <TestTube2 className="w-3 h-3" /> Tests ({model.tests_detail?.length ?? 0})
             </h4>
-            {onAddTest && (
-              <button
-                onClick={() => onAddTest()}
-                className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 hover:text-emerald-900"
-              >
-                <Plus className="w-3 h-3" /> Add test
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {onDescribe && <button type="button" onClick={() => onDescribe(true)} className="inline-flex items-center gap-1 text-xs text-gray-700 hover:underline"><Sparkles className="h-3 w-3 text-violet-600" /> Suggest</button>}
+              {onAddTest && <button onClick={() => onAddTest()} className="inline-flex items-center gap-0.5 text-xs text-emerald-700 hover:underline"><Plus className="w-3 h-3" /> Add test</button>}
+            </div>
           </div>
           {model.tests_detail && model.tests_detail.length > 0 ? (
             <div className="space-y-1">
@@ -2114,24 +2141,13 @@ function ModelDetail({
             </div>
           ) : (
             <div className="text-[11px] text-gray-500 italic px-1">
-              No tests yet. Click "Add test" to protect this model with not_null / unique / custom SQL assertions.
+              No tests yet. A test tells you when a column is empty, a number appears twice or a value is unexpected.
             </div>
           )}
         </section>
 
-        {/* Dependencies */}
-        {model.depends_on_nodes.length > 0 && (
-          <section>
-            <h4 className="text-[10px] uppercase tracking-wider text-gray-500 mb-1">Depends on</h4>
-            <div className="flex flex-wrap gap-1">
-              {model.depends_on_nodes.map((d) => (
-                <span key={d} className="px-1.5 py-0.5 text-[10px] rounded bg-blue-50 border border-blue-200 text-blue-700 font-mono">
-                  {d.replace(/^(model|source|seed)\./, '')}
-                </span>
-              ))}
-            </div>
-          </section>
-        )}
+        {reads.length > 0 && <Names title="Made from" names={reads} />}
+        {readBy.length > 0 && <Names title="Used by" names={readBy} onOpen={onOpenAsset} />}
 
         {/* Columns — collapsed by default (can get long for wide tables). */}
         <details className="group">
@@ -2142,7 +2158,7 @@ function ModelDetail({
           <div className="mt-2">
             {cols.length === 0 ? (
               <p className="text-xs text-gray-400 italic">
-                No column-level docs found. Run <code className="bg-gray-100 px-1 rounded">dbt docs generate</code> to populate the catalog.
+                Its columns aren’t known yet. “Read column types” under More, Docs asks your database.
               </p>
             ) : (
               <div className="space-y-1.5">
@@ -2251,7 +2267,7 @@ function ModelDetail({
         {runOutput && (
           <section>
             <h4 className="text-[10px] uppercase tracking-wider text-gray-500 mb-1">
-              Last run output {runOutput.success ? '✓' : '✗'}
+              What dbt said
             </h4>
             <pre className={`text-[11px] font-mono p-2 rounded max-h-64 overflow-auto whitespace-pre-wrap ${
               runOutput.success ? 'bg-emerald-50 border border-emerald-200 text-emerald-900' : 'bg-rose-50 border border-rose-200 text-rose-900'
@@ -2285,17 +2301,14 @@ function TestRow({ test, onDelete }: { test: NonNullable<Model['tests_detail']>[
       title={test.last_run_message || test.unique_id}
     >
       <Icon className={`w-3 h-3 flex-shrink-0 ${tone}`} />
-      <span className="font-mono text-gray-800 truncate flex-1">
-        {test.test_kind}
-        {test.target_column && (
-          <span className="text-gray-500">.<span className="text-gray-700">{test.target_column}</span></span>
-        )}
+      <span className="text-xs text-gray-800 truncate flex-1">
+        {testAbout(test.test_kind, test.target_column, test.name)}
       </span>
       {test.last_run_failures != null && test.last_run_failures > 0 && (
-        <span className="text-[10px] text-rose-700 font-medium flex-shrink-0">{test.last_run_failures} failed</span>
+        <span className="text-[10px] text-rose-700 font-medium flex-shrink-0">{test.last_run_failures} {test.last_run_failures === 1 ? 'row' : 'rows'}</span>
       )}
       <span className={`text-[10px] flex-shrink-0 ${tone}`}>
-        {test.last_run_status || 'never run'}
+        {testWord(test.last_run_status)}
       </span>
       {onDelete && (
         <button
@@ -2577,7 +2590,7 @@ function PreviewModal({
 
 function FreshnessPill({ status }: { status: string | null }) {
   if (!status) {
-    return <span className="text-[11px] text-gray-400 italic">not checked</span>;
+    return <span className="text-xs text-gray-500">Not checked yet</span>;
   }
   const n = status.toLowerCase();
   const ok = n === 'pass';
@@ -2591,7 +2604,7 @@ function FreshnessPill({ status }: { status: string | null }) {
   return (
     <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded border ${tone}`}>
       <Icon className="w-3 h-3" />
-      {status}
+      {ok ? 'On time' : warn ? 'Late' : n === 'runtime error' ? "Couldn't check" : err ? 'Too late' : status}
     </span>
   );
 }
