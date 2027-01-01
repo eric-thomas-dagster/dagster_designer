@@ -71,7 +71,7 @@ export function StepNeedsConnection({ projectId, componentId, step, error, onRea
             {pick && !isLoading && (
               <div className="mt-4">
                 <p className="mb-1.5 text-sm font-medium text-gray-900">Pick one, or set up a new one</p>
-                <ConnectionField value={found ? using : ''} onChange={(c) => void use(c)} wanted={['sql', 'jdbc'].includes(step.source_kind ?? '') ? TABLES : undefined} />
+                <ConnectionField value={found ? using : ''} onChange={(c) => void use(c)} wanted={['sql', 'jdbc', 'table', 'ref'].includes(step.source_kind ?? '') ? TABLES : undefined} />
               </div>
             )}
             {(saving || isLoading) && <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />{saving ? 'Saving…' : 'Looking at your connections…'}</p>}

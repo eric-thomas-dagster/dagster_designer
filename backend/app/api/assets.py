@@ -2888,7 +2888,7 @@ def preview_env(project_dir: Path) -> dict[str, str]:
 
 
 async def _run_warehouse_preview(project, attrs: dict, source: dict, dialect: str, operations: list[dict],
-                                 sample_limit: int) -> dict:
+                                 sample_limit: int, before: list[dict] | None = None, step: str = "_default") -> dict:
     """warehouse_pipeline ops compiled by the library and run (SELECT ... LIMIT) in the warehouse, in the project's
     Python, with the project's .env applied the way `dg` applies it. Writes nothing."""
     from ..services.warehouse_recipe_service import connection_url
@@ -2898,6 +2898,7 @@ async def _run_warehouse_preview(project, attrs: dict, source: dict, dialect: st
     payload = json.dumps({
         "url": connection_url(project_dir, attrs), "dialect": dialect, "source": source,
         "operations": operations, "sample_limit": max(1, min(sample_limit, 5000)),
+        "before": before or [], "step": step, "resource_key": attrs.get("resource_key"), "project_dir": str(project_dir),
     }, default=str)
     try:
         result = await asyncio.to_thread(
@@ -3059,8 +3060,19 @@ async def preview_pipeline_operations(project_id: str, request: PipelineOpsPrevi
             raise HTTPException(status_code=400, detail="componentId is required to preview warehouse steps.")
         path = _pipeline_defs_yaml(project, request.componentId)
         parsed = _yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        from ..services.pipeline_recipe_service import read_recipe
-        info = read_recipe(parsed)
+        from ..services.pipeline_recipe_service import pipeline_steps, read_recipe, step_id, steps_needed
+        try:
+            info = read_recipe(parsed, request.stepIndex)
+        except ValueError as e:
+            return {"success": False, "error": str(e)}
+        if not info.get("upstream_table") and info["editable"]:
+            index, steps = info["step_index"], pipeline_steps(parsed["attributes"])[1]
+            if not info["steps"][index]["editable"]:
+                return {"success": False, "error": info["reason"]}
+            steps = [{"id": step_id(s, i), "source": s.get("source"), "operations": request.operations if i == index else s.get("operations") or []}
+                     for i, s in enumerate(steps)]
+            return await _run_warehouse_preview(project, parsed["attributes"], steps[index]["source"], info.get("dialect") or "", request.operations,
+                                                request.sampleLimit, [steps[i] for i in steps_needed(steps, index)], steps[index]["id"])
         if not info.get("upstream_table"):
             return {"success": False, "error": info.get("reason") or "This warehouse pipeline has no table to preview."}
         return await _run_warehouse_preview(project, parsed.get("attributes") or {}, {"upstream_table": info["upstream_table"]},
@@ -3174,6 +3186,7 @@ async def update_step_connection(project_id: str, component_id: str, request: St
     from ..models.project import ProjectUpdate
     from ..services.asset_introspection_service import asset_introspection_service
     from ..services.pipeline_recipe_service import connection_text, use_connection
+    from ..services.warehouse_recipe_service import dialect_of_connection
 
     project = project_service.get_project(project_id)
     if not project:
@@ -3182,11 +3195,13 @@ async def update_step_connection(project_id: str, component_id: str, request: St
     if not any((c.attributes or {}).get("resource_key") == connection and "Resource" in c.component_type for c in project.components):
         raise HTTPException(status_code=404, detail=f"This project has no connection named {connection}.")
     path = _pipeline_defs_yaml(project, component_id)
+    kind = next(c.component_type for c in project.components if (c.attributes or {}).get("resource_key") == connection and "Resource" in c.component_type)
+    dialect = dialect_of_connection(kind)
     try:
-        text = connection_text(path.read_text(encoding="utf-8"), connection, request.stepIndex)
+        text = connection_text(path.read_text(encoding="utf-8"), connection, request.stepIndex, dialect)
         for comp in project.components:
             if comp.id == component_id:
-                comp.attributes = use_connection({"attributes": comp.attributes or {}}, connection, request.stepIndex)["attributes"]
+                comp.attributes = use_connection({"type": comp.component_type, "attributes": comp.attributes or {}}, connection, request.stepIndex, dialect)["attributes"]
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     path.write_text(text, encoding="utf-8")

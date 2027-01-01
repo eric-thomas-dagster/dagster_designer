@@ -6,14 +6,17 @@ import pytest
 import yaml
 
 from app.services.pipeline_recipe_service import (
+    connection_text,
     engine_for_type,
     new_warehouse_pipeline_attributes,
     read_recipe,
+    steps_needed,
     write_recipe,
 )
 from app.services.warehouse_recipe_service import (
     DEFAULT_ENV_VAR,
     dialect_from_url,
+    dialect_of_connection,
     ensure_env_var,
     output_table_for,
     read_env_file,
@@ -75,17 +78,55 @@ def test_read_warehouse_steps_one_sink_and_kind_table():
     assert out["attributes"]["steps"][0]["operations"] == [{"op": "limit", "n": 5}]
 
 
-@pytest.mark.parametrize("attrs,reason_part", [
-    ({"dialect": "duckdb", "source": {"kind": "sql", "sql": "SELECT 1"}, "operations": []}, "inline SQL"),
-    ({"dialect": "duckdb", "steps": [{"id": "a", "source": {"kind": "table", "table": "t"}},
-                                     {"id": "b", "source": {"kind": "ref", "ref": "a"}}],
-      "sinks": [{"from": "b", "table": "x"}]}, "several"),
-])
-def test_read_warehouse_not_editable(attrs, reason_part):
-    info = read_recipe({"type": "dagster_community_components.WarehousePipelineComponent", "attributes": attrs})
-    assert not info["editable"] and reason_part in info["reason"]
+WAREHOUSE = "dagster_community_components.WarehousePipelineComponent"
+SEVERAL = """type: dagster_community_components.WarehousePipelineComponent
+attributes:
+  asset_name: by_region
+  resource_key: shop      # the saved connection
+  dialect: postgresql     # a guess
+  steps:
+    - id: orders          # read
+      source: {kind: sql, sql: "select * from orders"}
+      operations: []
+    - id: managers
+      source: {kind: table, table: managers}
+    - id: total
+      source: {kind: ref, ref: orders}
+      operations:
+        - {op: group_by, group_by: [region], aggregations: {n: {col: id, agg: count}}}
+        - {op: join, right: {ref: managers}, how: left, on: [region]}
+"""
+
+
+def test_one_step_from_a_query_opens():
+    info = read_recipe({"type": WAREHOUSE, "attributes": {"dialect": "duckdb", "source": {"kind": "sql", "sql": "SELECT 1"}, "operations": []}})
+    assert info["editable"] and info["shape"] == "flat" and info["source_label"] == "a database query"
+
+
+def test_several_steps_open_one_by_one():
+    parsed = yaml.safe_load(SEVERAL)
+    info = read_recipe(parsed)
+    assert [s["editable"] for s in info["steps"]] == [True] * 3 and info["step_id"] == "total"
+    assert [s["source_label"] for s in info["steps"]] == ["a database query", "table managers", "step orders"]
+    assert info["steps"][0]["connection"] == "shop" and steps_needed(parsed["attributes"]["steps"], 2) == [0, 1]
+    assert write_recipe(parsed, [{"op": "limit", "n": 5}], 1)["attributes"]["steps"][1]["operations"] == [{"op": "limit", "n": 5}]
+
+
+@pytest.mark.parametrize("sql,why", [("delete from orders", "more than read"), ("select * from @{variables('t')}", "filled in while it runs")])
+def test_a_step_a_preview_must_not_run(sql, why):
+    parsed = yaml.safe_load(SEVERAL.replace("select * from orders", sql))
+    steps = read_recipe(parsed, 1)["steps"]
+    assert why in steps[0]["reason"] and steps[2]["reason"] == steps[0]["reason"] and steps[1]["editable"]
     with pytest.raises(ValueError):
-        write_recipe({"type": "dagster_community_components.WarehousePipelineComponent", "attributes": attrs}, [])
+        write_recipe(parsed, [], 2)
+
+
+def test_another_connection_keeps_the_rest_as_written():
+    text = connection_text(SEVERAL, "local", 0, dialect_of_connection("x.DuckDBResourceComponent"))
+    assert text == SEVERAL.replace("resource_key: shop ", "resource_key: local ").replace("dialect: postgresql ", "dialect: duckdb ")
+    assert dialect_of_connection("x.SQLUrlResourceComponent") is None
+    url = SEVERAL.replace("resource_key: shop ", "database_url_env_var: DB ")
+    assert "resource_key: local " in connection_text(url, "local", 0) and "DB" not in connection_text(url, "local", 0)
 
 
 def test_new_warehouse_attributes():
