@@ -2495,7 +2495,7 @@ function PreviewModal({
 }) {
   const [tab, setTab] = useState<'data' | 'sql'>('data');
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-6" onClick={onClose}>
       <CloseOnEsc onClose={onClose} />
       <div
         className="bg-white rounded-lg shadow-xl w-[1000px] max-w-full h-[80vh] flex flex-col overflow-hidden"

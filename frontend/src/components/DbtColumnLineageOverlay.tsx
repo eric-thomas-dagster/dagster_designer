@@ -222,7 +222,7 @@ export function DbtColumnLineageOverlay({
   }, [data, modelUniqueId]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-gray-900/60 backdrop-blur-sm flex items-center justify-center p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] bg-gray-900/60 backdrop-blur-sm flex items-center justify-center p-6" onClick={onClose}>
       <CloseOnEsc onClose={onClose} />
       <div
         className="bg-white rounded-xl shadow-2xl w-[1280px] max-w-[98vw] max-h-[92vh] flex flex-col overflow-hidden"
