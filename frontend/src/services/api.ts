@@ -1101,6 +1101,10 @@ export const projectsApi = {
     return response.data as any;
   },
 
+  /** The columns of a table or file, as Dagster knows them. */
+  assetColumns: async (projectId: string, assetKey: string): Promise<string[]> =>
+    (await api.get<{ columns: string[] }>(`/projects/${projectId}/asset-columns`, { params: { asset_key: assetKey } })).data.columns,
+
   /** Waits until what the server knows about a Dagster+ deployment is up to date; a large one takes half a minute. */
   refreshDagsterPlus: async (projectId: string): Promise<void> => {
     await api.post(`/projects/${projectId}/dagster-plus/refresh`, null, { timeout: 180_000 });

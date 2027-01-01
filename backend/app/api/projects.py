@@ -999,6 +999,22 @@ async def _ask_last_made(project: Project, keys: list[str]) -> dict[str, dict] |
     return None if any(p is None for p in parts) else _last_made([i for p in parts for i in p.get("assetsLatestInfo") or []])
 
 
+_COLUMNS_QUERY = """query C($key: AssetKeyInput!) { assetNodeOrError(assetKey: $key) { ... on AssetNode {
+  metadataEntries { ...S } assetMaterializations(limit: 1) { metadataEntries { ...S } } } } }
+fragment S on MetadataEntry { __typename ... on TableSchemaMetadataEntry { schema { columns { name type } } } }"""
+
+
+@router.get("/{project_id}/asset-columns")
+async def get_asset_columns(project_id: str, asset_key: str):
+    """The columns of a table or file as Dagster knows them: from the last time it was made, or from its definition."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    node = ((await _run_dagster_graphql(project, _COLUMNS_QUERY, {"key": {"path": asset_key.split("/")}})) or {}).get("assetNodeOrError") or {}
+    said = [*((node.get("assetMaterializations") or [{}])[0].get("metadataEntries") or []), *(node.get("metadataEntries") or [])]
+    return {"columns": next(([c["name"] for c in e["schema"]["columns"]] for e in said if (e.get("schema") or {}).get("columns")), [])}
+
+
 @router.get("/{project_id}/last-made")
 async def get_last_made(project_id: str):
     """When each asset was last made, for the catalog. Not `ready`: Dagster is still starting for a project on this computer."""
@@ -8563,8 +8579,8 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     # has no equivalent for (freshness, advanced params_json) still use
     # Designer's own component, which needs its package copied into the
     # project first -- otherwise the whole project fails to load on that monitor.
-    from ..services.community_monitor import COMMUNITY_TYPE, build_attributes as _community_attributes
-    community_attrs = None if request.params_json is not None else _community_attributes(
+    from ..services.community_monitor import COMMUNITY_TYPE, advanced as _community_attributes
+    community_attrs = _community_attributes(
         effective_kind, params, name=name, asset=request.target_asset_key, severity=request.severity or 'warn',
     )
     if community_attrs is not None:

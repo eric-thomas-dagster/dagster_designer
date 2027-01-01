@@ -113,9 +113,11 @@ it('a check becomes a draft and leaves the live map alone', async () => {
   const saved = vi.fn(), drafts = vi.fn();
   window.addEventListener('designer:open-drafts', drafts, { once: true });
   show(<AddMonitorDialog open onOpenChange={() => {}} projectId="p" onSaved={saved} initialTargetAsset="raw_orders" />);
-  for (let i = 0; i < 6 && !add.mock.calls.length; i++) {
+  for (let i = 0; i < 9 && !add.mock.calls.length; i++) {
     const name = screen.queryByPlaceholderText(/orders/) as HTMLInputElement | null;
     if (name) fireEvent.change(name, { target: { value: 'orders_fresh' } });
+    const fewest = screen.queryByLabelText('Fewest rows');
+    if (fewest) fireEvent.change(fewest, { target: { value: '1' } });
     const next = screen.queryByRole('button', { name: /^(Next|Continue|Create monitor|Create)/ });
     if (next) fireEvent.click(next);
     await new Promise((r) => setTimeout(r, 0));

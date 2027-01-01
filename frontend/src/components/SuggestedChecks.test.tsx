@@ -29,8 +29,7 @@ it('offers a table that has no check yet, and a name for the check', async () =>
   vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
   render(<QueryClientProvider client={new QueryClient()}><AddMonitorDialog open onOpenChange={() => {}} projectId="p" onSaved={() => {}} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-  expect(await screen.findByRole('option', { name: 'customers' })).toBeTruthy();
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'customers' } });
+  fireEvent.click(await screen.findByRole('option', { name: 'customers' }));
   for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('customers_freshness');
   const add = vi.spyOn(projectsApi, 'addMonitor').mockReturnValue(new Promise(() => {}));

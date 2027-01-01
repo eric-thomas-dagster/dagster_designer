@@ -10,6 +10,7 @@ component has no equivalent for (the caller then falls back to the Designer comp
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 COMMUNITY_TYPE = "dagster_community_components.EnhancedDataQualityChecks"
@@ -93,11 +94,11 @@ def build_attributes(kind: str, params: dict[str, Any], *, name: str, asset: str
         if params.get("max_value") is not None:
             spec["max_value"] = params["max_value"]
         check_type, entry = "range_check", {"columns": [spec]}
-    elif kind == "custom" and params.get("sql"):
-        # The wizard's SQL counts offending rows; zero passes.
-        check_type, entry = "custom_sql_check", {"sql_query": params["sql"], "expected_result": 0, "comparison": "equals"}
     elif kind == "custom" and params.get("python"):
-        check_type, entry = "custom_dataframe_check", {"python_code": params["python"], "expected_result": True, "comparison": "equals"}
+        # The library reads the last line's value, so a `return` there is left out. (Your own SQL needs a database connection
+        # there, which the wizard doesn't ask for: that stays with the component in the project.)
+        code = re.sub(r"(?:^|(?<=\n))return\s+(?=[^\n]*\s*$)", "", params["python"].strip())
+        check_type, entry = "custom_dataframe_check", {"python_code": code, "expected_result": True, "comparison": "equals"}
     else:
         return None
     return {"assets": {asset: {check_type: [_entry(name, severity, entry)]}}}

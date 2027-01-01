@@ -33,8 +33,9 @@ def test_values_uniqueness_not_null_custom():
     assert _one(b("accepted_values", {"column": "region", "values": ["us", "eu"]}, name="m", asset="orders", severity="warn"))[1]["allowed_values"] == ["us", "eu"]
     assert _one(b("uniqueness", {"column": "id"}, name="m", asset="orders", severity="warn"))[1]["columns"] == [{"column": "id"}]
     assert _one(b("not_null", {"column": "id"}, name="m", asset="orders", severity="warn"))[1]["columns"] == ["id"]
-    t, e = _one(b("custom", {"sql": "select count(*) from orders where total < 0"}, name="m", asset="orders", severity="warn"))
-    assert (t, e["expected_result"]) == ("custom_sql_check", 0)
+    t, e = _one(b("custom", {"python": "ok = df['a'] > 0\nreturn ok.all()\n"}, name="m", asset="orders", severity="warn"))
+    assert (t, e["python_code"]) == ("custom_dataframe_check", "ok = df['a'] > 0\nok.all()")
+    assert b("custom", {"sql": "select 1"}, name="m", asset="orders", severity="warn") is None  # needs a connection in the library
 
 
 def test_kinds_without_a_community_equivalent_return_none():
