@@ -26,6 +26,7 @@ import { computeColumnSuggestions, computeSelectionSuggestions, computeStepSugge
 import { dbg } from '@/lib/debug';
 import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type PipelineEngine, type PipelineOp, type WarehouseDialect } from '@/lib/recipeOps';
 import { PipelineOpEditor } from './PipelineOpEditor';
+import { StepNeedsConnection, stepInTrouble } from './StepNeedsConnection';
 import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
 import { RecipeStepSection } from './RecipeStepSection';
 import { SavedStepsNote } from './SavedStepsNote';
@@ -573,6 +574,7 @@ export function DataPreviewModal({
   // (typically a dbt / multi-key group where the underlying table doesn't
   // exist yet). Detect that so we can render the Run-to-here empty state
   // instead of just showing the raw error text.
+  const trouble = stepInTrouble(error, existingPipeline?.steps);
   const isNotMaterializedError = !!error && (
     /run to here/i.test(error) ||
     /only runs when you say so/i.test(error) ||
@@ -4263,14 +4265,15 @@ export function DataPreviewModal({
                 </div>
               )}
 
-              {error && !isNotMaterializedError && (
+              {trouble && error && !loading && <StepNeedsConnection projectId={projectId} componentId={existingPipeline!.componentId} step={trouble} error={error} onReady={() => void loadData({ noCache: true })} />}
+              {error && !trouble && !isNotMaterializedError && (
                 <div className="flex items-center justify-center h-full">
                   <div className="bg-red-50 border border-red-200 rounded-lg p-6 max-w-2xl">
                     <div className="flex items-start space-x-3">
                       <AlertCircle className="w-5 h-5 text-red-600 mt-0.5 flex-shrink-0" />
                       <div>
                         <h3 className="text-sm font-medium text-red-900 mb-1">
-                          Cannot Preview Asset
+                          Can't show the data yet
                         </h3>
                         <p className="text-sm text-red-700">{error}</p>
                       </div>

@@ -120,8 +120,8 @@ def test_previews_read_the_projects_env(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("said, shown", [
-    ('Error 1: ... fetch the environment variable "SHOP_DB" which is not set. In order ...\n\nStack Trace:\n  File', "SHOP_DB has no value yet. Fill it in on the Connections page, then open these steps again."),
-    ("The step's source kind=sql: env var 'SHOP_DB' is unset or empty", "SHOP_DB has no value yet. Fill it in on the Connections page, then open these steps again."),
+    ('Error 1: ... fetch the environment variable "SHOP_DB" which is not set. In order ...\n\nStack Trace:\n  File', "SHOP_DB has no value yet."),
+    ("The step's source kind=sql: env var 'SHOP_DB' is unset or empty", "SHOP_DB has no value yet."),
     ("no such table: Nope\n[SQL: SELECT * FROM Nope]\n(Background on this error at: https://sqlalche.me/e/21/e3q8)", "no such table: Nope"),
 ])
 def test_a_database_that_can_not_be_read_says_what_to_do(said, shown):

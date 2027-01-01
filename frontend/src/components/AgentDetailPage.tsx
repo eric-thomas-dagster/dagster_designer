@@ -167,7 +167,7 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
                       <td className={`${TD} tabular-nums text-gray-700`}>{s.usualCost === null ? '—' : money(s.usualCost)}</td>
                       <td className={TD}>{share !== null && <span className="flex items-center gap-2"><span className="h-1.5 w-24 overflow-hidden rounded bg-gray-100" aria-hidden><span className="block h-full rounded bg-violet-500" style={{ width: `${share * 100}%` }} /></span><span className="tabular-nums text-gray-700">{Math.round(share * 100)}%</span></span>}</td>
                     </tr>
-                    {why[s.id] && <tr className="!border-t-0"><td colSpan={6} className="pb-2 pl-0 pr-3 text-xs text-gray-600"><span className="font-medium text-gray-700">Why: </span>{why[s.id].join(' ')}</td></tr>}
+                    {why[s.id] && <tr className="!border-t-0"><td colSpan={6} className="px-3 pb-2 text-xs text-gray-600"><span className="font-medium text-gray-700">Why: </span>{why[s.id].join(' ')}</td></tr>}
                     </Fragment>
                   );
                 })}

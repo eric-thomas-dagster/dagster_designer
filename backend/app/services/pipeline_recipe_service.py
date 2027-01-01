@@ -26,9 +26,10 @@ It opens as a single step.
 from __future__ import annotations
 
 import copy
+import json
+import re
 
 import yaml
-import re
 from pathlib import Path
 from typing import Any
 
@@ -269,6 +270,7 @@ def describe_steps(engine: str, steps: list[dict]) -> list[dict]:
             "source_kind": kind,
             "source_label": _source_label(source) if own is None else f"a {kind} step",
             "upstream_asset_key": _upstream_of(source) if own is None else None,
+            "connection": source.get("resource_key") if own is None and isinstance(source, dict) else None,
             "op_count": len(step.get("operations") or []),
             "editable": reason is None,
             "reason": reason,
@@ -388,6 +390,43 @@ def recipe_text(original: str, operations: list[dict], step: int | None = None) 
     try:
         text = _replace_ops(original, operations, read_recipe(parsed, step))
         if text is not None and yaml.safe_load(text) == updated:
+            return text
+    except (yaml.YAMLError, IndexError, AttributeError, TypeError):
+        pass
+    return _dump(updated)
+
+
+def use_connection(parsed: dict, connection: str, step: int) -> dict:
+    """A copy of `parsed` in which one step reads its rows through another of the project's connections."""
+    new = copy.deepcopy(parsed)
+    attrs = new.get("attributes") or {}
+    shape, steps = pipeline_steps(attrs)
+    source = (steps[step].get("source") if 0 <= step < len(steps) else None) if shape == "steps" else attrs.get("source")
+    if not isinstance(source, dict) or not (source.get("resource_key") or source.get("url_env_var")):
+        raise ValueError("This step doesn't read through a connection.")
+    if "resource_key" in source:
+        source["resource_key"] = connection
+        source.pop("url_env_var", None)
+    else:  # in the same place
+        kept = [("resource_key", connection) if k == "url_env_var" else (k, v) for k, v in source.items()]
+        source.clear()
+        source.update(kept)
+    return new
+
+
+def connection_text(original: str, connection: str, step: int) -> str:
+    """The component's defs.yaml with only that name changed."""
+    updated = use_connection(yaml.safe_load(original) or {}, connection, step)
+    try:
+        holder = _child(yaml.compose(original, Loader=yaml.SafeLoader), "attributes")[1]
+        steps = _child(holder, "steps")[1]
+        source = _child(steps.value[step] if steps else holder, "source")[1]
+        key, value = _child(source, "resource_key")
+        start = value.start_mark if key else (found := _child(source, "url_env_var"))[0].start_mark
+        end = (value if key else found[1]).end_mark
+        name = json.dumps(connection) if not re.fullmatch(r"[A-Za-z_]\w*", connection) or connection.lower() in ("yes", "no", "on", "off", "true", "false", "null", "y", "n") else connection
+        text = original[:start.index] + ("" if key else "resource_key: ") + name + original[end.index:]
+        if yaml.safe_load(text) == updated:
             return text
     except (yaml.YAMLError, IndexError, AttributeError, TypeError):
         pass
