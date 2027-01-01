@@ -21,6 +21,7 @@ import { lazyComponent } from '../lib/lazyComponent';
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
 import { notify, confirmDialog, promptDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
+import { LiveChange } from './LiveChange';
 import { assetsApi, pipelinesApi, projectsApi, primitivesApi, partitionsApi, API_BASE, SANDBOX_LOCATION_NAME, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { ScheduleNote } from './ScheduleNote';
@@ -855,6 +856,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                   <Play className="h-4 w-4" /><span>{startingJob ? 'Starting…' : 'Run its job'}</span>
                 </button>
               )}
+              {live && currentProject && <LiveChange projectId={currentProject.id} deployment={currentProject.dagster_plus_deployment} location={(node.data as any).code_location} name={node.data.asset_key || node.id} kind="asset" />}
               {!ofJob && <DropdownMenu.Root open={showMaterializeMenu} onOpenChange={setShowMaterializeMenu}>
                 <div className="flex items-stretch">
                   <button

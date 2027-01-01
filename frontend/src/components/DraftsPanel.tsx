@@ -415,7 +415,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-gray-900 truncate">{title}</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
-                            <span title={d.component_type}>{d.edit ? (d.component_type === 'RunFix' ? 'Fix for a failed run' : 'Change to an agent') : d.pieces?.length ? (d.pieces.length > 1 ? 'Pipeline and what starts it' : 'Pipeline') : title === kind ? 'New' : kind}, in {locLabel}</span>
+                            <span title={d.component_type}>{d.edit ? (d.component_type === 'RunFix' ? 'Fix for a failed run' : d.edit.files?.some((f) => f.after === null) || /^Remove /.test(d.title ?? '') ? 'Removal' : d.component_type.split('.').pop() === 'AgenticPipelineComponent' ? 'Change to an agent' : 'Change') : d.pieces?.length ? (d.pieces.length > 1 ? 'Pipeline and what starts it' : 'Pipeline') : title === kind ? 'New' : kind}, in {locLabel}</span>
                             {d.status === 'promoted' && d.promoted_pr_url && (() => {
                               const st = prStatuses[d.id]?.state;
                               const label = st === 'merged' ? 'Merged'

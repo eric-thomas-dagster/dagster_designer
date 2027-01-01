@@ -169,6 +169,8 @@ async def _promote_edit(project_id: str, draft: Draft, home, base_branch: str) -
     files = draft.edit.get("files") or [draft.edit]
     async with plus_change.GitHub(home.owner_repo) as gh:
         for f in files:
+            if f["before"] is None:  # goes with the step it's next to
+                continue
             now = await gh.read(f["path"], base_branch)
             if (now is None and f["before"]) or (now or "").replace("\r\n", "\n") != f["before"].replace("\r\n", "\n"):
                 raise RuntimeError(f"{f['path']} was changed on GitHub since you made this draft. Delete the draft and make it again.")

@@ -3940,7 +3940,7 @@ export interface Draft {
   title?: string | null;
   pieces?: Array<{ component_id: string; name: string }>;
   /** A change to a file that is there already; `attributes` then holds the lines that change. */
-  edit?: { path: string } | null;
+  edit?: { path?: string; files?: Array<{ path: string; after: string | null }> } | null;
   status: 'draft' | 'promoted';
   promoted_pr_url: string | null;
   created_at: number;
@@ -5125,16 +5125,22 @@ export const emailsApi = {
   test: async (projectId: string, email: EmailToDraw & { to: string }): Promise<{ ok: boolean; message: string }> => (await api.post(`/emails/${projectId}/test`, email, { timeout: 60_000 })).data,
 };
 
+export type LiveKind = 'connection' | 'asset' | 'check' | 'schedule' | 'sensor' | 'job';
+/** Something live on Dagster+, by its name. `asset`: the one a check looks at. */
+export interface LiveThing { code_location: string; name: string; kind: LiveKind; asset?: string }
+
 export const connectionsApi = {
   tableNotes: async (projectId: string, body: { connection: string; repository: string; branch?: string; folder: string }): Promise<TableNotes> =>
     (await api.post(`/connections/${projectId}/table-notes`, body, { timeout: 120_000 })).data,
   saveTableNotes: async (projectId: string, body: { connection: string; repository: string; branch: string; folder: string; tables: unknown[]; metrics: unknown[]; gone: string[]; version: string; pull_request: boolean }): Promise<{ files: number; version: string; pull_request?: string }> =>
     (await api.put(`/connections/${projectId}/table-notes`, body, { timeout: 180_000 })).data,
-  /** What a live connection's repository says about it. */
-  liveSettings: async (projectId: string, code_location: string, name: string): Promise<{ component: string; attributes: Record<string, any>; url: string; repository: string }> =>
-    (await api.get(`/connections/${projectId}/live/settings`, { params: { code_location, name }, timeout: 90_000 })).data,
-  draftLive: async (projectId: string, body: { code_location: string; name: string; attributes: Record<string, unknown> }): Promise<Draft> =>
+  /** What its repository says about something live. */
+  liveSettings: async (projectId: string, thing: LiveThing): Promise<{ component: string | null; type: string; attributes: Record<string, any>; url: string; repository: string; used_by: string[]; together: boolean }> =>
+    (await api.get(`/connections/${projectId}/live/settings`, { params: thing, timeout: 90_000 })).data,
+  draftLive: async (projectId: string, body: LiveThing & { attributes: Record<string, unknown> }): Promise<Draft> =>
     (await api.post(`/connections/${projectId}/live/draft`, body, { timeout: 90_000 })).data,
+  removeLive: async (projectId: string, thing: LiveThing): Promise<Draft> =>
+    (await api.post(`/connections/${projectId}/live/removal`, thing, { timeout: 90_000 })).data,
   live: async (projectId: string): Promise<{ connections: LiveConnection[] }> => (await api.get(`/connections/${projectId}/live`, { timeout: 90_000 })).data,
   /** Opens the service's sign-in page in the browser; ask `signInStatus` how it went. */
   signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false, google?: GoogleClient): Promise<{ id: string }> =>

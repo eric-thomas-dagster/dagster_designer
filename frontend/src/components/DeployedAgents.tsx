@@ -21,6 +21,7 @@ import { DeployedWarnings } from './AgentWarnings';
 import { ChatDeployed, DeployedRules, ReceiptsLink, RunDeployed, useCantRate } from './DeployedParts';
 import { DeployedKnowledge } from './DeployedKnowledge';
 import { PageHeader } from './PageHeader';
+import { LiveChange } from './LiveChange';
 import { EditLiveAgent, type EditLive } from './EditLiveAgent';
 import { ShareAgent } from './ShareAgent';
 
@@ -83,7 +84,7 @@ export function DeployedAgents({ projectId, onShowOnMap, onEdit }: { projectId: 
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete}
       rules={<><DeployedRules projectId={projectId} agent={one} /><ReceiptsLink projectId={projectId} agent={one} /></>}
       warnings={<DeployedWarnings />} cantRate={cantRate}
-      actions={<>{onEdit && <EditLiveAgent key={`edit ${idOf(one)}`} projectId={projectId} agent={one} onEdit={onEdit} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" />}<ChatDeployed key={`chat ${idOf(one)}`} projectId={projectId} agent={one} /><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
+      actions={<>{onEdit && <EditLiveAgent key={`edit ${idOf(one)}`} projectId={projectId} agent={one} onEdit={onEdit} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" />}{one.assets[0] && <LiveChange key={`remove ${idOf(one)}`} projectId={projectId} location={one.code_location} name={one.assets[0]} kind="asset" only="remove" />}<ChatDeployed key={`chat ${idOf(one)}`} projectId={projectId} agent={one} /><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
       receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }),
         more: (r, close) => <button type="button" onClick={() => { setMaking(testFrom(r)); close(); }} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Make a test of it</button> }}
       tests={<DeployedTests key={`tests ${idOf(one)}`} projectId={projectId} location={one.code_location} agent={one.name} making={making} onMade={() => setMaking(null)} />}

@@ -9,6 +9,7 @@ import { projectsApi, metricsApi } from '@/services/api';
 import { checkWord, classifyStatus, outOfRange, resultOf, statusTextClass } from '@/lib/status';
 import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
+import { LiveChange } from './LiveChange';
 import { BackButton } from './BackButton';
 import { notify, confirmDialog } from './Notifications';
 
@@ -157,6 +158,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
               ))}
             </div>
           </div>
+          {isDagsterPlus && <LiveChange projectId={projectId} location={monitor.code_location} name={monitor.label} kind="check" asset={monitor.target_asset_keys[0]} />}
         </div>
       </div>
 

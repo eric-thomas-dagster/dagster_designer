@@ -14,6 +14,7 @@ import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
 import { scheduleName, statusWord } from '@/lib/runName';
 import { materializeFailure } from '@/lib/materializeError';
+import { LiveChange } from './LiveChange';
 import { runLive } from '@/lib/liveRun';
 import { seeResultAction } from '@/lib/runResult';
 import { askWhatGoesIn } from './AgentRun';
@@ -286,6 +287,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
           ) : (
             <span className="text-xs text-gray-500">Filled outside this project</span>
           )}
+          {isCloud && <LiveChange projectId={currentProject.id} deployment={currentProject.dagster_plus_deployment} location={(node?.data as any)?.code_location} name={assetKey} kind="asset" />}
           {madeHere && <Term name="materialize" side="bottom" className="text-xs text-gray-500">What is this?</Term>}
         </div>
       </div>

@@ -67,6 +67,7 @@ import { pickTourAsset } from './lib/tour';
 import { cycleTab } from './lib/shortcuts';
 import { LocalFilePickerHost } from './components/LocalFilePicker';
 import { PreferencesHost, openPreferences } from './components/PreferencesDialog';
+import { EDIT_LIVE_EVENT } from './components/LiveChange';
 import { useProjectStore } from './hooks/useProject';
 import { useRunNotifications } from './hooks/useRunNotifications';
 import { useMapAfterRuns } from './hooks/useMapAfterRuns';
@@ -635,6 +636,11 @@ function App() {
     window.addEventListener('designer:open-drafts', show);
     return () => window.removeEventListener('designer:open-drafts', show);
   });
+  useEffect(() => {
+    const open = (e: Event) => setDraftAuthoring((e as CustomEvent<ConfigureAuthoringPayload>).detail);
+    window.addEventListener(EDIT_LIVE_EVENT, open);
+    return () => window.removeEventListener(EDIT_LIVE_EVENT, open);
+  }, []);
   // Header-level "Deploy"/"Push to GitHub" — reported as hidden when
   // buried in ProjectManager's "..." Actions menu (local projects) and
   // inside the Sandbox pill's popover (Dagster+ serverless publish).
@@ -2365,7 +2371,7 @@ function App() {
           {/* Resources Tab Content */}
           <Tabs.Content value="resources" className="flex-1 overflow-hidden">
             <div className="h-full">
-              <ResourcesManager key={currentProject.id} onAddLive={() => { setAddComponentProducesFilter(['resource']); setAddComponentOpen(true); }} onEditLive={setDraftAuthoring} onOpenFile={handleOpenFile} onComponentInstalled={addFromElsewhere} onEditComponent={setEditingComponent}
+              <ResourcesManager key={currentProject.id} onAddLive={() => { setAddComponentProducesFilter(['resource']); setAddComponentOpen(true); }} onOpenFile={handleOpenFile} onComponentInstalled={addFromElsewhere} onEditComponent={setEditingComponent}
                 onAddStep={(type, category, attributes) => (category === 'ingestion' ? setIngestionWizardType(type, { attributes }) : setAddingComponentType(type, attributes))} />
             </div>
           </Tabs.Content>
@@ -2956,8 +2962,8 @@ function App() {
               onSaveDraft={async (attributes) => {
                 if (draftAuthoring.changes) {
                   const { agentsApi, connectionsApi } = await import('./services/api');
-                  if (draftAuthoring.isAgent) await agentsApi.draftDeployed(currentProject.id, { code_location: draftAuthoring.location, agent: draftAuthoring.changes, attributes });
-                  else await connectionsApi.draftLive(currentProject.id, { code_location: draftAuthoring.location, name: draftAuthoring.changes, attributes });
+                  if (draftAuthoring.isAgent && !draftAuthoring.live) await agentsApi.draftDeployed(currentProject.id, { code_location: draftAuthoring.location, agent: draftAuthoring.changes, attributes });
+                  else if (draftAuthoring.live) await connectionsApi.draftLive(currentProject.id, { ...draftAuthoring.live, attributes });
                   notify.success('Saved as a draft. It changes on Dagster+ once its pull request is merged.');
                   refreshDrafts();
                   setDraftsPanelOpen(true);

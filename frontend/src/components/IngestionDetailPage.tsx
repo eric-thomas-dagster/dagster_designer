@@ -4,6 +4,7 @@ import { ChevronRight, Play, Layers, Pencil, CheckCircle2, XCircle, Loader2 } fr
 import { runsApi, type IngestionEvent } from '@/services/api';
 import { columnChanges, failureReason, runDetails } from '@/lib/ingestionRunDetails';
 import { describeWhen, whenOf } from '@/lib/quickSchedule';
+import { LiveChange } from './LiveChange';
 import { BackButton } from './BackButton';
 import { KIND_META, Fact, formatRelative, type SourceKind } from './ingestionShared';
 import { BigTimeSeriesChart, BigPassFailStrip, type NumericPoint } from './MonitorDetailPage';
@@ -136,6 +137,7 @@ export function IngestionDetailPage({
                 Backfill…
               </button>
             )}
+            {isCloud && <LiveChange projectId={projectId} deployment={currentProject?.dagster_plus_deployment} location={target.codeLocation} name={target.assetKey} kind="asset" />}
             {onEdit && (
               <button
                 onClick={onEdit}

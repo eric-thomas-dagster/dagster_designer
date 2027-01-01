@@ -1,7 +1,7 @@
 """The Connections page: a project's shared accounts and databases, whether each works, and copying one from another project."""
 import asyncio
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -86,9 +86,17 @@ async def live_connections(project_id: str) -> dict[str, Any]:
     return {"connections": live_resources.connections(found, secrets, names)}
 
 
-class LiveChange(BaseModel):
+LiveKind = Literal["connection", "asset", "check", "schedule", "sensor", "job"]
+
+
+class LiveThing(BaseModel):
     code_location: str
     name: str
+    kind: LiveKind = "connection"
+    asset: str = ""  # a check's
+
+
+class LiveChange(LiveThing):
     attributes: dict[str, Any]
 
 
@@ -100,32 +108,50 @@ def _on_plus(project_id: str) -> Any:
 
 
 @router.get("/{project_id}/live/settings")
-async def live_settings(project_id: str, code_location: str, name: str) -> dict[str, Any]:
-    """What a live connection's repository says about it, to change it."""
+async def live_settings(project_id: str, code_location: str, name: str, kind: LiveKind = "connection", asset: str = "") -> dict[str, Any]:
+    """What its repository says about something live, to change it or take it out."""
     from ..services import connection_change
     from ..services.dagster_plus_client import DagsterPlusError
     try:
-        now = await connection_change.look(_on_plus(project_id), code_location, name)
+        now = await connection_change.look(_on_plus(project_id), code_location, name, kind, asset)
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return {k: now[k] for k in ("component", "attributes", "url", "repository")}
+    return {k: now[k] for k in ("component", "type", "attributes", "url", "repository", "used_by", "together")}
 
 
 @router.post("/{project_id}/live/draft")
 async def draft_live(project_id: str, body: LiveChange) -> dict[str, Any]:
     """Keeps the change as a draft. Its pull request is only opened when the person says so."""
-    from ..services import connection_change, drafts_service
+    from ..services import connection_change
     from ..services.dagster_plus_client import DagsterPlusError
     from .drafts import _no_secrets
     project = _on_plus(project_id)
     _no_secrets(body.attributes)
     try:
-        new = await connection_change.draft(project, body.code_location, body.name, body.attributes)
+        new = await connection_change.draft(project, body.code_location, body.name, body.attributes, body.kind, body.asset)
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise HTTPException(status_code=409, detail=str(e))
+    return _keep(project, body, new, f"Change {'the connection ' if body.kind == 'connection' else ''}{body.name}")
+
+
+@router.post("/{project_id}/live/removal")
+async def remove_live(project_id: str, body: LiveThing) -> dict[str, Any]:
+    """Keeps taking it out as a draft, like a change."""
+    from ..services import connection_change
+    from ..services.dagster_plus_client import DagsterPlusError
+    project = _on_plus(project_id)
+    try:
+        new = await connection_change.removal(project, body.code_location, body.name, body.kind, body.asset)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return _keep(project, body, new, f"Remove {body.name}")
+
+
+def _keep(project: Any, thing: LiveThing, new: dict[str, Any], title: str) -> dict[str, Any]:
+    from ..services import drafts_service
     return drafts_service.create_draft(
-        project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type=new["type"], component_id=body.name,
-        title=f"Change the connection {body.name}", attributes=new["difference"], edit=new["edit"]).model_dump()
+        project_id=project.id, location_name=thing.code_location, deployment_name=project.dagster_plus_deployment, component_type=new["type"], component_id=thing.name,
+        title=title, attributes=new["difference"], edit=new["edit"]).model_dump()
 
 
 @router.get("/{project_id}/keys")

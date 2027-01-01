@@ -15,6 +15,7 @@ import { JobTasks, TasksFromDagster } from './JobTasks';
 import { stepsIn } from '@/lib/jobTasks';
 import { matching } from '@/lib/projectJobs';
 import { changeStep } from '@/lib/changeStep';
+import { LiveChange } from './LiveChange';
 import { RefreshButton } from './RefreshButton';
 import { Launchpad } from './Launchpad';
 import { confirmDialog, notify } from './Notifications';
@@ -609,6 +610,9 @@ export function PrimitivesManager({
                   <button type="button" onClick={() => setChanging(automation)} className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded" title="Change when it runs">
                     <CalendarClock className="w-4 h-4" />
                   </button>
+                )}
+                {isCloud && (category === 'schedule' || category === 'sensor' || category === 'job' || category === 'asset_check') && (
+                  <LiveChange projectId={currentProject!.id} deployment={(currentProject as any).dagster_plus_deployment} location={primitiveCodeLocation(primitive)} name={primitive.name} kind={category === 'asset_check' ? 'check' : category} asset={primitive.asset_key} icons />
                 )}
                 {isCloud && (
                   <button
