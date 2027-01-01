@@ -3453,7 +3453,7 @@ export const assetsApi = {
     projectId: string,
     assetKey: string,
     suggestions: any[],
-  ): Promise<{ applied: number; failed: Array<{ name: string; error: string }> }> => {
+  ): Promise<{ applied: number; drafts?: number; failed: Array<{ name: string; error: string }> }> => {
     const response = await api.post(`/projects/${projectId}/assets/coverage-apply`, {
       asset_key: assetKey,
       suggestions,
@@ -3474,7 +3474,7 @@ export const assetsApi = {
   coverageApplyBulk: async (
     projectId: string,
     perAsset: Array<{ asset_key: string; suggestions: any[] }>,
-  ): Promise<{ applied: number; failed: Array<{ asset_key: string; name: string; error: string }> }> => {
+  ): Promise<{ applied: number; drafts?: number; failed: Array<{ asset_key: string; name: string; error: string }> }> => {
     const response = await api.post(`/projects/${projectId}/assets/coverage-apply-bulk`, {
       per_asset: perAsset,
     });

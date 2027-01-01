@@ -1,3 +1,4 @@
+import { saidAsDraft } from '@/lib/draftedChecks';
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Sparkles, Loader2, Plus, Check, ChevronRight, ShieldAlert } from 'lucide-react';
@@ -174,8 +175,8 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
       }
     }
     setCreating(false);
-    if (drafts > 0) { notify.success(`Saved ${drafts} check${drafts === 1 ? '' : 's'} as one draft. ${drafts === 1 ? 'It runs' : 'They run'} on Dagster+ once the pull request is merged.`); window.dispatchEvent(new Event('designer:open-drafts')); }
-    else if (ok > 0) notify.success(`Created ${ok} monitor${ok === 1 ? '' : 's'}${currentProject?.is_dagster_plus ? ' in your sandbox. Nothing live changed.' : ''}`);
+    const live = saidAsDraft({ drafts, failed: [] });
+    if (!live && ok > 0) notify.success(`Created ${ok} monitor${ok === 1 ? '' : 's'}${currentProject?.is_dagster_plus ? ' in your sandbox. Nothing live changed.' : ''}`);
     if (fail > 0) notify.error(`${fail} proposal${fail === 1 ? '' : 's'} could not be added${drafts ? ' to a live project' : ''}.`);
     if (ok > 0) {
       onGenerated?.();

@@ -79,3 +79,27 @@ def test_checks_for_one_live_project_wait_in_one_draft(tmp_path, monkeypatch):
     assert list(yaml.safe_load(two.attributes)) == ["orders_checks", "id_schedule"]
     assert len(add("id", "orders").pieces) == 1  # without a time of its own now
     assert add("id", "orders", "other").title == "1 check on orders" and len(kept) == 2
+
+
+def test_suggested_checks_of_a_live_table_wait_as_a_draft(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as N
+
+    from app.api import projects as api
+    from app.services import drafts_service, watch
+    node = N(id="orders", node_kind="asset", data={"asset_key": "orders", "code_location": "shop", "schedules": [{"name": "s", "cron": "0 6 * * *"}]})
+    project = N(id="p", is_dagster_plus=True, dagster_plus_deployment="prod", directory_name="", graph=N(nodes=[node]), components=[])
+    monkeypatch.setattr(api.project_service, "get_project", lambda _: project)
+    monkeypatch.setattr(api.project_service, "_get_project_dir", lambda _: None)
+    monkeypatch.setattr(watch, "table_of", lambda *a: None)
+    async def ask(*a):
+        return {"assetNodeOrError": {"metadataEntries": [], "assetMaterializations": [{"metadataEntries": [{"schema": None}, {"schema": {"columns": [{"name": "order_id"}, {"name": "total"}]}}]}]}}
+    monkeypatch.setattr(api, "_run_dagster_graphql", ask)
+    kept: list = []
+    monkeypatch.setattr(drafts_service, "_read", lambda p: list(kept))
+    monkeypatch.setattr(drafts_service, "_write", lambda p, drafts: kept.__setitem__(slice(None), drafts))
+    offered = asyncio.run(api.suggest_auto_coverage("p", {"asset_key": "orders"})).suggestions
+    assert {s.check_kind for s in offered} == {"row_count", "uniqueness", "null_ratio"}  # no freshness: nothing live can take it
+    done = asyncio.run(api.apply_auto_coverage("p", api.ApplyCoverageRequest(asset_key="orders", suggestions=offered)))
+    assert (done.applied, done.drafts, done.failed) == (len(offered),) * 2 + ([],)
+    assert len(kept) == 1 and kept[0].location_name == "shop" and kept[0].title == f"{len(offered)} checks on orders"

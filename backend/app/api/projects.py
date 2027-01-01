@@ -9023,6 +9023,8 @@ async def suggest_auto_coverage(project_id: str, request: dict):
 
     d = node.data or {}
     columns: dict = d.get('columns') or {}
+    if project.is_dagster_plus and not columns:
+        columns = {c: {} for c in (await get_asset_columns(project_id, asset_key))["columns"]}
     schedules: list = d.get('schedules') or []
     existing_checks: list = d.get('checks') or []
     existing_kinds = {(c.get('check_kind') or c.get('kind') or '').lower() for c in existing_checks}
@@ -9050,16 +9052,16 @@ async def suggest_auto_coverage(project_id: str, request: dict):
     # If the asset has a schedule, suggest an SLA at 2x the perceived
     # cadence. Without cron parsing we use a heuristic tiered ceiling:
     # daily → 26h, hourly → 90m, weekly → 8d. Otherwise no suggestion.
-    if 'freshness' not in existing_kinds and schedules:
+    if 'freshness' not in existing_kinds and schedules and not project.is_dagster_plus:  # there, late data has its own rules
         cron = (schedules[0] or {}).get('cron') or ''
         max_age = _infer_freshness_max_age_seconds(cron)
         if max_age:
             suggestions.append(AutoCoverageSuggestion(
                 name=f"{safe_name}_freshness",
                 check_kind='freshness',
-                description=f"Alert if {asset_key} isn't materialized within the expected SLA window.",
+                description="It is made on time",
                 max_age_seconds=max_age,
-                rationale=f"Asset has schedule '{schedules[0].get('name')}' ({cron or 'no cron parsed'}); suggested SLA is 2x the cadence.",
+                rationale="It runs on a schedule. This fails when it was last made too long ago for that.",
                 confidence='high',
             ))
 
@@ -9089,9 +9091,9 @@ async def suggest_auto_coverage(project_id: str, request: dict):
         suggestions.append(AutoCoverageSuggestion(
             name=f"{safe_name}_{col}_unique",
             check_kind='uniqueness',
-            description=f"Ensure `{col}` is unique in {asset_key}.",
+            description=f"Every {col} appears once",
             target_column=col,
-            rationale=f"`{col}` looks like an identifier column (matches id/_id/_key/_pk shape).",
+            rationale="It looks like a number or code that tells the rows apart.",
             confidence='high',
         ))
 
@@ -9109,10 +9111,10 @@ async def suggest_auto_coverage(project_id: str, request: dict):
         suggestions.append(AutoCoverageSuggestion(
             name=f"{safe_name}_{col}_not_null",
             check_kind='null_ratio',
-            description=f"Alert if more than 1% of `{col}` rows are NULL.",
+            description=f"{col} is almost never empty",
             target_column=col,
             max_null_ratio=0.01,
-            rationale=f"`{col}` doesn't look like a nullable-by-design column.",
+            rationale="Fails when more than 1% of the rows have nothing there.",
             confidence='medium',
         ))
 
@@ -9174,6 +9176,7 @@ class ApplyCoverageRequest(BaseModel):
 class ApplyCoverageResponse(BaseModel):
     applied: int
     failed: list[dict] = []                  # [{name, error}]
+    drafts: int = 0                          # how many of them wait as a draft for Dagster+
 
 
 @router.post('/{project_id}/assets/coverage-apply', response_model=ApplyCoverageResponse)
@@ -9185,9 +9188,6 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    if getattr(project, 'is_dagster_plus', False):
-        raise HTTPException(status_code=400, detail="Auto Coverage can only be applied to local projects (Dagster+ is read-only).")
-
     from ..services import watch
     if watch.table_of(project, request.asset_key):
         from .watch import AddRequest, add, look_at
@@ -9197,7 +9197,7 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
             await add(project_id, AddRequest(asset=request.asset_key, checks=checks))
         return ApplyCoverageResponse(applied=len(checks), failed=[{'name': n, 'error': "It doesn't fit the data any more."} for n in chosen - {c['id'] for c in checks}])
 
-    applied = 0
+    applied = drafts = 0
     failed: list[dict] = []
     for s in request.suggestions:
         try:
@@ -9221,14 +9221,15 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
                 # in the enhanced form yet. But the add_monitor validator
                 # accepts 'uniqueness' as a kind, so pass through.
             )
-            await add_monitor(project_id, req)
+            made = await add_monitor(project_id, req)
             applied += 1
+            drafts += made.draft
         except HTTPException as e:
             failed.append({"name": s.name, "error": _safe(str(e.detail))})
         except Exception as e:
             failed.append({"name": s.name, "error": _safe(str(e))})
 
-    return ApplyCoverageResponse(applied=applied, failed=failed)
+    return ApplyCoverageResponse(applied=applied, failed=failed, drafts=drafts)
 
 
 # ---- Bulk versions -- used by the Monitors "Coverage gaps" flow ------
@@ -9247,15 +9248,15 @@ async def suggest_auto_coverage_bulk(project_id: str, request: BulkCoverageSugge
     """Fan-out the single-asset suggestion endpoint across a batch.
     Used by the Monitors page "Coverage gaps" flow so the user can
     review a fleet-wide baseline without N sequential round-trips."""
-    per_asset: list[AutoCoverageSuggestResponse] = []
-    for k in request.asset_keys or []:
-        try:
-            r = await suggest_auto_coverage(project_id, {"asset_key": k, "saved_only": True})
-            per_asset.append(r)
-        except HTTPException:
-            # Non-fatal: skip assets we can't analyze (missing from
-            # graph, cross-project refs, etc.). Keep going for the rest.
-            continue
+    at_once = asyncio.Semaphore(6)
+
+    async def one(k: str) -> AutoCoverageSuggestResponse | None:
+        async with at_once:
+            try:
+                return await suggest_auto_coverage(project_id, {"asset_key": k, "saved_only": True})
+            except HTTPException:
+                return None  # nothing to say about this one; the rest still counts
+    per_asset = [r for r in await asyncio.gather(*(one(k) for k in request.asset_keys or [])) if r]
     return BulkCoverageSuggestResponse(per_asset=per_asset)
 
 
@@ -9266,24 +9267,26 @@ class BulkApplyCoverageRequest(BaseModel):
 class BulkApplyCoverageResponse(BaseModel):
     applied: int
     failed: list[dict] = []
+    drafts: int = 0
 
 
 @router.post('/{project_id}/assets/coverage-apply-bulk', response_model=BulkApplyCoverageResponse)
 async def apply_auto_coverage_bulk(project_id: str, request: BulkApplyCoverageRequest):
     """Apply per-asset selections for several assets in one call."""
-    total_applied = 0
+    total_applied = drafts = 0
     all_failed: list[dict] = []
     for entry in (request.per_asset or []):
         try:
             r = await apply_auto_coverage(project_id, entry)
             total_applied += r.applied
+            drafts += r.drafts
             for f in (r.failed or []):
                 all_failed.append({**f, "asset_key": entry.asset_key})
         except HTTPException as e:
             all_failed.append({"name": "-", "asset_key": entry.asset_key, "error": _safe(str(e.detail))})
         except Exception as e:
             all_failed.append({"name": "-", "asset_key": entry.asset_key, "error": _safe(str(e))})
-    return BulkApplyCoverageResponse(applied=total_applied, failed=all_failed)
+    return BulkApplyCoverageResponse(applied=total_applied, failed=all_failed, drafts=drafts)
 
 
 @router.post('/{project_id}/monitors/{monitor_id:path}/ask', response_model=MonitorAskResponse)

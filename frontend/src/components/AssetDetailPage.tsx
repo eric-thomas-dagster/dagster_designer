@@ -1,3 +1,4 @@
+import { saidAsDraft } from '@/lib/draftedChecks';
 import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -2323,6 +2324,7 @@ export function AutoCoverageModal({ assetKey, onClose, onAdded }: { assetKey: st
     try {
       const picked = suggestions.filter((s: any) => selected.has(s.name));
       const r = await assetsApi.coverageApply(currentProject.id, assetKey, picked);
+      if (saidAsDraft(r)) { onClose(); return; }
       const failedNames = new Set((r.failed || []).map((f: any) => f.name));
       const appliedNames = picked.map((p: any) => p.name).filter((n: string) => !failedNames.has(n));
 
