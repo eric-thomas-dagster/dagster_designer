@@ -183,7 +183,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     ]).then(([dp, mon]) => {
       if (cancelled) return;
       setDbtProjects((dp as any).projects || []);
-      const s = new Set<string>((useProjectStore.getState().currentProject?.graph?.nodes ?? []).filter((n) => n.data?.node_kind === 'asset' && n.data?.asset_key).map((n) => String(n.data!.asset_key)));
+      const s = new Set<string>((useProjectStore.getState().currentProject?.graph?.nodes ?? []).filter((n) => (n.node_kind ?? n.data?.node_kind) === 'asset' && n.data?.asset_key).map((n) => String(n.data!.asset_key)));
       for (const m of ((mon as any).monitors || [])) for (const t of m.target_asset_keys) s.add(t);
       if (initialTargetAsset) s.add(initialTargetAsset);
       setAssets(Array.from(s).sort());
