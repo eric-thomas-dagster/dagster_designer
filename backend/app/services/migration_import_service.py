@@ -96,9 +96,16 @@ _AIRFLOW_SHAPE = (
     "without partitions, an `asset_job` component named after the DAG and a `cron_schedule` component with that `existing_job_name`; when the "
     "skill says to partition (a task uses the run's date or the data interval, `catchup`, `depends_on_past`), the same `partition_*` settings "
     "on each of its components and on one `cron_schedule` component, which has the `asset_keys` and the DAG's name as `job_name` and makes the job "
-    "itself. A DAG that waits for another one (`ExternalTaskSensor`, a dataset or asset schedule, `TriggerDagRunOperator`) has to wait here too: "
-    "its tables depend on the other's, and an `asset_to_job_trigger_sensor` component starts its job when those are made, in place of its "
-    "schedule. Never turn a wait into a later time. Don't work around a fault you find in a library component: use it as it is and say so at "
+    "itself. A DAG that waits for another one has to wait here too: its tables depend on the other's. What starts it "
+    "depends on what started it in Airflow. One started by the other DAG (a dataset or asset schedule, `TriggerDagRunOperator`) gets an "
+    "`asset_to_job_trigger_sensor` component that starts its job when those tables are made. One with a schedule of its own and an "
+    "`ExternalTaskSensor` keeps that schedule: a weekly report stays weekly when it waits for a nightly job. Its wait is a `wait_until_asset` component "
+    "with `condition: callable`, named after the sensor task, with the sensor's poke interval and timeout and the other DAG's table in `deps`, and the "
+    "tables after it have it in their `deps`. The function takes no arguments and says whether the other table was made since the run the "
+    "sensor looked for had started, and a newer one counts too: `dg.DagsterInstance.get().get_latest_materialization_event(dg.AssetKey(...))` and its "
+    "`timestamp`. Work that time out from both schedules and the sensor's `execution_delta`, and say in the summary which run it is. Never turn a wait into a later time. "
+    "When the other DAG isn't in the export, its table is a declared `dg.AssetSpec` without a function, with the DAG and task in its `metadata` as "
+    "`airflow_dag_id` and `airflow_task_id`, in a file of its own (`defs/outside_tables_<dag>.py`), so the map shows where the data comes from. Don't work around a fault you find in a library component: use it as it is and say so at "
     "the top of the summary. For each piece you write by hand anyway, the summary says what it is and which component came closest." + _CONNECTIONS
 )
 
@@ -496,7 +503,8 @@ def build_prompt(
         "Names that work in this Dagster, so you needn't look them up: `defs.resolve_job_def(name)`, `defs.resolve_schedule_def(name)`, "
         "`defs.resolve_sensor_def(name)`, `defs.resolve_all_asset_keys()`; on the result of `dg.materialize(...)`: `success`, "
         "`asset_value(key)`, `get_asset_materialization_events()`, `get_asset_check_evaluations()`, `get_failed_step_keys()`, "
-        "`get_step_skipped_events()`. In a new project `definitions.py` has a function `defs`: tests call it, `defs()`.",
+        "`get_step_skipped_events()`. In a new project `definitions.py` has a function `defs`: tests call it, `defs()`. "
+        "More gets added to this project later, so a test checks that its own tables, jobs and schedules are there, never that they are the only ones.",
         "Signatures: `dg.RetryPolicy(max_retries=, delay=, backoff=dg.Backoff.EXPONENTIAL)`, `dg.DailyPartitionsDefinition(start_date=, "
         "end_date=, timezone=, end_offset=)`, `dg.ScheduleDefinition(name=, job=, cron_schedule=, execution_timezone=)`, "
         "`dg.build_schedule_from_partitioned_job(job, name=, hour_of_day=, minute_of_hour=)`, `dg.define_asset_job(name, selection=, "
@@ -534,7 +542,10 @@ def build_prompt(
             f"Then bring the converted definitions into the existing Dagster project at {'project/' if with_tools else project_dir.as_posix()}: copy the "
             f"new package's defs folders into that project's own defs folder (under src/<its package>/defs), rename the "
             "package in imports and YAML where needed, add the dependencies the new project's pyproject.toml lists to the "
-            "existing pyproject.toml, and leave everything else in that project unchanged. " + ("Then call check_project with `existing` true." if with_tools else "Run `dg check defs` there."),
+            "existing pyproject.toml. Before you copy, look in that project for what these jobs wait for, read or make, and connect them: a job that "
+            "waits for or reads a table made there depends on that table by the key it has there, without a stand-in of its own. And where that project declares a table "
+            "as made somewhere else (a `dg.AssetSpec` without a function) and one of these jobs makes it, give it the same key here and take the "
+            "stand-in out there, with what the tests there say about it. Leave everything else in that project unchanged, and say in the summary what was connected. " + ("Then call check_project with `existing` true." if with_tools else "Run `dg check defs` there."),
         ]
     if extra.strip():
         lines += ["", "Extra instructions from the person:", extra.strip()]
