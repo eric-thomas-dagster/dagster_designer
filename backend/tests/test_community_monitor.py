@@ -130,3 +130,11 @@ def test_a_dbt_test_is_one_check_not_two(monkeypatch, tmp_path):
         ("asset_check", "my_own", "people"),
         ("dbt_test", "not_null.id", "ads/people"), ("dbt_test", "not_null.id", "model/ads/new"),
         ("dbt_test", "not_null.id", "model/shop/new"), ("dbt_test", "not_null.id", "people")]
+
+
+def test_a_checks_own_schedule_is_listed_before_dagster_has_loaded(tmp_path):
+    from app.api.primitives import _parse_automations_from_yaml
+    folder = tmp_path / "src" / "shop" / "defs" / "monitors" / "rows_schedule"
+    folder.mkdir(parents=True)
+    (folder / "defs.yaml").write_text("type: dagster_community_components.CronScheduleComponent\nattributes: {schedule_name: rows_schedule, cron_expression: 0 6 * * *}\n")
+    assert [s["name"] for s in _parse_automations_from_yaml(tmp_path)["schedules"]] == ["rows_schedule"]

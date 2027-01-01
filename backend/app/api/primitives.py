@@ -219,7 +219,8 @@ def _parse_automations_from_yaml(project_path: Path) -> Dict[str, List[Dict[str,
     print(f"[YAML Fallback] Parsing automations from {defs_dir}", file=sys.stderr, flush=True)
 
     # Iterate through all subdirectories in defs/
-    for item in defs_dir.iterdir():
+    # A monitor and the schedule made with it sit one folder down, in defs/monitors.
+    for item in [*defs_dir.iterdir(), *(defs_dir / 'monitors').glob('*')]:
         if not item.is_dir() or item.name.startswith('.') or item.name == '__pycache__':
             continue
 
@@ -265,7 +266,7 @@ def _parse_automations_from_yaml(project_path: Path) -> Dict[str, List[Dict[str,
                     "attributes": attributes,
                     "cron_schedule": attributes.get('cron_expression'),
                     "job_name": attributes.get('job_name'),
-                    "timezone": attributes.get('timezone', 'UTC'),
+                    "timezone": attributes.get('execution_timezone') or attributes.get('timezone', 'UTC'),
                     "default_status": attributes.get('default_status', 'STOPPED'),
                     "description": attributes.get('description'),
                     # Relative + named "file" (not "source") -- matches

@@ -15,6 +15,7 @@ import { JobTasks, TasksFromDagster } from './JobTasks';
 import { stepsIn } from '@/lib/jobTasks';
 import { matching } from '@/lib/projectJobs';
 import { changeStep } from '@/lib/changeStep';
+import { watchLaunch } from '@/lib/launchWatch';
 import { LiveChange } from './LiveChange';
 import { RefreshButton } from './RefreshButton';
 import { Launchpad } from './Launchpad';
@@ -23,6 +24,7 @@ import { Pencil,
   CalendarClock,
   Clock,
   Play,
+  SlidersHorizontal,
   Radar,
   CheckCircle,
   Trash2,
@@ -116,7 +118,7 @@ export function PrimitivesManager({
   const [selectedPrimitive, setSelectedPrimitive] = useState<PrimitiveItem | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
-  const [selectedJobName, setSelectedJobName] = useState<string>('');
+  const [selectedJob, setSelectedJob] = useState<{ name: string; location?: string } | null>(null);
   // Threaded into Launchpad's assetKeys prop so it can check whether the
   // job's own assets are partitioned -- a job targeting partitioned
   // assets needs a --partition just like materializing one directly
@@ -135,7 +137,7 @@ export function PrimitivesManager({
 
   // Fetch all primitives (template-created only)
   const { data: manifest } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
-  const { data: allPrimitives, refetch: refetchPrimitives } = useQuery({
+  const { data: allPrimitives, isLoading: primitivesLoading, refetch: refetchPrimitives } = useQuery({
     queryKey: ['primitives', currentProject?.id],
     queryFn: () => currentProject ? primitivesApi.listAll(currentProject.id) : Promise.reject('No project'),
     enabled: !!currentProject,
@@ -146,7 +148,7 @@ export function PrimitivesManager({
   });
 
   // Fetch all definitions (from dg list defs - includes everything)
-  const { data: allDefinitions, refetch: refetchDefinitions } = useQuery({
+  const { data: allDefinitions, isLoading: definitionsLoading, refetch: refetchDefinitions } = useQuery({
     queryKey: ['definitions', currentProject?.id],
     queryFn: () => currentProject ? primitivesApi.getAllDefinitions(currentProject.id) : Promise.reject('No project'),
     enabled: !!currentProject,
@@ -281,28 +283,37 @@ export function PrimitivesManager({
     if (Array.isArray(primitive.selection)) return primitive.selection as string[];
     const attrs = (primitive.attributes as Record<string, any> | undefined) || {};
     if (Array.isArray(attrs.asset_keys)) return attrs.asset_keys as string[];
+    if (Array.isArray((primitive as any).asset_keys)) return (primitive as any).asset_keys as string[];
     return [];
   };
 
-  const handleLaunchJob = (primitive: PrimitiveItem) => {
-    setSelectedJobName(primitive.name);
-    setSelectedJobAssetKeys(jobAssetKeys(primitive));
-    setShowLaunchpad(true);
+  /** Run it. Only a pipeline made in parts asks which part first, and a live one whether it should run now. `settings`: change its run settings first. */
+  const handleLaunchJob = async (primitive: PrimitiveItem, settings = false) => {
+    if (!currentProject) return;
+    const live = !!(currentProject as any).is_dagster_plus;
+    const location = live ? primitiveCodeLocation(primitive) ?? undefined : undefined;
+    const own = live ? undefined : pieceOf(currentProject, 'job', primitive.name)?.attributes?.asset_keys;
+    const keys = jobAssetKeys(primitive).length ? jobAssetKeys(primitive) : Array.isArray(own) ? (own as string[]) : [];
+    const inParts = currentProject.graph.nodes.some((n) => (n.data as any)?.is_partitioned && keys.includes(String(n.data.asset_key)) && (!location || (n.data as any).code_location === location));
+    if (settings || inParts) {
+      setSelectedJob({ name: primitive.name, location });
+      setSelectedJobAssetKeys(keys);
+      setShowLaunchpad(true);
+      return;
+    }
+    const name = pipelineName(primitive.name);
+    if (live && !(await confirmDialog(`It runs now in ${(currentProject as any).dagster_plus_deployment || 'Dagster+'}, with the live data.`, { title: `Run ${name}?`, confirmLabel: 'Run it' }))) return;
+    try { await startJob(primitive.name, location); } catch (e) { notify.problem(e, { title: `${name} didn't start` }); }
+  };
+
+  const startJob = async (job: string, location?: string, config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
+    const result = await pipelinesApi.launch(currentProject!.id, job, config, tags, location, undefined, partition);
+    notify.success(`${pipelineName(job)} is starting. You can follow it in Runs.`);
+    void watchLaunch(currentProject!.id, result.launch_id, pipelineName(job));
   };
 
   const handleLaunchpadSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
-    if (!currentProject || !selectedJobName) return;
-    try {
-      const result = await pipelinesApi.launch(currentProject.id, selectedJobName, config, tags, undefined, undefined, partition);
-      if (result.success) {
-        notify.success(`Job ${selectedJobName} launched successfully!`);
-      } else {
-        notify.error(`Failed to launch job ${selectedJobName}`);
-      }
-    } catch (error) {
-      console.error('Launch failed:', error);
-      throw error;
-    }
+    if (currentProject && selectedJob) await startJob(selectedJob.name, selectedJob.location, config, tags, partition);
   };
 
   // A primitive's code location, normalized across categories. Schedules/
@@ -443,6 +454,7 @@ export function PrimitivesManager({
 
   const renderPrimitivesList = (primitives: Array<PrimitiveItem & { isManaged: boolean }>, category: PrimitiveCategory) => {
     const isCloud = !!(currentProject as any)?.is_dagster_plus;
+    if (!primitives?.length && (primitivesLoading || definitionsLoading)) return <p role="status" className="py-12 text-center text-sm text-gray-500">Looking in your project…</p>;
     if (!primitives || primitives.length === 0) {
       return (
         <div className="flex items-center justify-center h-64 text-gray-500">
@@ -652,11 +664,16 @@ export function PrimitivesManager({
                 )}
                 {category === 'job' && (
                   <button
-                    onClick={() => handleLaunchJob(primitive)}
+                    onClick={() => void handleLaunchJob(primitive)}
                     className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded"
                     title="Run it now"
                   >
                     <Play className="w-4 h-4" />
+                  </button>
+                )}
+                {category === 'job' && advanced && (
+                  <button onClick={() => void handleLaunchJob(primitive, true)} className="p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 rounded" title="Run it with other settings or tags">
+                    <SlidersHorizontal className="w-4 h-4" />
                   </button>
                 )}
                 {!isCloud && (primitive.isManaged || itsSchedule) && (
@@ -981,13 +998,13 @@ export function PrimitivesManager({
       </Dialog.Root>
 
       {/* Launchpad for job execution */}
-      {currentProject && selectedJobName && (
+      {currentProject && selectedJob && (
         <Launchpad
           open={showLaunchpad}
           onOpenChange={setShowLaunchpad}
           projectId={currentProject.id}
           mode="job"
-          jobName={selectedJobName}
+          jobName={selectedJob.name}
           assetKeys={selectedJobAssetKeys}
           onLaunch={handleLaunchpadSubmit}
           defaultConfig={{}}

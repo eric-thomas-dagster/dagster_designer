@@ -16,7 +16,7 @@ from app.services.project_service import project_service
 from app.services.dagster_plus_client import (
     query as dagster_plus_query,
     JOBS_QUERY,
-    LAUNCH_RUN_MUTATION,
+    LAUNCH_PARTITION_RUN_MUTATION,
     DagsterPlusError,
 )
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token
@@ -81,7 +81,7 @@ async def _read_cloud_jobs(project) -> list[dict]:
     return jobs
 
 
-async def _launch_cloud_job(project, location_name: str, repository_name: str, job_name: str) -> str:
+async def _launch_cloud_job(project, location_name: str, repository_name: str, job_name: str, config: dict | None = None, tags: dict[str, str] | None = None) -> str:
     """Returns the new run's id, or raises HTTPException with Dagster+'s
     own error message on failure (invalid config, name conflicts, etc)."""
     try:
@@ -89,11 +89,11 @@ async def _launch_cloud_job(project, location_name: str, repository_name: str, j
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
             project_dagster_plus_token(project),
-            LAUNCH_RUN_MUTATION,
-            variables={"selector": {
-                "jobName": job_name,
-                "repositoryName": repository_name,
-                "repositoryLocationName": location_name,
+            LAUNCH_PARTITION_RUN_MUTATION,
+            variables={"executionParams": {
+                "selector": {"jobName": job_name, "repositoryName": repository_name, "repositoryLocationName": location_name},
+                "runConfigData": config or {}, "mode": "default",
+                "executionMetadata": {"tags": [{"key": k, "value": v} for k, v in (tags or {}).items()]},
             }},
             region=project.dagster_plus_region,
         )
@@ -937,13 +937,16 @@ async def launch_job(project_id: str, job_name: str, request: LaunchJobRequest, 
         raise HTTPException(status_code=404, detail="Project not found")
 
     if getattr(project, "is_dagster_plus", False):
-        if not request.location_name or not request.repository_name:
-            raise HTTPException(status_code=400, detail="Launching a Dagster+ job needs its location_name and repository_name (from the job list).")
-        # request.config / request.tags aren't wired through to the cloud
-        # launch yet -- default run config only for now. Local's launch
-        # already supports both; extending the cloud path the same way is
-        # a reasonable follow-up, not done here to keep this pass scoped.
-        run_id = await _launch_cloud_job(project, request.location_name, request.repository_name, job_name)
+        location, repository = request.location_name, request.repository_name
+        if not location or not repository:  # a page that only knows the job's name, and maybe which project it is in
+            found = [j for j in await _list_cloud_jobs(project) if j["name"] == job_name and location in (None, j["location_name"])]
+            if not found:
+                raise HTTPException(status_code=404, detail=f"Dagster+ doesn't know a pipeline called {job_name}. It may have been renamed or removed.")
+            if len(found) > 1:
+                raise HTTPException(status_code=409, detail=f"{len(found)} projects there have a pipeline called {job_name}, so it isn't clear which one to run.")
+            location, repository = found[0]["location_name"], found[0]["repository_name"]
+        tags = {**(request.tags or {}), **({"dagster/partition": request.partition} if request.partition else {})}
+        run_id = await _launch_cloud_job(project, location, repository, job_name, request.config, tags)
         return LaunchJobResponse(success=True, message=f"Launched run {run_id}", stdout="", stderr="")
 
     # Get project path. This used to hand-reconstruct the directory name
