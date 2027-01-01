@@ -1005,7 +1005,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const handleRunForResult = useCallback(
     async (assetKey: string) => {
       if (!currentProject) return;
-      const all = getNodes().filter((n) => n.data?.node_kind === 'asset');
+      const all = getNodes().filter((n) => n.data?.node_kind === 'asset' && n.data?.is_executable !== false && !n.data?.is_external);
       const target = all.find((n) => n.id === assetKey || n.data?.asset_key === assetKey);
       if (!target) return;
       const keys = assetsToRunForResult(

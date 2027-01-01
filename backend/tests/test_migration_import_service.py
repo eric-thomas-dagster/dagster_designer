@@ -256,6 +256,31 @@ def test_alteryx_jobs_become_steps_designer_can_open():
     assert "asset_per_step" not in airflow and "component library isn't installed" in airflow and "ALTERYX" not in airflow
 
 
+@pytest.mark.parametrize("source", ["adf", "synapse", "fabric", "ssis", "snaplogic"])
+def test_jobs_of_these_tools_become_steps_too(source):
+    s = svc.get_source(source)
+    p = svc.build_prompt(s, target="new", input_path=Path("/w/x"), out=Path("/w/p"), pkg="sales", prepared=True)
+    assert "component library isn't installed" not in p and "asset_per_step" in p and "src/sales/defs" in p
+    assert s.shape in p and "resource component" in p and "{" not in p
+    assert any(c.startswith("dagster-community-components") for c in s.components)
+
+
+def test_a_source_with_components_says_which_ones():
+    assert [s.id for s in svc.SOURCES.values() if bool(s.components) != bool(s.shape)] == []
+
+
+def test_snaplogic_files_stay_where_the_pipelines_look(tmp_path):
+    export, project = tmp_path / "export", tmp_path / "project"
+    for f in ("project/leads.slp", "project/daily.slt", "shared/Leads.csv"):
+        (export / f).parent.mkdir(parents=True, exist_ok=True)
+        (export / f).write_text("x", encoding="utf-8")
+    project.mkdir()
+    s = svc.get_source("snaplogic")
+    assert svc.keep_data(s, export, project) == ["shared/Leads.csv"]
+    svc.point_to_data(s, project)
+    assert "SNAPLOGIC_FILE_ROOT" in (project / ".env").read_text(encoding="utf-8")
+
+
 def test_the_project_starts_with_what_the_source_needs(tmp_path, monkeypatch):
     ran = []
 
