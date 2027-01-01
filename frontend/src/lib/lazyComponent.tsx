@@ -25,7 +25,16 @@ export function lazyComponent<M extends Record<string, unknown>, K extends keyof
   return Wrapped as unknown as M[K];
 }
 
+const pages: (() => Promise<unknown>)[] = [];
+
 /** lazyComponent for a whole tab: says "Loading…" when the code takes longer than a blink. */
 export function lazyPage<M extends Record<string, unknown>, K extends keyof M>(load: () => Promise<M>, name: K): M[K] {
+  pages.push(load);
   return lazyComponent(load, name, <p role="status" className="appear-late p-6 text-sm text-gray-500">Loading…</p>);
+}
+
+/** Get every tab's code, one after the other, so the first click on a tab is as quick as the second. Without it React holds the
+ *  first one back for 0.3 s, however fast the code arrives. */
+export async function loadPagesAhead(): Promise<void> {
+  for (const load of pages.splice(0)) await load().catch(() => {}); // the tab itself tries again, and says what is wrong
 }

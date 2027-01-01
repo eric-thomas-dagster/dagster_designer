@@ -89,7 +89,7 @@ import type { WarehouseDialect } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
 import { API_BASE, type LateRule, type PrimitiveCategory } from '@/services/api';
 import { dbg } from '@/lib/debug';
-import { lazyComponent, lazyPage } from './lib/lazyComponent';
+import { lazyComponent, lazyPage, loadPagesAhead } from './lib/lazyComponent';
 import { DropImportOverlay } from './components/DropImportOverlay';
 import { DeepLinkHost } from './components/DeepLinkHost';
 import { LiveRefreshHost } from './components/LiveRefreshHost';
@@ -1583,6 +1583,13 @@ function App() {
     else if (known) setActiveMainTab('home');
     else if (activeMainTabRef.current === 'home') setActiveMainTab('assets');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each project that is opened
+  }, [currentProject?.id]);
+
+  // Once the project is on screen. It loads nothing the second time.
+  useEffect(() => {
+    if (!currentProject?.id) return;
+    const t = setTimeout(() => void loadPagesAhead(), 300);
+    return () => clearTimeout(t);
   }, [currentProject?.id]);
 
   const navItems = [
