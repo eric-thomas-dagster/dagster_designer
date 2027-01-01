@@ -96,21 +96,22 @@ function DraftSlides({ projectId, brand, look, logo, pictures, onKept, onClose }
 function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?: Brand; onDone: (s: BrandingState) => void }) {
   const source = brand?.source?.url ? { ...brand.source, url: brand.source.url } : null;
   const [url, setUrl] = useState('');
-  const [busy, setBusy] = useState<'bring' | 'share' | 'follow' | null>(null);
-  const [asked, setAsked] = useState<{ what: 'bring' | 'share'; message: string } | null>(null);
+  const [busy, setBusy] = useState<'bring' | 'share' | 'follow' | 'send' | null>(null);
+  const [asked, setAsked] = useState<{ what: 'bring' | 'share'; message: string; to: string } | null>(null);
   const [problem, setProblem] = useState('');
-  const address = url.trim() || (source ? `${source.url.replace(/\.git$/, '')}${/github\.com/.test(source.url) && (source.branch || source.folder) ? `/tree/${source.branch || 'main'}/${source.folder ?? ''}` : ''}` : '');
-  const { data: news, refetch } = useQuery({ queryKey: ['branding-newer', projectId, brand?.step, source?.url], queryFn: () => brandingApi.newer(projectId, brand!.step), enabled: !!source, staleTime: 60_000, retry: false });
-  const go = async (what: 'bring' | 'share', replace = false) => {
+  const own = (source ? `${source.url.replace(/\.git$/, '')}${/github\.com/.test(source.url) && (source.branch || source.folder) ? `/tree/${source.branch || 'main'}/${source.folder ?? ''}` : ''}` : '');
+  const address = url.trim() || own;
+  const { data: news, refetch } = useQuery({ queryKey: ['branding-newer', projectId, brand?.step, source?.url, brand?.mark], queryFn: () => brandingApi.newer(projectId, brand!.step), enabled: !!source, staleTime: 60_000, retry: false });
+  const go = async (what: 'bring' | 'share', replace = false, to = address) => {
     setBusy(what); setProblem(''); setAsked(null);
     try {
-      onDone(await (what === 'bring' ? brandingApi.bring(projectId, address, replace) : brandingApi.share(projectId, brand!.step, address, replace)));
-      setUrl('');
+      onDone(await (what === 'bring' ? brandingApi.bring(projectId, to, replace) : brandingApi.share(projectId, brand!.step, to, replace)));
+      if (to === url.trim()) setUrl('');
       if (source) void refetch();
       notify.success(what === 'bring' ? 'The shared branding is in this project.' : 'Saved to the repository.');
     } catch (e) {
       const { message, code } = said(e);
-      if (code) setAsked({ what, message }); else setProblem(message);
+      if (code) setAsked({ what, message, to }); else setProblem(message);
     } finally { setBusy(null); }
   };
   const follow = async (on: boolean) => {
@@ -120,24 +121,42 @@ function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?:
   // The copy shown here keeps up too, unless something was changed in it.
   const tookFor = useRef('');
   useEffect(() => {
-    if (!brand?.follows || !news?.newer || news.changed_here || busy || tookFor.current === address) return;
-    tookFor.current = address;
-    void go('bring');
+    if (!brand?.follows || !news?.newer || news.changed_here || busy || tookFor.current === own) return;
+    tookFor.current = own;
+    void go('bring', false, own);
   }, [brand?.follows, news, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What is saved here goes there by itself, once for each change: a second try is the button's. When both changed, somebody has to choose.
+  const sentFor = useRef('');
+  useEffect(() => {
+    if (!brand?.sends || !news?.changed_here || news.newer || busy || asked || !brand.mark || sentFor.current === brand.mark) return;
+    sentFor.current = brand.mark;
+    void go('share', false, own);
+  }, [brand?.sends, brand?.mark, news, busy, asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = async (on: boolean) => {
+    setBusy('send'); setProblem('');
+    try { onDone(await brandingApi.send(projectId, brand!.step, on)); } catch (e) { setProblem(said(e).message); } finally { setBusy(null); }
+  };
+  const both = !!news?.newer && news.changed_here;
   return (
     <Section title="Share it with your team" about="Optional. Save this branding to a GitHub repository of its own, apart from this project, so teammates and other projects can use the same one.">
       {source && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
           <GitBranch className="h-4 w-4 text-gray-400" /><span className="min-w-0 truncate">{source.url.replace(/^https:\/\/|\.git$/g, '')}</span>
-          <span className="text-gray-500">{news?.problem ?? (news?.newer ? 'A newer version is there.' : news ? (news.changed_here ? (brand?.follows ? 'Changed here. Your project uses the one in the repository until you save it there.' : 'Changed here, not shared yet.') : 'Up to date.') : 'Looking…')}</span>
-          {news?.newer && <button type="button" className={button} disabled={!!busy} onClick={() => go('bring')}>{busy === 'bring' && <Loader2 className="h-4 w-4 animate-spin" />}Update</button>}
-          {news?.changed_here && !news.newer && <button type="button" className={button} disabled={!!busy} onClick={() => go('share')}>{busy === 'share' && <Loader2 className="h-4 w-4 animate-spin" />}Save to the repository</button>}
+          <span className="text-gray-500">{news?.problem ?? (both ? 'Changed here and in the repository.' : news?.newer ? 'A newer version is there.' : news ? (news.changed_here ? (brand?.follows ? 'Changed here. Your project uses the one in the repository until you save it there.' : 'Changed here, not shared yet.') : 'Up to date.') : 'Looking…')}</span>
+          {news?.newer && <button type="button" className={button} disabled={!!busy} onClick={() => go('bring', false, own)}>{busy === 'bring' && <Loader2 className="h-4 w-4 animate-spin" />}{both ? 'Use theirs' : 'Update'}</button>}
+          {news?.changed_here && <button type="button" className={button} disabled={!!busy} onClick={() => go('share', false, own)}>{busy === 'share' && <Loader2 className="h-4 w-4 animate-spin" />}{both ? 'Use mine' : 'Save to the repository'}</button>}
         </div>
       )}
       {source && (
         <label className="mb-4 flex items-start gap-2.5 text-sm text-gray-900">
           <input type="checkbox" className="mt-0.5" checked={!!brand?.follows} disabled={!!busy} onChange={(e) => follow(e.target.checked)} />
           <span>Keep it up to date<span className="block text-xs text-gray-500">A new logo in the repository reaches this project when it starts here and each time you publish. If the repository can't be reached, it goes on with the copy it has.</span></span>
+        </label>
+      )}
+      {source && (
+        <label className="mb-4 flex items-start gap-2.5 text-sm text-gray-900">
+          <input type="checkbox" className="mt-0.5" checked={!!brand?.sends} disabled={!!busy} onChange={(e) => send(e.target.checked)} />
+          <span>Send my changes there<span className="block text-xs text-gray-500">What you save on this page goes to the repository too, for everybody who uses it. If somebody else changed it there, you choose which one stays.</span></span>
         </label>
       )}
       <label className="block text-xs font-medium text-gray-700">{source ? 'Another repository' : 'Repository'}
@@ -150,7 +169,7 @@ function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?:
       {asked && (
         <div role="alert" className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           {asked.message}
-          <div className="mt-2 flex gap-2"><button type="button" className={button} onClick={() => go(asked.what, true)}>Replace</button><button type="button" className={button} onClick={() => setAsked(null)}>Cancel</button></div>
+          <div className="mt-2 flex gap-2"><button type="button" className={button} onClick={() => go(asked.what, true, asked.to)}>Replace</button><button type="button" className={button} onClick={() => setAsked(null)}>Cancel</button></div>
         </div>
       )}
       {problem && <p role="alert" className="mt-2 text-sm text-red-700">{problem}</p>}

@@ -470,6 +470,11 @@ def following(source: dict[str, Any] | None) -> dict[str, str]:
     return {k: v for k, v in zip(FOLLOW, (source["url"], source.get("branch"), source.get("folder"))) if v}
 
 
+def sends(source: dict[str, Any] | None) -> bool:
+    """Whether what is saved here goes to the repository by itself."""
+    return bool(source and source.get("url") and source.get("sends"))
+
+
 def keep_source(folder: Path, source: dict[str, Any], attributes: dict[str, Any]) -> None:
     (folder / SOURCE).write_text(json.dumps({**source, "as_brought": mark_of(attributes, folder)}, indent=1) + "\n", encoding="utf-8")
 

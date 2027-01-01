@@ -8,7 +8,7 @@ export interface BrandSettings {
   letterhead_top?: number; letterhead_bottom?: number;
   /** Where the newest version of a file is, by its path. */ file_links?: Record<string, string>;
 }
-export interface Brand { step: string; key: string; settings: BrandSettings; files: string[]; fonts?: Record<string, string>; source: { url?: string | null; branch?: string | null; folder?: string | null; /** Its name among the brandings kept on this computer. */ saved?: string | null } | null; /** Dagster takes what is newest in the repository by itself. */ follows?: boolean; /** The kept one that is just like this. */ kept_as?: string | null }
+export interface Brand { step: string; key: string; settings: BrandSettings; files: string[]; fonts?: Record<string, string>; source: { url?: string | null; branch?: string | null; folder?: string | null; /** Its name among the brandings kept on this computer. */ saved?: string | null } | null; /** Dagster takes what is newest in the repository by itself. */ follows?: boolean; /** What is saved here goes to the repository by itself. */ sends?: boolean; /** Changes whenever the settings or a file do. */ mark?: string | null; /** The kept one that is just like this. */ kept_as?: string | null }
 export interface BrandStep { step: string; name: string; kind: string; branding: string | null; own: string[] }
 export interface SavedBranding { name: string; company_name: string; accent_color: string }
 export interface BrandingState { brandings: Brand[]; steps: BrandStep[]; ready: boolean; needs: string; saved?: SavedBranding[] }

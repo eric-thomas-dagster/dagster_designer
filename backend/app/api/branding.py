@@ -78,6 +78,8 @@ async def read(project_id: str) -> dict[str, Any]:
                           "files": sorted(branding._files(folder)) if folder else [],
                           "fonts": {n: name for n, p in (branding._files(folder) if folder else {}).items() if p.suffix.lower() == ".ttf" and (name := branding.font_name(p))},
                           "source": {k: source.get(k) for k in ("url", "branch", "folder", "saved")} if source else None,
+                          "sends": branding.sends(source),
+                          "mark": branding.mark_of(c.attributes or {}, folder) if source else None,
                           "follows": bool((c.attributes or {}).get("git_url")),
                           "kept_as": branding.kept_as(c.attributes or {}, folder) if folder else None})
     there = await asyncio.to_thread(package_provides, root, branding.COMPONENT)
@@ -334,7 +336,9 @@ async def _bring(project_id: str, replace: bool, reader: Callable[[Path], tuple[
                 # One that follows a repository goes on with the new one, and stops when this one isn't from a repository.
                 follow = branding.following(came_from) if before.get("git_url") and came_from.get("url") else {}
                 await _write(project_id, there.id, {**settings, **follow}, [k for k in (*branding.SETTINGS, *branding.FOLLOW) if k in before and k not in settings and k not in follow])
-                branding.keep_source(folder, came_from, settings)
+                # Whoever takes a shared branding doesn't change it for everybody, unless they said so for this repository.
+                again = source if source and came_from.get("url") and source.get("url") == came_from["url"] else None
+                branding.keep_source(folder, {**came_from, **({"sends": True} if branding.sends(again) else {})}, settings)
             except Exception:
                 for f in kept.iterdir():
                     shutil.copyfile(f, folder / f.name)
@@ -374,6 +378,20 @@ async def follow(project_id: str, step: str, request: Follow) -> dict[str, Any]:
     return await read(project_id)
 
 
+@router.put("/{project_id}/{step}/git/send")
+async def send(project_id: str, step: str, request: Follow) -> dict[str, Any]:
+    """Whether what is saved here goes to the repository by itself. The page does the saving, so it can ask when somebody changed it there too."""
+    async with _lock(project_id):
+        project, root = _project(project_id)
+        _one(project, step)
+        folder = branding.folder_of(root, step)
+        source = branding.source_of(folder) if folder else None
+        if not source or not source.get("url"):
+            raise HTTPException(status_code=400, detail="This branding doesn't come from a repository.")
+        (folder / branding.SOURCE).write_text(json.dumps({**source, "sends": request.on}, indent=1) + "\n", encoding="utf-8")
+    return await read(project_id)
+
+
 @router.post("/{project_id}/{step}/git/share")
 async def share(project_id: str, step: str, request: Shared) -> dict[str, Any]:
     async with _lock(project_id):
@@ -386,7 +404,8 @@ async def share(project_id: str, step: str, request: Shared) -> dict[str, Any]:
             put = await asyncio.to_thread(branding.share, request.url, folder, found.attributes or {})
         except branding.BrandingProblem as e:
             raise HTTPException(status_code=400, detail=str(e))
-        branding.keep_source(folder, put, found.attributes or {})
+        same = source if source and source.get("url") == put["url"] else {}
+        branding.keep_source(folder, {**put, "sends": same.get("sends", not same)}, found.attributes or {})
     return await read(project_id)
 
 

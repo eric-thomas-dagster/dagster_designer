@@ -291,3 +291,48 @@ def test_a_deck_with_other_numbers_for_its_pictures_is_the_same_deck():
     assert branding._same(first, _deck({"image1.png": hill, "image2.png": sea}, "image2.png"))
     assert not branding._same(first, _deck({"image1.png": sea, "image2.png": hill}, "image2.png"))  # the slide shows the other one
     assert not branding._same(first, b"PK broken") and not branding._same(b"a", b"b")
+
+
+def test_changes_go_to_the_repository_only_for_those_who_want_that(shared, mine, tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import branding as api
+
+    other = tmp_path / "other"
+    other.mkdir()
+    settings = {"resource_key": "branding"}
+    people = {"a": (mine[0], dict(mine[1])), "b": (other, settings)}
+
+    def project(who):
+        folder, attributes = people[who]
+        return SimpleNamespace(components=[SimpleNamespace(id="branding", component_type=branding.TYPE, attributes=attributes)]), folder
+
+    async def write(who, _step, change, remove):
+        for k in remove:
+            people[who][1].pop(k)
+        people[who][1].update(change)
+
+    async def read(who):
+        return branding.source_of(people[who][0])
+
+    monkeypatch.setattr(api, "_project", project)
+    monkeypatch.setattr(api, "_write", write)
+    monkeypatch.setattr(api, "read", read)
+    monkeypatch.setattr(branding, "folder_of", lambda folder, _step: folder)
+    url = str(shared)
+    share = lambda who, replace=False: asyncio.run(api.share(who, "branding", api.Shared(url=url, replace=replace)))  # noqa: E731
+    assert share("a")["sends"] is True  # it is this project that shares it
+    bring = lambda replace=False: asyncio.run(api._bring("b", replace, lambda into: branding.read_shared(url, into), "that"))  # noqa: E731
+    assert not branding.sends(bring(True)) and people["b"][1]["accent_color"] == "#b4532a"
+    assert asyncio.run(api.send("b", "branding", api.Follow(on=True)))["sends"] is True
+    people["b"][1]["accent_color"] = "#112233"
+    assert asyncio.run(api.newer("b", "branding")) == {"newer": False, "changed_here": True}
+    assert share("b")["sends"] is True
+    people["a"][1]["footer"] = "Both changed"
+    with pytest.raises(HTTPException) as no:
+        share("a")
+    assert no.value.status_code == 409
+    assert share("a", replace=True)["sends"] is True
+    assert branding.sends(bring()) and people["b"][1]["footer"] == "Both changed"  # still wanted after taking the newest
+    asyncio.run(api.send("b", "branding", api.Follow(on=False)))
+    assert share("b")["sends"] is False  # saving once by hand doesn't turn it on again

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), bringSaved: vi.fn(), saveAs: vi.fn(), look: vi.fn(), bringFound: vi.fn(), newestFiles: vi.fn(), letGo: vi.fn(), follow: vi.fn(), bring: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
+const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), bringSaved: vi.fn(), saveAs: vi.fn(), look: vi.fn(), bringFound: vi.fn(), newestFiles: vi.fn(), letGo: vi.fn(), follow: vi.fn(), bring: vi.fn(), send: vi.fn(), share: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
 vi.mock('@/services/api', async (original) => ({ ...(await original<object>()), brandingApi: api }));
 vi.mock('@/hooks/useProject', () => ({ useProjectStore: () => ({ currentProject: { id: 'p', updated_at: '1' }, loadProject: vi.fn() }) }));
 import { BrandingPage } from './BrandingPage';
@@ -107,4 +107,21 @@ it('offers the sign-ins a Notion page needs', async () => {
   api.look.mockResolvedValueOnce({ look: 'x', items: [], skipped: [{ name: 'Deck', url: 'https://docs.google.com/presentation/d/x', why: 'No access' }], more: false, signed_in: false });
   fireEvent.click(screen.getByText("See what's there"));
   expect(await screen.findByText('Sign in to Google Drive')).toBeTruthy();
+});
+
+it('sends what is saved to the repository, and asks when it changed there too', async () => {
+  const from = (mark: string, sends: boolean) => { const s: any = state({ company_name: 'Kiln' }); Object.assign(s.brandings[0], { source: { url: 'https://github.com/acme/brand.git' }, sends, mark }); return s; };
+  api.get.mockResolvedValue(from('a', false));
+  api.newer.mockResolvedValue({ newer: false, changed_here: true });
+  api.send.mockResolvedValue(from('a', true));
+  api.share.mockImplementation(async () => { api.newer.mockResolvedValue({ newer: true, changed_here: true }); return from('a', true); });
+  show();
+  expect(await screen.findByText('Save to the repository')).toBeTruthy();
+  expect(api.share).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Another repository'), { target: { value: 'https://github.com/other/one' } });
+  fireEvent.click(screen.getByLabelText(/Send my changes there/));
+  await waitFor(() => expect(api.share).toHaveBeenCalledWith('p', 'branding', 'https://github.com/acme/brand', false));
+  expect(await screen.findByText('Use theirs')).toBeTruthy();
+  expect(screen.getByText('Use mine')).toBeTruthy();
+  expect(api.share).toHaveBeenCalledTimes(1);
 });

@@ -5111,6 +5111,7 @@ export const brandingApi = {
   letGo: async (projectId: string, step: string, name: string): Promise<BrandingState> => (await api.delete(`/branding/${projectId}/${step}/links/${encodeURIComponent(name)}`, BRAND_LOAD)).data,
   newer: async (projectId: string, step: string): Promise<{ newer: boolean; changed_here: boolean; problem?: string }> => (await api.get(`/branding/${projectId}/${step}/git/newer`, { timeout: 60_000 })).data,
   follow: async (projectId: string, step: string, on: boolean): Promise<BrandingState> => (await api.put(`/branding/${projectId}/${step}/git/follow`, { on })).data,
+  send: async (projectId: string, step: string, on: boolean): Promise<BrandingState> => (await api.put(`/branding/${projectId}/${step}/git/send`, { on })).data,
   share: async (projectId: string, step: string, url: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/${step}/git/share`, { url, replace }, BRAND_LOAD)).data,
   draft: async (projectId: string, step: string, wish: string, before?: Deck): Promise<{ deck: Deck }> => (await api.post(`/branding/${projectId}/${step}/slides/draft`, { wish, before }, BRAND_LOAD)).data,
   keepSlides: async (projectId: string, step: string, name: string, deck?: Deck): Promise<BrandingState & { made: string }> => (await api.post(`/branding/${projectId}/${step}/slides`, { name, deck }, BRAND_LOAD)).data,
