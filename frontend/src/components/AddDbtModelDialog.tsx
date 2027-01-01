@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
-import { X, FileCode, Loader2, Wand2, Code2, Sparkles } from 'lucide-react';
+import { X, FileCode, Loader2, Wand2, Code2, Sparkles, ListOrdered } from 'lucide-react';
 import { projectsApi } from '@/services/api';
+import { openDbtSteps } from '@/lib/recipeEditor';
 import { notify } from './Notifications';
 import { DbtVisualComposer } from './DbtVisualComposer';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
@@ -18,6 +19,8 @@ interface AddDbtModelDialogProps {
    *  / open the SQL file in the code editor. Passes the sql path
    *  relative to the project root. */
   onCreated?: (sqlPath: string, dbtProjectRelativePath: string) => void;
+  /** A model made with steps was saved. */
+  onStepsSaved?: () => void;
 }
 
 const MATERIALIZATIONS = [
@@ -35,7 +38,7 @@ const STARTER_SQL = `select
 -- or raw sources with {{ source('source_name', 'table_name') }}.
 `;
 
-export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCreated }: AddDbtModelDialogProps) {
+export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCreated, onStepsSaved }: AddDbtModelDialogProps) {
   const isDark = useIsDarkMode();
   const [dbtProjects, setDbtProjects] = useState<Array<{
     name: string; relative_path: string; model_paths: string[]; is_git_repo: boolean;
@@ -56,7 +59,10 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
   // compiled result ready to fine-tune. AI works the same way: one
   // generate call writes into `sql`, then flips to the SQL tab so the
   // draft always gets a review pass before saving, never saved directly.
-  const [composeMode, setComposeMode] = useState<'visual' | 'sql' | 'ai'>('visual');
+  const [composeMode, setComposeMode] = useState<'steps' | 'visual' | 'sql' | 'ai'>('steps');
+  const [starts, setStarts] = useState<Awaited<ReturnType<typeof projectsApi.dbtStepStarts>> | null>(null);
+  const [startsError, setStartsError] = useState('');
+  const [start, setStart] = useState('');
   const [aiTask, setAiTask] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
   const { models: availableAiModels, model: aiModel, setModel: setAiModel } = useAiModel(open);
@@ -95,8 +101,23 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
   const isRemote = !!selectedProject?.is_remote_git;
 
   useEffect(() => {
-    if (isRemote) setComposeMode('sql');
+    if (isRemote) setComposeMode((m) => (m === 'sql' ? m : 'steps'));
   }, [isRemote]);
+
+  useEffect(() => {
+    if (!open || !dbtProjectPath) return;
+    let left = false;
+    setStarts(null); setStartsError(''); setStart('');
+    projectsApi.dbtStepStarts(projectId, dbtProjectPath).then((s) => { if (!left) setStarts(s); })
+      .catch((e) => { if (!left) { setStarts([]); setStartsError(e?.response?.data?.detail || e?.message || String(e)); } });
+    return () => { left = true; };
+  }, [open, projectId, dbtProjectPath]);
+
+  const withSteps = composeMode === 'steps';
+  const chooseSteps = () => {
+    onOpenChange(false);
+    openDbtSteps({ dbtPath: dbtProjectPath, start, onSaved: onStepsSaved });
+  };
 
   const canSubmit = !!dbtProjectPath && !!modelName && !nameError && sql.trim().length > 0 && (!createTest || !!testColumn.trim());
 
@@ -128,16 +149,15 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
     if (!canSubmit) return;
     setSaving(true);
     try {
-      if (isRemote && selectedProject?.remote_git_url) {
+      if (isRemote) {
         const r = await projectsApi.addDbtModelRemote(projectId, {
-          git_url: selectedProject.remote_git_url,
-          repo_relative_path: selectedProject.remote_git_relative_path,
+          dbt_relative_path: dbtProjectPath,
           model_name: modelName,
           subfolder: subfolder || null,
           materialization,
           sql,
         });
-        notify.success(`Opened PR for ${r.file} on ${r.branch}: ${r.pr_url}`);
+        notify.success(`Opened a pull request for ${r.file}: ${r.pr_url}`);
         onOpenChange(false);
         setModelName('');
         setSubfolder('');
@@ -241,25 +261,23 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
                   )}
                   {dbtProjects.map((p) => (
                     <option key={p.relative_path} value={p.relative_path}>
-                      {p.name}{p.is_remote_git ? ' · remote git (opens a PR)' : p.is_git_repo ? ' · git' : ''} ({p.relative_path})
+                      {p.name}{p.is_remote_git ? ' · sent as a pull request' : p.is_git_repo ? ' · git' : ''}{p.name === p.relative_path ? '' : ` (${p.relative_path})`}
                     </option>
                   ))}
                 </select>
                 {dbtProjects.length === 0 && !loadingProjects && (
                   <p className="text-[11px] text-amber-700 mt-1">
-                    No dbt project found — neither a local <code className="bg-gray-100 px-1 rounded">dbt_project.yml</code> nor a
-                    <code className="bg-gray-100 px-1 rounded ml-1">DbtProjectComponent</code> pointed at a remote git repo.
+                    There is no dbt project here yet. Add one on the dbt page first.
                   </p>
                 )}
                 {isRemote && (
                   <p className="text-[11px] text-amber-700 mt-1">
-                    This dbt project lives in <code className="bg-gray-100 px-1 rounded">{selectedProject?.remote_git_url}</code>, not
-                    here — creating this model will open a pull request against that repo instead of writing a local file.
-                    Description + tests aren't supported for remote models yet; add those directly in the PR.
+                    This dbt project lives in a repository of its own, so the model goes there as a pull request. It shows up here once
+                    that is merged and you get the latest version.
                   </p>
                 )}
               </div>
-              <div>
+              {!withSteps && <><div>
                 <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Built as</label>
                 <select
                   value={materialization}
@@ -297,24 +315,22 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   Writes to <code className="bg-gray-100 px-1 rounded">models/{subfolder || '…'}/{modelName || '…'}.sql</code>
                 </p>
-              </div>
+              </div></>}
             </div>
 
             {/* Compose mode tab bar — Visual, SQL, or AI. Visual composer
                 and AI both write into the same `sql` state, so users can
                 flip to SQL and fine-tune the generated result -- AI's
                 draft is never saved directly, same review-before-save
-                path the visual composer already uses. Not available for
-                a remote-git dbt project — there's no local project to
-                introspect for sources/columns (or existing model names,
-                for AI's context) to compose against. */}
-            {!isRemote && (
-              <div className="border-b border-gray-200 flex items-center gap-1">
+                path the visual composer already uses. Those two write next to
+                the files, so a project in a repository has steps and SQL. */}
+            <div className="border-b border-gray-200 flex items-center gap-1">
                 {([
-                  { v: 'visual', label: 'Without SQL', icon: Wand2,    hint: 'Pick a table, its columns, filters and joins.' },
+                  { v: 'steps',  label: 'With steps',  icon: ListOrdered, hint: 'Filter, add up, rename and more, one step at a time, and see the rows change.' },
+                  { v: 'visual', label: 'Combine tables', icon: Wand2, hint: 'Join or stack tables by filling in a form.' },
                   { v: 'sql',    label: 'SQL',         icon: Code2,    hint: 'Write the SQL yourself.' },
                   { v: 'ai',     label: 'Describe it', icon: Sparkles, hint: 'Say what you want. AI writes the SQL for you to look over.' },
-                ] as const).map(({ v, label, icon: Icon, hint }) => (
+                ] as const).filter(({ v }) => !isRemote || v === 'steps' || v === 'sql').map(({ v, label, icon: Icon, hint }) => (
                   <button
                     key={v}
                     onClick={() => setComposeMode(v)}
@@ -329,6 +345,23 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
                     {label}
                   </button>
                 ))}
+            </div>
+
+            {withSteps && dbtProjectPath && (
+              <div className="space-y-2">
+                <label className="block text-sm text-gray-700">
+                  Start from
+                  <select value={start} onChange={(e) => setStart(e.target.value)} disabled={!starts?.length} className="mt-1 w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-sm">
+                    <option value="">{starts ? 'Pick a model or a table' : 'Reading the models…'}</option>
+                    {([['Models', ['model', 'snapshot', 'seed']], ['Tables from outside dbt', ['source']]] as const).map(([label, kinds]) => {
+                      const these = (starts ?? []).filter((s) => (kinds as readonly string[]).includes(s.kind));
+                      return these.length > 0 && <optgroup key={label} label={label}>{these.map((s) => <option key={s.unique_id} value={s.unique_id}>{s.name}</option>)}</optgroup>;
+                    })}
+                  </select>
+                </label>
+                {startsError && <p className="text-xs text-amber-700">{startsError}</p>}
+                {starts?.length === 0 && !startsError && <p className="text-xs text-gray-600">This dbt project has no models yet. Write the first one as SQL.</p>}
+                <p className="text-xs text-gray-500">You see its rows next, and pick what to do with them. You name the model when you save it. To put two tables together, use {isRemote ? 'SQL' : 'Combine tables'}.</p>
               </div>
             )}
 
@@ -409,7 +442,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
             {/* Description + optional test — not supported by the
                 remote-PR endpoint yet, so hide them for a remote project
                 rather than silently dropping what the user typed. */}
-            {!isRemote && (
+            {!isRemote && !withSteps && (
               <>
                 <div>
                   <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Description (optional)</label>
@@ -451,14 +484,20 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCr
             >
               Cancel
             </button>
+            {withSteps ? (
+            <button onClick={chooseSteps} disabled={!start} className="px-4 py-1.5 text-sm font-medium bg-orange-500 text-white rounded hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed">
+              Pick the steps
+            </button>
+            ) : (
             <button
               onClick={handleSubmit}
               disabled={!canSubmit || saving}
               className="px-4 py-1.5 text-sm font-medium bg-orange-500 text-white rounded hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileCode className="w-3.5 h-3.5" />}
-              {saving ? (isRemote ? 'Opening PR…' : 'Creating…') : (isRemote ? 'Open PR' : 'Create model')}
+              {saving ? (isRemote ? 'Sending…' : 'Creating…') : (isRemote ? 'Send as a pull request' : 'Create model')}
             </button>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

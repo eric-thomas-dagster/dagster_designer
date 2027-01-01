@@ -28,7 +28,7 @@ from ..core.uv_binary import venv_bin_path
 from ..services.project_service import project_service
 from ..services.asset_introspection_service import asset_introspection_service
 from ..services.git_service import git_service
-from ..services import promotion_config, step_settings
+from ..services import dbt_outside, dbt_steps, promotion_config, step_settings
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token, token_to_store
 from ..services.ingestion_history import row_count_from_metadata
 
@@ -5936,6 +5936,8 @@ class DbtProjectSummary(BaseModel):
     is_remote_git: bool = False
     remote_git_url: str | None = None
     remote_git_relative_path: str = "."
+    copied: bool = True             # False: in a repository that Dagster hasn't copied yet, so nothing of it is known
+    elsewhere: bool = False         # a folder on this computer that isn't in the Dagster project
 
 
 class DbtProjectListResponse(BaseModel):
@@ -5972,6 +5974,16 @@ def _find_dbt_projects(project_root: Path) -> list[DbtProjectSummary]:
             profile=parsed.get('profile'),
             version=str(parsed.get('version')) if parsed.get('version') else None,
             is_git_repo=is_git,
+        ))
+    for named, folder in dbt_outside.folders(project_root).items():
+        try:
+            parsed = _yaml.safe_load((folder / 'dbt_project.yml').read_text(encoding="utf-8")) or {}
+        except Exception:
+            continue
+        paths = parsed.get('model-paths') or ['models']
+        out.append(DbtProjectSummary(
+            name=parsed.get('name', folder.name), relative_path=named, model_paths=[str(m) for m in ([paths] if isinstance(paths, str) else paths)],
+            profile=parsed.get('profile'), is_git_repo=any((d / '.git').exists() for d in (folder, *folder.parents)), elsewhere=True,
         ))
     out.extend(_find_remote_git_dbt_projects(project_root))
     return out
@@ -6015,6 +6027,7 @@ def _find_remote_git_dbt_projects(project_root: Path) -> list[DbtProjectSummary]
             is_remote_git=True,
             remote_git_url=project_attr['repo_url'],
             remote_git_relative_path=str(project_attr.get('repo_relative_path') or '.'),
+            copied=dbt_outside.copy_of(project_root, rel) is not None,
         ))
     return out
 
@@ -6260,6 +6273,7 @@ class DbtModelSummary(BaseModel):
     asset_key: str | None = None          # the same model as a Dagster asset
     row_count: int | None = None
     bytes_bytes: int | None = None
+    made_with_steps: bool = False         # its steps are kept with it, so the transform screen can open them
 
 
 class DbtModelListResponse(BaseModel):
@@ -6446,7 +6460,7 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
                 chosen = p
                 break
 
-    dbt_root = (root / chosen.relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, chosen.relative_path)
     manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
     catalog = _load_dbt_artifact(dbt_root / 'target' / 'catalog.json')
     # Prefer the accumulated results file (maintained by the run endpoint)
@@ -6581,6 +6595,7 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
             asset_key=as_assets.get(uid),
             row_count=row_count,
             bytes_bytes=bytes_bytes,
+            made_with_steps=dbt_steps.steps_in(cfg.get('meta') or node.get('meta')) is not None,
         ))
 
     stats = {
@@ -6655,7 +6670,7 @@ async def get_dbt_docs(project_id: str, dbt_relative_path: str | None = None):
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
-    dbt_root = (root / chosen.relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, chosen.relative_path)
 
     overview_md: str | None = None
     overview_rel: str | None = None
@@ -6737,7 +6752,8 @@ async def scaffold_dbt_docs(project_id: str, request: ScaffoldDbtDocsRequest):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     root = project_service._get_project_dir(project)
-    dbt_root = (root / request.dbt_relative_path).resolve()
+    _refuse_copy(root, request.dbt_relative_path)
+    dbt_root = dbt_outside.folder_to_read(root, request.dbt_relative_path)
     if not dbt_root.exists() or not (dbt_root / 'dbt_project.yml').exists():
         raise HTTPException(status_code=404, detail=f"No dbt_project.yml at {request.dbt_relative_path}")
 
@@ -6872,7 +6888,7 @@ async def dbt_docs_generate(project_id: str, request: ScaffoldDbtDocsRequest):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     root = project_service._get_project_dir(project)
-    dbt_root = (root / request.dbt_relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, request.dbt_relative_path)
     if not dbt_root.exists() or not (dbt_root / 'dbt_project.yml').exists():
         raise HTTPException(status_code=404, detail=f"No dbt_project.yml at {request.dbt_relative_path}")
 
@@ -6937,7 +6953,7 @@ async def get_dbt_selectors(project_id: str, dbt_relative_path: str | None = Non
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
-    dbt_root = (root / chosen.relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, chosen.relative_path)
     sel_yml = dbt_root / 'selectors.yml'
     selectors: list[DbtSelector] = []
     if sel_yml.exists():
@@ -6999,7 +7015,7 @@ async def get_dbt_exposures(project_id: str, dbt_relative_path: str | None = Non
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
-    dbt_root = (root / chosen.relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, chosen.relative_path)
     manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
     exposures: list[DbtExposure] = []
     for uid, node in (manifest.get('exposures') or {}).items():
@@ -7091,7 +7107,7 @@ async def get_dbt_semantic_models(project_id: str, dbt_relative_path: str | None
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
-    dbt_root = (root / chosen.relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, chosen.relative_path)
     manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
     semantic_models: list[DbtSemanticModel] = []
     for uid, node in (manifest.get('semantic_models') or {}).items():
@@ -7257,6 +7273,14 @@ async def add_dbt_semantic_model(project_id: str, request: AddDbtSemanticModelRe
 # write it back. Users still own the yml files; we're just editing.
 # ---------------------------------------------------------------------------
 
+def _refuse_copy(root: Path, dbt_relative_path: str) -> None:
+    """Dagster's copy of a repository is replaced on the next refresh: what is written there would be lost."""
+    repo = dbt_outside.repository(root, dbt_relative_path)
+    if repo:
+        raise HTTPException(status_code=409, detail=f"This dbt project lives in {repo.shown}, so change it there. Here you can add and change models with "
+                                                    "steps or SQL: they are sent there as a pull request.")
+
+
 def _resolve_dbt_root_for_write(project, dbt_relative_path: str | None) -> Path:
     """Shared helper — locate the (chosen) dbt project's root for the
     write endpoints. Raises 404 when no dbt project is present so the
@@ -7273,6 +7297,7 @@ def _resolve_dbt_root_for_write(project, dbt_relative_path: str | None) -> Path:
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
+    _refuse_copy(root, chosen.relative_path)
     return (root / chosen.relative_path).resolve()
 
 
@@ -8204,7 +8229,7 @@ async def list_monitors(project_id: str):
     except Exception:
         snapshot_dbt_run_results = None  # type: ignore
     for dbt_proj in _find_dbt_projects(root):
-        dbt_root = (root / dbt_proj.relative_path).resolve()
+        dbt_root = dbt_outside.folder_to_read(root, dbt_proj.relative_path)
         manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
         run_results = _load_dbt_artifact(dbt_root / 'target' / 'run_results.json')
         if snapshot_dbt_run_results and run_results:
@@ -10095,7 +10120,7 @@ async def generate_monitors(project_id: str, request: GenerateMonitorsRequest):
 
     # For dbt-backed assets, pull columns from the dbt catalog too.
     for dbt_proj in _find_dbt_projects(root):
-        dbt_root = (root / dbt_proj.relative_path).resolve()
+        dbt_root = dbt_outside.folder_to_read(root, dbt_proj.relative_path)
         manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
         catalog = _load_dbt_artifact(dbt_root / 'target' / 'catalog.json')
         # Try to match by name suffix
@@ -10483,7 +10508,7 @@ async def monitor_impact(project_id: str, monitor_id: str):
     # dbt exposures use the "model.<pkg>.<name>" form for their deps;
     # we compare against a dot→slash version to line up with our asset_keys.
     for dbt_proj in _find_dbt_projects(root):
-        dbt_root = (root / dbt_proj.relative_path).resolve()
+        dbt_root = dbt_outside.folder_to_read(root, dbt_proj.relative_path)
         manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
         for uid, node in (manifest.get('exposures') or {}).items():
             deps = list((node.get('depends_on') or {}).get('nodes') or [])
@@ -10713,7 +10738,7 @@ async def dbt_model_diff(project_id: str, dbt_relative_path: str, relative_sql_p
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     root = project_service._get_project_dir(project)
-    dbt_root = (root / dbt_relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, dbt_relative_path)
     sql_file = (dbt_root / relative_sql_path).resolve()
     if not sql_file.exists():
         raise HTTPException(status_code=404, detail=f"SQL file not found: {relative_sql_path}")
@@ -10786,7 +10811,7 @@ async def dbt_source_freshness(project_id: str, dbt_relative_path: str | None = 
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
-    dbt_root = (root / chosen.relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, chosen.relative_path)
     manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
     sources_artifact = _load_dbt_artifact(dbt_root / 'target' / 'sources.json')
 
@@ -10958,7 +10983,7 @@ async def dbt_column_lineage(project_id: str, dbt_relative_path: str | None = No
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
-    manifest = _load_dbt_artifact((root / chosen.relative_path).resolve() / 'target' / 'manifest.json')
+    manifest = _load_dbt_artifact(dbt_outside.folder_to_read(root, chosen.relative_path) / 'target' / 'manifest.json')
     cols_by_uid, edges, warnings = _extract_column_lineage(manifest)
     return ColumnLineageResponse(
         dbt_project_relative_path=chosen.relative_path,
@@ -10992,66 +11017,8 @@ class DbtModelPreviewRequest(BaseModel):
     target: str | None = None
 
 
-@router.post('/{project_id}/dbt-model-preview', response_model=DbtModelPreviewResponse)
-async def dbt_model_preview(project_id: str, request: DbtModelPreviewRequest):
-    """Preview a dbt model's compiled SQL result against the dev warehouse
-    without materializing anything. Uses `dbt show --limit N` which
-    compiles refs+sources and executes read-only. Also parses the
-    compiled SQL from target/compiled/ so the frontend can display it
-    alongside the results."""
-    import subprocess as _sp
-    import time as _time
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    if request.dbt_relative_path == "__cloud__":
-        return DbtModelPreviewResponse(
-            success=False,
-            error="Preview isn't available for Dagster+-hydrated dbt models — there's no local "
-                  "dbt project to compile against. Connect the dbt repo locally to preview data.",
-        )
-    root = project_service._get_project_dir(project)
-    dbt_root = (root / request.dbt_relative_path).resolve()
-    if not (dbt_root / 'dbt_project.yml').exists():
-        raise HTTPException(status_code=404, detail=f"No dbt_project.yml at {request.dbt_relative_path}")
-
-    # Resolve dbt binary — Windows uses Scripts\dbt.exe, Unix uses bin/dbt.
-    from ..core.uv_binary import venv_bin_path as _venv_bin_path
-    dbt_bin = _venv_bin_path(root / '.venv', 'dbt')
-    if not dbt_bin.exists():
-        return DbtModelPreviewResponse(
-            success=False,
-            error="dbt CLI not found in the project venv — install a dbt adapter first.",
-        )
-
-    cmd = [
-        str(dbt_bin),
-        '--log-format', 'json',
-        'show',
-        '--select', request.model_name,
-        '--limit', str(max(1, min(request.limit, 1000))),
-        '--output', 'json',
-        '--no-use-colors',
-    ]
-    if request.target:
-        cmd.extend(['--target', request.target])
-
-    from ..services.dbt_edit import dbt_env as _proj_env
-    started = _time.time()
-    try:
-        r = await asyncio.to_thread(_sp.run, cmd, cwd=str(dbt_root), env=await asyncio.to_thread(_proj_env, root, dbt_root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
-    except _sp.TimeoutExpired:
-        return DbtModelPreviewResponse(success=False, error="dbt show timed out after 3 minutes.", duration_ms=int((_time.time() - started) * 1000))
-
-    duration_ms = int((_time.time() - started) * 1000)
-
-    if r.returncode != 0:
-        # Pull the useful error out of stderr/stdout. dbt writes friendly
-        # multi-line errors that we should surface as-is.
-        tail = (r.stderr or r.stdout or 'unknown error').splitlines()
-        detail = '\n'.join(tail[-8:])
-        return DbtModelPreviewResponse(success=False, error=detail, duration_ms=duration_ms)
-
+def dbt_show_rows(said: str) -> tuple[list[str], list[dict]]:
+    """(columns, rows) in what `dbt show --output json` printed."""
     # dbt show --output json may emit rows in different formats across versions:
     #   dbt 1.5–1.7: structured log event with data.show = list-of-dicts
     #   dbt 1.8+:    structured log event with data.preview = list-of-dicts
@@ -11122,8 +11089,7 @@ async def dbt_model_preview(project_id: str, request: DbtModelPreviewRequest):
 
     columns: list[str] = []
     rows: list[dict] = []
-    combined_output = r.stdout + "\n" + r.stderr
-    for evt in _scan_json_values(combined_output):
+    for evt in _scan_json_values(said):
         # Bare JSON array of row dicts
         if isinstance(evt, list) and evt and isinstance(evt[0], dict):
             columns = list(evt[0].keys())
@@ -11136,6 +11102,70 @@ async def dbt_model_preview(project_id: str, request: DbtModelPreviewRequest):
                 columns = list(candidate[0].keys())
                 rows = candidate
                 break
+    return columns, rows
+
+
+@router.post('/{project_id}/dbt-model-preview', response_model=DbtModelPreviewResponse)
+async def dbt_model_preview(project_id: str, request: DbtModelPreviewRequest):
+    """Preview a dbt model's compiled SQL result against the dev warehouse
+    without materializing anything. Uses `dbt show --limit N` which
+    compiles refs+sources and executes read-only. Also parses the
+    compiled SQL from target/compiled/ so the frontend can display it
+    alongside the results."""
+    import subprocess as _sp
+    import time as _time
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if request.dbt_relative_path == "__cloud__":
+        return DbtModelPreviewResponse(
+            success=False,
+            error="Preview isn't available for Dagster+-hydrated dbt models — there's no local "
+                  "dbt project to compile against. Connect the dbt repo locally to preview data.",
+        )
+    root = project_service._get_project_dir(project)
+    dbt_root = dbt_outside.folder_to_read(root, request.dbt_relative_path)
+    if not (dbt_root / 'dbt_project.yml').exists():
+        raise HTTPException(status_code=404, detail=f"No dbt_project.yml at {request.dbt_relative_path}")
+
+    # Resolve dbt binary — Windows uses Scripts\dbt.exe, Unix uses bin/dbt.
+    from ..core.uv_binary import venv_bin_path as _venv_bin_path
+    dbt_bin = _venv_bin_path(root / '.venv', 'dbt')
+    if not dbt_bin.exists():
+        return DbtModelPreviewResponse(
+            success=False,
+            error="dbt CLI not found in the project venv — install a dbt adapter first.",
+        )
+
+    cmd = [
+        str(dbt_bin),
+        '--log-format', 'json',
+        '--no-write-json',  # looking isn't a run, and the page reads the last run from those files
+        'show',
+        '--select', request.model_name,
+        '--limit', str(max(1, min(request.limit, 1000))),
+        '--output', 'json',
+        '--no-use-colors',
+    ]
+    cmd += ['--target', request.target] if request.target else dbt_outside.dbt_options(root, request.dbt_relative_path)
+
+    from ..services.dbt_edit import dbt_env as _proj_env
+    started = _time.time()
+    try:
+        r = await asyncio.to_thread(_sp.run, cmd, cwd=str(dbt_root), env=await asyncio.to_thread(_proj_env, root, dbt_root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+    except _sp.TimeoutExpired:
+        return DbtModelPreviewResponse(success=False, error="dbt show timed out after 3 minutes.", duration_ms=int((_time.time() - started) * 1000))
+
+    duration_ms = int((_time.time() - started) * 1000)
+
+    if r.returncode != 0:
+        # Pull the useful error out of stderr/stdout. dbt writes friendly
+        # multi-line errors that we should surface as-is.
+        tail = (r.stderr or r.stdout or 'unknown error').splitlines()
+        detail = '\n'.join(tail[-8:])
+        return DbtModelPreviewResponse(success=False, error=detail, duration_ms=duration_ms)
+
+    columns, rows = dbt_show_rows(r.stdout + "\n" + r.stderr)
 
     # Pull the compiled SQL from disk if it exists — target/compiled/
     # is written by dbt on any show/build.
@@ -11283,7 +11313,7 @@ async def dbt_cost(project_id: str, dbt_relative_path: str | None = None):
             if p.relative_path == dbt_relative_path:
                 chosen = p
                 break
-    dbt_root = (root / chosen.relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, chosen.relative_path)
     run_results = _load_dbt_artifact(dbt_root / 'target' / 'run_results.json')
     manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
 
@@ -11355,7 +11385,7 @@ async def run_dbt_model(project_id: str, request: RunDbtModelRequest):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     root = project_service._get_project_dir(project)
-    dbt_root = (root / request.dbt_relative_path).resolve()
+    dbt_root = dbt_outside.folder_to_read(root, request.dbt_relative_path)
     if not (dbt_root / 'dbt_project.yml').exists():
         raise HTTPException(status_code=404, detail=f"No dbt_project.yml at {request.dbt_relative_path}")
 
@@ -11370,6 +11400,7 @@ async def run_dbt_model(project_id: str, request: RunDbtModelRequest):
         )
 
     cmd: list[str] = [str(dbt_bin), 'build', *(['--selector', request.selector] if request.selector else ['--select', *request.select.split()])]
+    cmd += [] if request.target else dbt_outside.dbt_options(root, request.dbt_relative_path)
     if request.exclude:
         cmd.extend(['--exclude', request.exclude])
     if request.defer:
@@ -11517,6 +11548,7 @@ async def add_dbt_model(project_id: str, request: AddDbtModelRequest):
         raise HTTPException(status_code=404, detail="Project not found")
     root = project_service._get_project_dir(project)
 
+    _refuse_copy(root, request.dbt_project_relative_path)
     dbt_root = (root / request.dbt_project_relative_path).resolve()
     if not dbt_root.exists() or not (dbt_root / 'dbt_project.yml').exists():
         raise HTTPException(status_code=404, detail=f"No dbt_project.yml at {request.dbt_project_relative_path}")
@@ -11536,7 +11568,7 @@ async def add_dbt_model(project_id: str, request: AddDbtModelRequest):
     if sql_path.exists():
         raise HTTPException(
             status_code=409,
-            detail=f"Model already exists at {sql_path.relative_to(root)}",
+            detail=f"Model already exists at {os.path.relpath(sql_path, root)}",
         )
 
     # Compose the file. Config header uses dbt's native comment-free
@@ -11595,22 +11627,13 @@ async def add_dbt_model(project_id: str, request: AddDbtModelRequest):
 
     return {
         'success': True,
-        'sql_path': str(sql_path.relative_to(root)),
+        'sql_path': Path(os.path.relpath(sql_path, root)).as_posix(),
         'schema_written': schema_written,
     }
 
 
 class AddDbtModelRemoteRequest(BaseModel):
-    """Write a new .sql model into a dbt project that lives in a
-    SEPARATE git repo (a dagster_dbt.DbtProjectComponent configured
-    with a RemoteGitDbtProjectManager) — opens a PR against that repo
-    instead of writing a local file, since there's no local file to
-    write. Same model-naming rules and non-destructive-overwrite
-    guarantee as the local add_dbt_model.
-    """
-    git_url: str
-    repo_relative_path: str = "."   # from DbtProjectSummary.remote_git_relative_path
-    base_branch: str = "main"
+    dbt_relative_path: str          # the folder of the step that runs the dbt project
     model_name: str
     subfolder: str | None = None
     materialization: str = 'view'
@@ -11619,50 +11642,24 @@ class AddDbtModelRemoteRequest(BaseModel):
 
 @router.post('/{project_id}/dbt-model/remote')
 async def add_dbt_model_remote(project_id: str, request: AddDbtModelRemoteRequest):
-    """Like POST /{project_id}/dbt-model, but for a dbt project that
-    isn't colocated with the Dagster project at all — opens a PR
-    against the dbt project's own repo instead of writing a local file."""
-    from ..services import promotion_service
-
+    """Like POST /{project_id}/dbt-model, for a dbt project in a repository of its own: opens a pull request there."""
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-
     name = request.model_name.strip()
     if not name or not name.replace('_', '').isalnum() or name[0].isdigit():
         raise HTTPException(status_code=400, detail="Model name must be snake_case and start with a letter.")
-
-    owner_repo = _owner_repo_from_remote_url(request.git_url)
-    if not owner_repo:
-        raise HTTPException(status_code=400, detail=f"Couldn't parse owner/repo from {request.git_url!r}")
-
-    repo_relative = request.repo_relative_path.strip().strip('/') or '.'
-    models_dir = 'models' if repo_relative == '.' else f'{repo_relative}/models'
-    if request.subfolder:
-        models_dir = f'{models_dir}/{request.subfolder.strip("/")}'
-    file_relative_path = f'{models_dir}/{name}.sql'
-
-    materialization = request.materialization.strip() or 'view'
-    header = f"{{{{ config(materialized='{materialization}') }}}}\n\n"
-    content = header + request.sql.strip() + '\n'
-
+    root = project_service._get_project_dir(project)
+    subfolder = (request.subfolder or '').strip('/')
+    if '..' in subfolder.split('/'):
+        raise HTTPException(status_code=400, detail="The subfolder must be inside the models folder.")
+    text = f"{{{{ config(materialized='{request.materialization.strip() or 'view'}') }}}}\n\n{request.sql.strip()}\n"
     try:
-        result = await promotion_service.add_file_to_repo_via_pr(
-            owner_repo=owner_repo,
-            base_branch=request.base_branch.strip() or 'main',
-            file_relative_path=file_relative_path,
-            file_content=content,
-            commit_message=f"Add dbt model {name}",
-            pr_title=f"[Dagster Designer] Add dbt model {name}",
-            pr_body=(
-                f"Adds `{name}.sql` to this dbt project via Dagster Designer.\n\n"
-                f"```sql\n{request.sql.strip()}\n```\n"
-            ),
-        )
-    except RuntimeError as e:
+        sent = await dbt_outside.send_model(root, request.dbt_relative_path, '/'.join(x for x in ('models', subfolder, f'{name}.sql') if x), text, name,
+                                            about=f"Adds the dbt model `{name}`, written in Dagster Designer.")
+    except dbt_outside.OutsideError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-    return {'success': True, **result}
+    return {'success': True, 'pr_url': sent['pull_request'], 'branch': sent['branch'], 'base_branch': sent['base_branch'], 'file': sent['file']}
 
 
 class GitStatusResponse(BaseModel):

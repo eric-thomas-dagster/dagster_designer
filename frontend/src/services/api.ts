@@ -499,6 +499,10 @@ export const projectsApi = {
       is_remote_git: boolean;
       remote_git_url: string | null;
       remote_git_relative_path: string;
+      /** False: in a repository Dagster hasn't copied yet. */
+      copied?: boolean;
+      /** A folder on this computer outside the Dagster project. */
+      elsewhere?: boolean;
     }>;
   }> => {
     const response = await api.get(`/projects/${projectId}/dbt-projects`);
@@ -540,6 +544,8 @@ export const projectsApi = {
       last_run_duration_ms: number | null;
       last_run_at?: number | null;
       /** Why its last run broke. */
+      /** Made on the transform screen, which can open its steps. */
+      made_with_steps?: boolean;
       last_run_message?: string | null;
       /** The Dagster run, when Dagster ran it last. */
       last_run_id?: string | null;
@@ -1353,12 +1359,33 @@ export const projectsApi = {
     return response.data as any;
   },
 
+  /** The steps of a dbt model made with them, or where new ones begin (`start`). */
+  openDbtSteps: async (projectId: string, at: { dbt_path: string; start?: string; model?: string }): Promise<DbtSteps> =>
+    (await api.get(`/projects/${projectId}/dbt-steps`, { params: at })).data,
+  /** What new steps can begin at. */
+  dbtStepStarts: async (projectId: string, dbtPath: string): Promise<Array<{ unique_id: string; name: string; kind: 'model' | 'seed' | 'snapshot' | 'source' }>> =>
+    (await api.get(`/projects/${projectId}/dbt-steps/starts`, { params: { dbt_path: dbtPath } })).data.starts,
+  /** The dbt model behind something on the map, and where steps that read it begin; null when it isn't one. */
+  dbtModelOfAsset: async (projectId: string, assetKey: string): Promise<{
+    model: { dbt_path: string; unique_id: string; sent_to: string | null; made_with_steps: boolean; /** To open in the code editor. */ file: string | null };
+    steps: DbtSteps | null;
+  } | null> => {
+    const { data } = await api.get(`/projects/${projectId}/dbt-steps/for-asset`, { params: { asset_key: assetKey } });
+    return data?.model ? data : null;
+  },
+  previewDbtSteps: async (projectId: string, body: { dbt_path: string; start: string; operations: Array<Record<string, any>>; limit?: number }): Promise<AssetDataPreview & { failed_step?: number | null }> =>
+    (await api.post(`/projects/${projectId}/dbt-steps/preview`, body, { timeout: 10 * 60 * 1000 })).data,
+  saveDbtSteps: async (projectId: string, body: { dbt_path: string; start: string; operations: Array<Record<string, any>>; name: string; built_as?: 'view' | 'table'; model?: string }): Promise<{
+    name: string; file: string; unique_id?: string; pull_request: string | null; sent_to?: string; added_to_open?: boolean;
+  }> => (await api.post(`/projects/${projectId}/dbt-steps/save`, body, { timeout: 10 * 60 * 1000 })).data,
+  /** Has Dagster copy a dbt project again that lives in a repository of its own. */
+  getLatestDbt: async (projectId: string, dbtPath: string): Promise<void> => {
+    await api.post(`/projects/${projectId}/dbt-steps/latest`, { dbt_path: dbtPath }, { timeout: 11 * 60 * 1000 });
+  },
   addDbtModelRemote: async (
     projectId: string,
     body: {
-      git_url: string;
-      repo_relative_path?: string;
-      base_branch?: string;
+      dbt_relative_path: string;
       model_name: string;
       subfolder?: string | null;
       materialization: 'view' | 'table' | 'incremental' | 'ephemeral';
@@ -3019,6 +3046,19 @@ export interface MaterializePartitionResponse {
 }
 
 // Assets API
+export interface DbtSteps {
+  dbt_path: string;
+  dbt_project: string;
+  dialect: string;
+  /** The unique id and the name of what the steps start from. */
+  start: string;
+  start_name: string;
+  operations: Array<{ op: string; [field: string]: any }>;
+  model: { unique_id: string; name: string } | null;
+  /** The repository a change goes to as a pull request; null when the files are on this computer. */
+  sent_to: string | null;
+}
+
 export interface AssetDataPreview {
   /** Whether it is a table, and not a text or a file. */
   table?: boolean;

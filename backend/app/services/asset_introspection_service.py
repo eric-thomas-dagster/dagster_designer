@@ -341,9 +341,14 @@ def dbt_project_made(source: str, project: Any) -> bool:
     if not folder or not source:
         return False
     name = folder.rsplit("/", 1)[-1]
-    plain = lambda text: re.sub(r"\W", "_", text)  # noqa: E731
+    plain = lambda text: re.sub(r"[\W_]+", "_", text)  # noqa: E731  (Dagster writes two _ for every sign)
     copy = re.search(r"/\.local_defs_state/[^/]*?DbtProjectComponent__(.+?)__/", source)
-    return plain(copy[1]) in {plain(folder), plain(name), plain(Path(name).stem)} if copy else f"/{name}/" in f"/{source}"
+    if not copy:
+        return f"/{name}/" in f"/{source}"
+    inside = str(project.get("repo_relative_path") or "").strip("./") if isinstance(project, dict) and project.get("repo_url") else ""
+    if inside and f"/project/{inside}/" not in source:  # one repository can hold several dbt projects
+        return False
+    return plain(copy[1]) in {plain(folder), plain(name), plain(Path(name).stem)}
 
 
 class AssetIntrospectionService:

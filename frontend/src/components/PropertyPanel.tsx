@@ -28,6 +28,7 @@ import { StepSettings } from './StepSettings';
 import { InlineAttributesForm, MAX_INLINE_SETTINGS, inlineSettingCount } from './InlineAttributesForm';
 import { pickSpecializedSidebar } from './SpecializedSidebar';
 import { AddDbtModelDialog } from './AddDbtModelDialog';
+import { DbtOnMap } from './DbtOnMap';
 import { GitCommitDialog } from './GitCommitDialog';
 import { ColumnLineageOverlay } from './ColumnLineageOverlay';
 import { ShareAppDialog } from './ShareAppDialog';
@@ -1078,39 +1079,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               <span className="text-blue-500">↗</span>
             </button>
           )}
-          {/* dbt Asset Notice + authoring actions */}
-          {isDbtComponentType(sourceComponent?.component_type) && (
-            <div className="text-xs bg-blue-50 border border-blue-200 rounded-md p-3 space-y-3">
-              <div className="flex items-start space-x-2">
-                <div className="flex-shrink-0 mt-0.5">
-                  <svg className="w-4 h-4 text-blue-600" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
-                  </svg>
-                </div>
-                <div>
-                  <strong className="text-blue-900">dbt Asset Customization</strong>
-                  <p className="mt-1 text-blue-800">
-                    Customizing this dbt asset will create a new dbt component with <code className="bg-blue-100 px-1 rounded">select</code> for this model and exclude it from the original component.
-                    Changes will be applied via <code className="bg-blue-100 px-1 rounded">translation</code>.
-                  </p>
-                </div>
-              </div>
-              {/* Author actions — scaffold a new model, commit the repo. */}
-              <div className="flex flex-wrap gap-2 pt-2 border-t border-blue-200">
-                <button
-                  onClick={() => setShowAddDbtModel(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-white border border-blue-300 text-blue-700 rounded hover:bg-blue-100"
-                >
-                  <FileCode className="w-3.5 h-3.5" /> New dbt model…
-                </button>
-                <button
-                  onClick={() => setShowGitCommit(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-white border border-blue-300 text-blue-700 rounded hover:bg-blue-100"
-                >
-                  <Save className="w-3.5 h-3.5" /> Commit & push…
-                </button>
-              </div>
-            </div>
+          {isDbtComponentType(sourceComponent?.component_type) && currentProject && (
+            <DbtOnMap projectId={currentProject.id} assetKey={node.data.asset_key || node.id} onOpenFile={onOpenFile} onNewModel={() => setShowAddDbtModel(true)} onCommit={() => setShowGitCommit(true)} />
           )}
 
           {/* Label (Read-only) */}
@@ -1152,43 +1122,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             </div>
           </div>
 
-
-          {/* dbt Model Source - Link to SQL file */}
-          {node.data.source && node.data.kinds?.includes('dbt') && isDbtComponentType(sourceComponent?.component_type) && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                dbt Model
-              </label>
-              <button
-                onClick={() => {
-                  if (!onOpenFile || !sourceComponent) return;
-                  // The source for dbt models is like "dbt_project/models/marts/customer_metrics.sql"
-                  // The project_path is like "/path/to/project/dbt_project"
-                  // We need to go up one level and append the source
-                  const dbtProjectPath = sourceComponent.attributes.project_path || sourceComponent.attributes.project;
-                  const modelPath = node.data.source;
-
-                  // Get the parent directory of dbt_project
-                  const pathParts = dbtProjectPath.split('/');
-                  pathParts.pop(); // Remove "dbt_project"
-                  const projectRoot = pathParts.join('/');
-
-                  // Construct full path: project_root + / + model_path
-                  const fullPath = `${projectRoot}/${modelPath}`;
-                  onOpenFile(fullPath);
-                }}
-                className="w-full px-3 py-2 text-sm bg-orange-50 border border-orange-200 rounded-md text-orange-700 font-mono hover:bg-orange-100 transition-colors text-left flex items-center justify-between group"
-              >
-                <span className="truncate">{node.data.source}</span>
-                <svg className="w-4 h-4 flex-shrink-0 ml-2 opacity-50 group-hover:opacity-100" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                </svg>
-              </button>
-              <p className="text-xs text-gray-500 mt-1">
-                Click to open dbt model in code editor
-              </p>
-            </div>
-          )}
 
           {/* Source Code (Read-only with link) - Only for Python assets, not dbt */}
           {node.data.source && !node.data.kinds?.includes('dbt') && (
@@ -2210,14 +2143,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             )}
           </div>
 
-          {/* Asset Info - only show for dbt assets */}
-          {sourceComponent?.component_type === 'dagster_dbt.DbtProjectComponent' && (
-            <div className="text-xs text-gray-500 bg-blue-50 border border-blue-200 rounded-md p-3">
-              <strong>About dbt assets:</strong> This asset is generated from a dbt model.
-              Most metadata comes from your dbt project. You can add custom descriptions,
-              groups, and owners here.
-            </div>
-          )}
         </div>
 
         {/* Save shows only once a field here has changed: a Save button sitting in the header all the time read as if

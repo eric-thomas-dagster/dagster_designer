@@ -58,6 +58,11 @@ def test_a_model_is_credited_to_the_dbt_project_its_sql_is_in():
     assert made(copy, "{{ project_root }}/shop_models") and made(copy, "/home/me/p/shop_models") and made(copy, {"project_dir": "{{ project_root }}/dbt/shop_models"})
     assert not made(copy, "{{ project_root }}/marketing_models") and not made(copy, None) and not made("", "shop_models")
     assert made("shop_models/models/orders.sql", "{{ project_root }}/shop_models") and not made("shop_models/models/orders.sql", "{{ project_root }}/models_of_ours")
+    # Two dbt projects in one repository: Dagster keeps one copy of it.
+    copy = "src/p/defs/.local_defs_state/DbtProjectComponent__https______github.com__acme__data.git__/project/dbt/shop/models/orders.sql"
+    repo = {"repo_url": "https://github.com/acme/data.git"}
+    assert made(copy, repo) and made(copy, {**repo, "repo_relative_path": "./dbt/shop"}) and not made(copy, {**repo, "repo_relative_path": "dbt/marketing"})
+    assert not made(copy, {"repo_url": "https://github.com/acme/other.git"}) and not made(copy, "{{ project_root }}/shop_models")
 
 
 def test_what_comes_before_and_after_dbt():
