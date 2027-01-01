@@ -748,8 +748,8 @@ export function PrimitivesManager({
         onValueChange={(value) => setActiveTab(value as PrimitiveCategory)}
         className="flex-1 flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between border-y border-gray-200 bg-white px-4">
-          <Tabs.List className="flex">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 border-y border-gray-200 bg-white px-4">
+          <Tabs.List className="flex flex-wrap">
           {([
             { value: 'job', label: simple ? 'Pipelines' : 'Jobs', Icon: Play },
             { value: 'schedule', label: 'Schedules', Icon: Clock },
@@ -763,7 +763,7 @@ export function PrimitivesManager({
               <Tabs.Trigger
                 key={value}
                 value={value}
-                className="flex items-center gap-2 px-4 py-3 text-sm text-gray-600 hover:text-gray-900 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-primary"
+                className="flex items-center gap-2 whitespace-nowrap px-4 py-3 text-sm text-gray-600 hover:text-gray-900 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-primary"
               >
                 <Icon className="w-4 h-4" />
                 <span>{label}</span>
@@ -774,7 +774,7 @@ export function PrimitivesManager({
             );
           })}
         </Tabs.List>
-          <div className="flex items-center gap-2 pr-3">
+          <div className="flex flex-wrap items-center gap-2 py-1.5 pr-3">
             {!timelineShown && getMergedPrimitives(shownTab).length > 12 && shownTab !== 'freshness_policy' && (
               <input type="search" aria-label={`Find a ${newWord}`} placeholder={`Find a ${newWord}`} value={asked} onChange={(e) => setAsked(e.target.value)} className="w-48 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary" />
             )}
