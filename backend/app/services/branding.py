@@ -6,6 +6,7 @@ be shared by several projects. `SOURCE` remembers where a copy came from, to say
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -208,6 +210,24 @@ def links_in_use(attributes: dict[str, Any]) -> dict[str, str]:
     return {p: link for p, link in (attributes.get("file_links") or {}).items() if p in used}
 
 
+def _same(old: bytes, new: bytes) -> bool:
+    """Whether two copies of a file are the same. Google numbers a deck's pictures differently each time it makes a PowerPoint file."""
+    if old == new:
+        return True
+    if not (old.startswith(b"PK") and new.startswith(b"PK")):
+        return False
+
+    def parts(data: bytes) -> list[str]:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            crc = {i.filename.rsplit("/", 1)[-1]: str(i.CRC) for i in z.infolist() if "/media/" in i.filename}
+            links = [re.sub(r"media/([^\"/]+)", lambda m: crc.get(m[1], m[1]), z.read(i).decode("utf-8", "replace")) for i in z.infolist() if i.filename.endswith(".rels")]
+            return sorted([str(i.CRC) for i in z.infolist() if not i.filename.endswith(".rels")] + ["".join(sorted(re.findall(r"<Relationship [^>]*>", t))) for t in links])
+    try:
+        return parts(old) == parts(new)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError):
+        return False
+
+
 def put_newest(attributes: dict[str, Any], folder: Path, got: dict[str, bytes | str]) -> tuple[dict[str, Any], list[str], list[dict[str, str]]]:
     """Writes what was fetched over the files it is for: (settings to change, the files that changed, what didn't work)."""
     change: dict[str, Any] = {}
@@ -230,7 +250,7 @@ def put_newest(attributes: dict[str, Any], folder: Path, got: dict[str, bytes | 
             except BrandingProblem as e:
                 data = str(e)
             else:
-                if new != name or not (folder / name).is_file() or (folder / name).read_bytes() != data:
+                if new != name or not (folder / name).is_file() or not _same((folder / name).read_bytes(), data):
                     (folder / new).write_bytes(data)
                     changed.append(new)
                     if new != name:

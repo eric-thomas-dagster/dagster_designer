@@ -480,7 +480,7 @@ async def bring_links(project_id: str, step: str, request: Wanted) -> dict[str, 
                     failed.append({"name": item["name"], "why": data})
                     continue
                 try:
-                    name = branding.checked_file(kind, item["name"], data)
+                    name = branding.checked_file(kind, re.sub(r"[/\\]+", "-", item["name"]), data)  # a title at Google can have a slash in it
                 except branding.BrandingProblem as e:
                     failed.append({"name": item["name"], "why": str(e)})
                     continue

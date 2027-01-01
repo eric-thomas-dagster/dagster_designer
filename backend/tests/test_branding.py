@@ -272,3 +272,22 @@ def test_links_go_with_their_files_and_name_the_notion_key(tmp_path, monkeypatch
     assert component.attributes["notion_oauth_dir"] == "~/a" and component.attributes["notion_state_key"] == "kept"
     asyncio.run(api._write("p", "branding", {}, ["logo_path"]))
     assert component.attributes == {"resource_key": "branding"}
+
+
+def _deck(pictures, shown):
+    import io
+    import zipfile
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in pictures.items():
+            z.writestr(f"ppt/media/{name}", data)
+        z.writestr("ppt/slides/_rels/slide1.xml.rels", f'<Relationships><Relationship Id="rId1" Target="../media/{shown}"/></Relationships>')
+    return out.getvalue()
+
+
+def test_a_deck_with_other_numbers_for_its_pictures_is_the_same_deck():
+    sea, hill = b"sea", b"hill"
+    first = _deck({"image1.png": sea, "image2.png": hill}, "image1.png")
+    assert branding._same(first, _deck({"image1.png": hill, "image2.png": sea}, "image2.png"))
+    assert not branding._same(first, _deck({"image1.png": sea, "image2.png": hill}, "image2.png"))  # the slide shows the other one
+    assert not branding._same(first, b"PK broken") and not branding._same(b"a", b"b")
