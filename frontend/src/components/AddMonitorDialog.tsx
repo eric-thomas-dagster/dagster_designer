@@ -301,9 +301,10 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
         dbt_relative_path: implementation === 'dbt_test' ? dbtProjectPath : undefined,
         dbt_model_unique_id: implementation === 'dbt_test' ? dbtModelUid : undefined,
       });
-      if (added.draft) {
-        notify.success('Saved as a draft. It runs on Dagster+ once its pull request is merged.');
-        window.dispatchEvent(new Event('designer:open-drafts'));
+      if (live) {
+        // The project on this computer is empty: reading it again would replace the live map with nothing.
+        notify.success(added.draft ? 'Saved as a draft. It runs on Dagster+ once its pull request is merged.' : `"${name}" is in your sandbox. Nothing live changed.`);
+        if (added.draft) window.dispatchEvent(new Event('designer:open-drafts'));
         onSaved?.();
         onOpenChange(false);
         reset();
@@ -489,7 +490,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                         pure friction. dbt test stays available (several
                         check kinds support both), just de-emphasized as a
                         secondary option instead of an equal-weight choice. */}
-                    {kindDef.implementations.includes('dbt_test') && (
+                    {!onPlus && kindDef.implementations.includes('dbt_test') && (
                       <button
                         type="button"
                         onClick={() => setImplementation('dbt_test')}

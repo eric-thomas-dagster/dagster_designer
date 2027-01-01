@@ -220,7 +220,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     ...(isCloud ? [] : [{ id: 'watch', label: 'Watch a Database…', handler: () => setShowWatch(true) }]),
     { id: 'generate', label: 'Generate with AI…', handler: () => setShowGenerate(true) },
     { id: 'new', label: 'New Monitor…', accelerator: 'CmdOrCtrl+Shift+N', handler: () => setShowAddMonitor(true) },
-    { id: 'publish-site', label: 'Publish Monitor Site…', handler: () => setShowPublishSite(true) },
+    ...(isCloud ? [] : [{ id: 'publish-site', label: 'Publish Monitor Site…', handler: () => setShowPublishSite(true) }]),
   ]);
 
   if (!currentProject) {
@@ -249,13 +249,13 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     <div className="h-full overflow-y-auto overflow-x-hidden bg-gray-50">
       <PageHeader title="Monitors" about="Every check on your data, in one place.">
           <RefreshButton onClick={refresh} busy={loading} />
-          <button
+          {!isCloud && <button
             onClick={() => setShowPublishSite(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
             title="Build and host a live monitoring site for these assets"
           >
             <Globe className="w-4 h-4" /> Publish site
-          </button>
+          </button>}
           <button
             onClick={() => setShowGenerate(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white rounded-md bg-gradient-to-br from-indigo-500 to-violet-500 hover:from-indigo-600 hover:to-violet-600"

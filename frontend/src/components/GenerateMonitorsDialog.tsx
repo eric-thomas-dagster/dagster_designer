@@ -143,7 +143,8 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
         fail++;
       }
     }
-    if (ok > drafts) {
+    // With Dagster+ open the project on this computer is empty: reading it again would replace the live map with nothing.
+    if (ok > 0 && !currentProject?.is_dagster_plus) {
       // Each addMonitor call above only writes a defs.yaml -- it doesn't
       // update the project's stored graph, so the Monitors page's own
       // Refresh would just re-read the same stale list. Every other
@@ -174,7 +175,7 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
     }
     setCreating(false);
     if (drafts > 0) { notify.success(`Saved ${drafts} check${drafts === 1 ? '' : 's'} as one draft. ${drafts === 1 ? 'It runs' : 'They run'} on Dagster+ once the pull request is merged.`); window.dispatchEvent(new Event('designer:open-drafts')); }
-    else if (ok > 0) notify.success(`Created ${ok} monitor${ok === 1 ? '' : 's'}`);
+    else if (ok > 0) notify.success(`Created ${ok} monitor${ok === 1 ? '' : 's'}${currentProject?.is_dagster_plus ? ' in your sandbox. Nothing live changed.' : ''}`);
     if (fail > 0) notify.error(`${fail} proposal${fail === 1 ? '' : 's'} could not be added${drafts ? ' to a live project' : ''}.`);
     if (ok > 0) {
       onGenerated?.();

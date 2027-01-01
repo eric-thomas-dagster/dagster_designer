@@ -17,6 +17,7 @@ import { commonFirst, findComponents, groupOf, groupsOf, isCommon, cardText, pla
 import { CardIcon, GroupIcon, type PickableCard } from './ComponentCards';
 import { sayNotAdded, installViaCli } from '../lib/installViaCli';
 import { findTemplates } from '../lib/templates';
+import { addLive } from '../lib/addLive';
 import { useLibraryVersion } from '../lib/libraryVersion';
 import { LibraryVersionBadge, LibraryVersionBar } from './LibraryVersionBar';
 
@@ -55,6 +56,7 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   const [installingId, setInstallingId] = useState<string | null>(null);
   const { data, isLoading } = useComponentRegistry();
   const { currentProject, loadProject } = useProjectStore();
+  const onPlus = !!currentProject?.is_dagster_plus;
   const queryClient = useQueryClient();
 
   // Fetch installed community components
@@ -212,7 +214,7 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   // Where results are saved, and tools for agents, are only on Connections in the advanced view. Library always has them.
   const { simple, advanced } = useSimpleMode();
   const placeOf = (c: Entry) => (setUpOn(c) === 'connections' && !advanced && c.category !== 'resource' ? 'library' : setUpOn(c));
-  const templatesHere = !dropped && !(currentProject as any)?.is_dagster_plus;
+  const templatesHere = !dropped && !onPlus;
   const elsewhere = dropped ? [] : ([['Connections', 'connections', 'resources'], ['Schedules & triggers', 'triggers', 'primitives'], ['Library', 'library', 'library']] as const)
     .map(([title, place, tab]) => ({ title: title as string, tab: tab as string, count: matches.filter((c) => placeOf(c) === place).length }))
     .concat(templatesHere && searching ? [{ title: 'Templates', tab: 'templates', count: findTemplates(searchQuery, null).length }] : []).filter((e) => e.count > 0);
@@ -227,7 +229,8 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
   const few = inGroup.filter(isCommon);
   const listed = all || !few.length ? inGroup : few;
 
-  const pick = (entry: Entry) => (entry.id === 'agentic_pipeline' ? setShowAgentBuilder(true) : entry.type ? onComponentClick(entry.type) : installMutation.mutate(entry.id));
+  const buildAgent = () => (onPlus ? addLive('agentic_pipeline') : setShowAgentBuilder(true));
+  const pick = (entry: Entry) => (entry.id === 'agentic_pipeline' ? buildAgent() : entry.type ? onComponentClick(entry.type) : onPlus ? addLive(entry.id) : installMutation.mutate(entry.id));
   // The map has kept where it was let go by now, so picking it puts it there.
   const { carried, start, wasCarried } = useCarry<Entry>(pick);
   const card = (entry: Entry) => (
@@ -295,7 +298,7 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
               <ArrowLeft className="h-4 w-4 text-gray-500" aria-label="Back to all kinds" />{group}<span className="ml-auto text-xs font-normal text-gray-500">{inGroup.length.toLocaleString()}</span>
             </button>
             {group === 'AI and agents' && (
-              <button type="button" onClick={() => setShowAgentBuilder(true)} className="flex w-full items-start gap-2.5 rounded-lg border border-violet-300 bg-violet-50 p-2 text-left hover:border-violet-500">
+              <button type="button" onClick={buildAgent} className="flex w-full items-start gap-2.5 rounded-lg border border-violet-300 bg-violet-50 p-2 text-left hover:border-violet-500">
                 <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center"><Sparkles className="h-4 w-4 text-violet-600" aria-hidden /></span>
                 <span><span className="block text-sm font-medium text-gray-900">Build an agent</span><span className="block text-xs text-gray-600">Draw it, or say what it should do</span></span>
               </button>
@@ -318,10 +321,10 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
               )}
               {row(BRING_IN, <ChevronRight className="h-4 w-4 text-gray-400" aria-hidden />, () => requestAddData(''))}
               {groups.map((g) => <div key={g.title}>{row(g.title, <><span className="text-xs text-gray-500">{g.count.toLocaleString()}</span><ChevronRight className="h-4 w-4 text-gray-400" aria-hidden /></>, () => { setGroup(g.title); setShown(PAGE); setAll(false); })}</div>)}
-              <button type="button" onClick={() => setShowCreateAssetDialog(true)} className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-gray-100">
+              {!onPlus && <button type="button" onClick={() => setShowCreateAssetDialog(true)} className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left hover:bg-gray-100">
                 <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-blue-50 text-blue-600"><FileCode className="h-4 w-4" aria-hidden /></span>
                 <span className="text-sm font-medium text-gray-800">{simple ? 'Your own Python code' : 'Python asset'}</span>
-              </button>
+              </button>}
             </section>
           </>
         )}

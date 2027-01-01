@@ -98,6 +98,7 @@ import { isWatchedTable } from '@/lib/watchDatabase';
 import { IS_MAC } from '@/lib/platform';
 import { keyParts } from '@/lib/shortcuts';
 import { takePendingAddData } from './WelcomeScreen';
+import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { Term, Plain } from './Term';
 
 // Node for the "collapse to groups" mode. Fixed width (so edges hit
@@ -445,6 +446,8 @@ interface GraphEditorProps {
    *  dialog after the CLI install completes. Wire the same way ComponentPalette
    *  passes the component_type up so App can open the config modal. */
   onAddDataSource?: (componentType: string, prefill?: IngestionPrefill) => void;
+  /** The same with Dagster+ open, where it becomes a draft. */
+  onAddCloudDataSource?: (payload: ConfigureAuthoringPayload) => void;
   /** Notifies parent when the user toggles between graph / catalog view.
    *  App uses this to hide the Project Components sidebar when the
    *  catalog is showing (no per-asset editing surface for a table). */
@@ -478,7 +481,7 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
 
 interface PartRun { tags?: Record<string, string>; openResult?: boolean; before?: 'all' | 'missing' }
 
-function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, viewMode, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
+function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onAddCloudDataSource, viewMode, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
   const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
   const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
@@ -2332,6 +2335,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const isMaterializing = useAnyRunning(currentProject?.id, selectedKeys);
   const handleMaterializeSelected = async () => {
     if (!currentProject || selectedAssets.length === 0) return;
+    if (readOnlyMode) {
+      if (selectedKeys.length > 1) notify.info('On Dagster+, run one step at a time.');
+      else await handleRunToHere(selectedKeys[0]);
+      return;
+    }
 
     try {
       // Get asset keys for selected assets
@@ -3367,10 +3375,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               "Include orphaned externals" checkbox above. */}
           <button
             onClick={() => setAddDataOpen(true)}
-            disabled={readOnlyMode}
             tabIndex={inGraph ? 0 : -1}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary ${inGraph ? '' : 'invisible pointer-events-none'}`}
-            title={readOnlyMode ? 'Not available on Dagster+ (read-only)' : 'Connect a database, warehouse, SaaS app, file, or API'}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent ${inGraph ? '' : 'invisible pointer-events-none'}`}
+            title={readOnlyMode ? 'Starts a draft. Nothing live changes until you send it.' : 'Connect a database, warehouse, SaaS app, file, or API'}
           >
             <Plus className="w-4 h-4" />
             <span>Add data</span>
@@ -3911,6 +3918,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         onSourcePicked={(componentType, prefill) => {
           onAddDataSource?.(componentType, prefill);
         }}
+        onCloudSourcePicked={onAddCloudDataSource}
       />
 
       {/* Auto coverage modal -- opened from the per-row shortcut in

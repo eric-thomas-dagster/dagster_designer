@@ -119,8 +119,8 @@ export function IngestionDetailPage({
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               onClick={onRun}
-              disabled={!target.configured || target.readOnly || running}
-              title={target.readOnly ? 'Read-only -- no local component to run' : undefined}
+              disabled={!target.configured || !!target.cantRun || running}
+              title={target.cantRun}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded disabled:opacity-40"
             >
               {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}

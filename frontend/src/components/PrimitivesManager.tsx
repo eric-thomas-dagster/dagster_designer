@@ -862,7 +862,7 @@ export function PrimitivesManager({
 
         <Tabs.Content value="freshness_policy" className="flex-1 overflow-y-auto">
           {lateRules.length > 0
-            ? <LateData rules={lateRules} onChange={onChangeRule} onRemove={(r) => void removeRule(r)} onOpen={(key, location) => {
+            ? <LateData rules={lateRules} onChange={isCloudProject ? undefined : onChangeRule} onRemove={isCloudProject ? undefined : (r) => void removeRule(r)} onOpen={(key, location) => {
                 const node = currentProject.graph.nodes.find((n) => n.data?.asset_key === key && (!location || (n.data as any)?.code_location === location));
                 if (node) onOpenAsset?.(node.id, 'freshness_policy');
               }} />

@@ -17,6 +17,7 @@ import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { PartitionBackfill } from './PartitionBackfill';
 import type { ComponentInstance, GraphNode } from '@/types';
 import { describeWhen, whenOf } from '@/lib/quickSchedule';
+import { runLive } from '@/lib/liveRun';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 
@@ -31,7 +32,7 @@ interface IngestionsPanelProps {
   onEditComponent: (component: ComponentInstance) => void;
   /** AI Assistant insight chips reference asset keys -- lets a click jump
    * to that asset in the graph instead of doing nothing. */
-  onOpenAsset?: (assetKey: string) => void;
+  onOpenAsset?: (assetKey: string, tab?: 'partitions') => void;
   /** Opens a run in the Runs tab's own detail view (RunDetailPage) --
    *  lets the "Recent runs" drawer list be more than a dead end now that
    *  local materializes/backfills carry a real run_id. */
@@ -417,6 +418,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       });
     }
 
+    const filledElsewhere = new Set(currentProject.graph.nodes.filter((n) => (n.data as any)?.is_materializable === false).map((n) => (n.data as any).asset_key));
     return candidates.map(({ component: c, assetKey, readOnly, manuallyTagged, codeLocation }) => {
       const kind = classifyType(c.component_type, c.label || c.id);
       const configured = readOnly ? true : isConfigured(c.attributes || {});
@@ -436,6 +438,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
         kind,
         configured,
         readOnly,
+        cantRun: !readOnly ? undefined : !isCloud ? 'There is nothing to run on this computer' : filledElsewhere.has(assetKey) ? 'Filled outside Dagster, so there is nothing to run' : undefined,
         manuallyTagged,
         codeLocation,
         columnCount: schema?.columns?.length ?? null,
@@ -729,6 +732,13 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
 
   const handleRun = async (assetKey: string, componentId: string) => {
     if (!currentProject) return;
+    if (isCloud) {
+      const node = currentProject.graph.nodes.find((n) => (n.data as any)?.asset_key === assetKey);
+      setRunningId(componentId);
+      await runLive(currentProject as any, { ...node?.data, asset_key: assetKey }, { pickPart: () => onOpenAsset?.(assetKey, 'partitions'), done: () => void loadEvents() });
+      setRunningId(null);
+      return;
+    }
     // Flip to "Running…" immediately on click rather than after the
     // partition check below resolves -- that round-trip (plus the
     // subsequent materialize call, which can legitimately take 30-70s+ for
@@ -872,7 +882,8 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           ]}
           fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'ingestions') as any}
           ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'ingestions', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
-          onOpenRef={onOpenAsset}
+          onOpenRef={(key) => onOpenAsset?.(key)}
+          takesAsks={isCloud}
           refIcon={Layers}
         />
       )}
@@ -1154,7 +1165,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                   </tr>
                 )}
                 {group.rows.map((row) => {
-                  const { component, assetKey, kind, configured, readOnly, manuallyTagged, materializes, lastRun, partition, schedules, sensors } = row;
+                  const { component, assetKey, kind, configured, readOnly, manuallyTagged, materializes, lastRun, partition, schedules, sensors, cantRun } = row;
                   const KindIcon = KIND_META[kind].icon;
                   const isSelected = selectedIds.has(component.id);
                   return (
@@ -1176,7 +1187,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                           onChange={() => toggleSelect(component.id)}
                           disabled={!configured || readOnly}
                           className="w-3.5 h-3.5"
-                          title={readOnly ? 'Read-only -- no local component to run' : configured ? 'Select for bulk actions' : 'Configure first'}
+                          title={isCloud ? 'Run these one at a time' : readOnly ? 'There is nothing to run on this computer' : configured ? 'Select for bulk actions' : 'Configure first'}
                         />
                       </td>
                       <td className="px-4 py-2.5">
@@ -1279,9 +1290,9 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                         <div className="inline-flex items-center gap-1">
                           <button
                             onClick={() => handleRun(assetKey, component.id)}
-                            disabled={!configured || readOnly || runningId === component.id}
+                            disabled={!configured || !!cantRun || runningId === component.id}
                             className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed"
-                            title={readOnly ? 'Read-only -- no local component to run' : configured ? 'Run it now' : 'Configure required fields first'}
+                            title={cantRun ?? (configured ? 'Run it now' : 'Configure required fields first')}
                           >
                             <Play className="w-3 h-3" />
                             {runningId === component.id ? 'Running…' : 'Run'}

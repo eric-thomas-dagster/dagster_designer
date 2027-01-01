@@ -81,6 +81,8 @@ interface AddComponentModalProps {
    *  Populated by context-aware entry points ("Add schedule" on the
    *  Schedules tab passes ['schedule']). */
   initialProducesFilter?: Produces[];
+  /** The library component that was picked already, by id: only where it goes is asked. */
+  picked?: string;
 }
 
 interface UnifiedTypeRow {
@@ -145,6 +147,7 @@ export function AddComponentModal({
   projectId,
   onConfigure,
   initialProducesFilter,
+  picked,
 }: AddComponentModalProps) {
   const [deployments, setDeployments] = useState<AuthoredDeployment[]>([]);
   const [loadingDeployments, setLoadingDeployments] = useState(false);
@@ -321,6 +324,7 @@ export function AddComponentModal({
     return keyword ? all.sort((a, b) => named(a) - named(b)) : all;
   }, [types, producesFilter]);
 
+  const pickedCard = picked ? cards.find((c) => c.type.communityId === picked) : undefined;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const pick = async ({ id, name, type: selectedType }: (typeof cards)[number]) => {
@@ -450,7 +454,7 @@ export function AddComponentModal({
           </div>
           <div className="px-5 py-4 space-y-4 overflow-auto">
             <Dialog.Description className="text-xs text-gray-500">
-              Pick where it goes and what to add. You fill in its settings next.
+              {picked ? 'Pick where it goes. You fill in its settings next.' : 'Pick where it goes and what to add. You fill in its settings next.'}
             </Dialog.Description>
 
             {/* Orientation banner. Collapsible so a returning user gets it
@@ -584,6 +588,16 @@ export function AddComponentModal({
                 <p className="flex h-64 items-center justify-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Getting the list…</p>
               ) : !types.length ? (
                 !typesError && <p className="py-8 text-center text-sm text-gray-500">{location ? 'Nothing can be added here.' : 'Pick where it goes first.'}</p>
+              ) : picked ? (
+                pickedCard ? (
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-gray-200 px-3 py-2">
+                    <span className="text-sm font-medium text-gray-900">{pickedCard.name}</span>
+                    <button type="button" disabled={!!busyId} onClick={() => void pick(pickedCard)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-accent disabled:opacity-50">
+                      {busyId && <Loader2 className="h-4 w-4 animate-spin" />} Fill in its settings
+                    </button>
+                  </div>
+                ) : <p className="py-4 text-sm text-gray-600">This can't be added there. Pick another place.</p>
               ) : (
                 <ComponentCards all={cards} busyId={busyId} onPick={(c) => void pick(c)}
                   only={producesFilter.size ? Array.from(producesFilter).map((k) => KINDS[k]).join(', ') : null} onClearOnly={() => setProducesFilter(new Set())} />

@@ -2,6 +2,7 @@ import { LiveAgent } from './lib/liveAgent';
 import { startDagster } from './lib/dagsterUp';
 import { StillRunningNotice } from './components/StillRunning';
 import { expectsTask } from './lib/agentLink';
+import { ADD_LIVE } from './lib/addLive';
 import { focusOnMap } from './lib/mapFocus';
 import { SearchBox } from './components/SearchBox';
 import { IS_MAC } from './lib/platform';
@@ -630,6 +631,12 @@ function App() {
   const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string; assetKey?: string } | null>(null);
   const [addComponentOpen, setAddComponentOpen] = useState(false);
   const [addComponentProducesFilter, setAddComponentProducesFilter] = useState<any[] | undefined>(undefined);
+  const [addComponentPicked, setAddComponentPicked] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const add = (e: Event) => { setAddComponentProducesFilter(undefined); setAddComponentPicked((e as CustomEvent<string>).detail); setAddComponentOpen(true); };
+    window.addEventListener(ADD_LIVE, add);
+    return () => window.removeEventListener(ADD_LIVE, add);
+  }, []);
   const [draftsPanelOpen, setDraftsPanelOpen] = useState(false);
   useEffect(() => {
     const show = () => { refreshDrafts(); setDraftsPanelOpen(true); };
@@ -856,7 +863,8 @@ function App() {
       if (id === 'app:search') { setSearching(true); return; }
       if (id === 'ai:focus') {
         // The AI bar lives on the Assets canvas: get there first, then let it mount before focusing.
-        setActiveMainTab('assets');
+        // It makes things on this computer. With Dagster+ open, questions go to the assistant on Ingestions, which can look things up there.
+        setActiveMainTab((currentProject as any)?.is_dagster_plus ? 'ingestions' : 'assets');
         setTimeout(() => window.dispatchEvent(new Event('designer:focus-ai')), 80);
         return;
       }
@@ -2159,6 +2167,7 @@ function App() {
               <GraphEditor
                 onNodeSelect={setSelectedNodeId}
                 onAddDataSource={setIngestionWizardType}
+                onAddCloudDataSource={setDraftAuthoring}
                 viewMode={assetsViewMode}
                 onViewModeChange={setAssetsViewMode}
                 onOpenAssetDetail={(id, tab) => { setDetailInitialTab(tab); setDetailNodeId(id); }}
@@ -2199,7 +2208,7 @@ function App() {
               onAddDataSource={setIngestionWizardType}
               onAddCloudDataSource={setDraftAuthoring}
               onEditComponent={setEditingComponent}
-              onOpenAsset={(assetKey) => { setActiveMainTab('assets'); setDetailNodeId(assetKey); }}
+              onOpenAsset={(assetKey, tab) => { setActiveMainTab('assets'); setDetailInitialTab(tab); setDetailNodeId(assetKey); }}
               onOpenRun={handleOpenRun}
               onNewPrimitiveForAsset={(category, assetKey) => openNewPrimitive(category, assetKey)}
             />
@@ -2939,10 +2948,11 @@ function App() {
         <>
           <AddComponentModal
             open={addComponentOpen}
-            onOpenChange={setAddComponentOpen}
+            onOpenChange={(o) => { setAddComponentOpen(o); if (!o) setAddComponentPicked(undefined); }}
             projectId={currentProject.id}
             onConfigure={setDraftAuthoring}
             initialProducesFilter={addComponentProducesFilter}
+            picked={addComponentPicked}
           />
           {draftAuthoring && (
             <LiveAgent.Provider value={draftAuthoring.isAgent ? draftAuthoring.location : null}>
