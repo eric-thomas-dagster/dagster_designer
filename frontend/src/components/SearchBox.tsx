@@ -11,7 +11,7 @@ import { openMonitor, openRun } from '@/lib/runLink';
 import { runName, scheduleName } from '@/lib/runName';
 import { navDescription } from '@/lib/simpleMode';
 import { UPKEEP } from '@/lib/today';
-import { assetsApi, primitivesApi, projectsApi, runsApi } from '@/services/api';
+import { agentsApi, assetsApi, primitivesApi, projectsApi, runsApi } from '@/services/api';
 
 const ICONS: Record<FoundKind, LucideIcon> = { page: CornerDownLeft, agent: Bot, data: Table2, schedule: CalendarClock, check: ShieldCheck, run: Play, project: FolderOpen, do: Settings };
 
@@ -33,6 +33,7 @@ export function SearchBox({ onClose, pages, go, onMap, act }: {
   const runs = useQuery({ queryKey: ['home-runs', id], queryFn: () => runsApi.query(id, { limit: 100 }), ...on });
   const checks = useQuery({ queryKey: ['home-checks', id], queryFn: () => projectsApi.listMonitors(id), ...on });
   const columns = useQuery({ queryKey: ['known-schemas', id], queryFn: () => assetsApi.knownSchemas(id), ...on });
+  const deployed = useQuery({ queryKey: ['deployed-agents', id], queryFn: () => agentsApi.deployed(id), ...on, enabled: !!project?.is_dagster_plus });
   const parts = useQuery({ queryKey: ['home-schedules', id], queryFn: () => primitivesApi.listAll(id), ...on });
 
   const all = useMemo<Findable[]>(() => {
@@ -42,6 +43,8 @@ export function SearchBox({ onClose, pages, go, onMap, act }: {
       ...pages.map((p): Findable => ({ id: `page:${p.value}`, kind: 'page', name: p.label, about: navDescription(p.value) ?? undefined, go: () => go(p.value) })),
       ...(project?.components ?? []).filter((c) => isAgentFlow(c.component_type)).map((c): Findable => ({
         id: `agent:${c.id}`, kind: 'agent', name: readable(String(c.attributes?.asset_name_prefix || c.label || c.id)), about: c.attributes?.description, go: () => openAgent(c.id) })),
+      ...(deployed.data?.agents ?? []).map((a): Findable => ({
+        id: `agent:${a.code_location}::${a.name}`, kind: 'agent', name: readable(a.name), about: `in ${a.code_location}`, go: () => openAgent(`${a.code_location}::${a.name}`) })),
       ...(project?.graph?.nodes ?? []).map((n): Findable => ({
         id: `data:${n.id}`, kind: 'data', name: String(n.data?.asset_key || n.data?.label || n.id), about: n.data?.description,
         also: columns.data?.[String(n.data?.asset_key || n.id)]?.columns ?? (n.data?.io_output_columns ?? []).map((c) => c.name), go: () => onMap([String(n.data?.asset_key || n.id)]) })),
@@ -55,7 +58,7 @@ export function SearchBox({ onClose, pages, go, onMap, act }: {
       { id: 'do:keys', kind: 'do', name: 'Keyboard shortcuts', go: () => act('help:shortcuts') },
       ...(projects ?? []).filter((p) => p.id !== id).map((p): Findable => ({ id: `project:${p.id}`, kind: 'project', name: p.name, go: () => void load(p.id) })),
     ];
-  }, [pages, project, projects, runs.data, checks.data, parts.data, columns.data, go, onMap, act, load, id]);
+  }, [pages, project, projects, deployed.data, runs.data, checks.data, parts.data, columns.data, go, onMap, act, load, id]);
 
   const words = typed.trim();
   const groups = useMemo(() => (words ? grouped(find(all, words)) : grouped(all.filter((f) => f.kind === 'agent').slice(0, 4).concat(all.filter((f) => f.kind === 'page').slice(0, 6)))), [all, words]);
