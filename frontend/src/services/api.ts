@@ -206,6 +206,8 @@ export function dagsterPlusOrgBaseUrl(project: { dagster_plus_org?: string | nul
 /** Late when older than `hours`, or not updated `by` a time of day. */
 export interface LateRule { hours?: number | null; by?: string | null; weekdays?: boolean; timezone?: string }
 
+export type LiveStatus = { stale_status?: string; freshness_status?: string; last_run_status?: string; check_results?: Record<string, { last_status: string; last_run_at: string | null }> };
+
 export const projectsApi = {
   list: async () => {
     // Use /projects/summary for faster list loading (only loads minimal metadata)
@@ -248,8 +250,8 @@ export const projectsApi = {
     (await api.get(`/projects/${id}/ensure-dependencies`)).data,
 
   /** Stale / freshness / last-run status per asset key (local projects), fetched separately from the project. */
-  getLiveStatus: async (id: string): Promise<Record<string, Record<string, string>>> => {
-    const response = await api.get<{ statuses: Record<string, Record<string, string>> }>(`/projects/${id}/asset-live-status`);
+  getLiveStatus: async (id: string): Promise<Record<string, LiveStatus>> => {
+    const response = await api.get<{ statuses: Record<string, LiveStatus> }>(`/projects/${id}/asset-live-status`);
     return response.data.statuses || {};
   },
 

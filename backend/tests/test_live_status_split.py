@@ -64,3 +64,21 @@ def test_get_project_without_live_skips_live_lookups(monkeypatch):
     except Exception:
         pass  # the stand-in project isn't a full model; only the skipped lookups matter here
     assert called == []
+
+
+def test_live_status_has_how_checks_went_since_the_project_was_read(monkeypatch, tmp_path):
+    """A check that failed in a scheduled run stayed green on the map."""
+    from app.services import local_check_results as L
+    proj = _project()
+    proj.graph.nodes[0].data["checks"] = [{"name": "no_doubles", "last_status": "pass", "last_run_at": "2027-01-01T08:00:00Z"}, {"name": "never_ran"}]
+    monkeypatch.setattr(P.project_service, "get_project", lambda pid: proj)
+    monkeypatch.setattr(P.project_service, "_get_project_dir", lambda p: tmp_path)
+
+    async def nothing(p):
+        pass
+
+    monkeypatch.setattr(P, "_merge_local_asset_status", nothing)
+    monkeypatch.setattr(P, "_merge_local_last_run_status", nothing)
+    monkeypatch.setattr(L, "read_latest_check_results", lambda d: {("a", "no_doubles"): {"status": "fail", "last_run_at": "2027-01-01T09:00:00Z"}})
+    assert TestClient(app).get("/api/v1/projects/p/asset-live-status").json()["statuses"] == {
+        "a": {"check_results": {"no_doubles": {"last_status": "fail", "last_run_at": "2027-01-01T09:00:00Z"}}}}

@@ -73,6 +73,7 @@ const _EPHEMERAL = ['last_run_status', 'stale_status', 'freshness_status', 'lens
 function stableNodeData(n: GraphNode): string {
   const d: Record<string, unknown> = { ...(n.data || {}) };
   for (const f of _EPHEMERAL) delete d[f];
+  if (Array.isArray(d.checks)) d.checks = d.checks.map(({ last_status: _s, last_run_at: _a, ...c }) => c); // how it went isn't part of the code
   return JSON.stringify(d);
 }
 /** The same steps with the same settings. Where they stand, and the lines between them, aren't part of the code. */
@@ -325,9 +326,11 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         const st = statuses[(n.data as any)?.asset_key] ?? statuses[n.id];
         if (!st) return n;
         const data = n.data as any;
-        if (LIVE_STATUS_FIELDS.every((k) => st[k] === undefined || data[k] === st[k])) return n;
+        const { check_results: went = {}, ...now } = st;
+        const newer = ((data.checks ?? []) as any[]).some((c) => went[c.name] && (went[c.name].last_status !== c.last_status || went[c.name].last_run_at !== c.last_run_at));
+        if (!newer && LIVE_STATUS_FIELDS.every((k) => now[k] === undefined || data[k] === now[k])) return n;
         changed = true;
-        return { ...n, data: { ...n.data, ...st } };
+        return { ...n, data: { ...n.data, ...now, ...(newer ? { checks: data.checks.map((c: any) => ({ ...c, ...went[c.name] })) } : {}) } };
       });
       if (changed) set({ currentProject: { ...cur, graph: { ...cur.graph, nodes } } });
     } catch {

@@ -124,6 +124,15 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
   // Dagster uses a purple/blue color scheme for assets
   const hasOwners = data.owners && data.owners.length > 0;
   const hasChecks = data.checks && data.checks.length > 0;
+  // How the checks went is not how making it went: the box stays green for a table that was made, and this says the rest.
+  const went = ((data.checks || []) as Array<string | { name?: string; last_status?: string | null }>).filter((c) => typeof c !== 'string') as Array<{ name?: string; last_status?: string | null }>;
+  const failing = went.filter((c) => classifyStatus(c.last_status) === 'failure');
+  const warned = went.filter((c) => classifyStatus(c.last_status) === 'warning');
+  const look = failing.length ? failing : warned;
+  const checkNames = look.map((c) => stepTitle(c.name ?? '')).join(', ');
+  const checksSay = failing.length ? `${failing.length} of ${data.checks.length} ${data.checks.length === 1 ? 'check' : 'checks'} didn't pass: ${checkNames}`
+    : warned.length ? `${warned.length} of ${data.checks.length} ${data.checks.length === 1 ? 'check' : 'checks'} gave a warning: ${checkNames}`
+    : hasChecks ? `${data.checks.length} check${data.checks.length !== 1 ? 's' : ''} set up on this step` : '';
   const isSelected = selected;
 
   // The AI (or a person) can leave a setting open that it couldn't know, like which file: say so here, before a run fails on it.
@@ -193,6 +202,16 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
         >
           <X className="w-3 h-3 text-white" />
         </button>
+      )}
+
+      {/* Large enough to see when the map is zoomed out, where the badge below can't be read. */}
+      {look.length > 0 && !data.onDelete && (
+        <span
+          role="img" aria-label={checksSay} title={checksSay}
+          className={`absolute -top-2.5 -right-2.5 z-10 w-6 h-6 rounded-full border-2 border-white flex items-center justify-center text-white shadow ${failing.length ? 'bg-rose-600' : 'bg-amber-500'}`}
+        >
+          {failing.length ? <X className="w-4 h-4" strokeWidth={3} /> : <AlertTriangle className="w-3.5 h-3.5" />}
+        </span>
       )}
 
       {/* Input handles - top/bottom for pipeline builder, left for lineage */}
@@ -345,16 +364,19 @@ export const AssetNode = memo(({ data, selected, id }: NodeProps) => {
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                const firstCheck = data.checks[0];
+                const firstCheck = look[0] ?? data.checks[0]; // the one to look at, when there is one
                 const name = typeof firstCheck === 'string' ? firstCheck : firstCheck?.name;
                 if (name) data.onPrimitiveClick?.('asset_check', name, data.asset_key);
               }}
-              // Neutral: orange looked like "1 problem" when it only counts the checks that are set up.
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 border border-gray-300 cursor-pointer hover:bg-gray-200"
-              title={`${data.checks.length} check${data.checks.length !== 1 ? 's' : ''} set up on this step`}
+              // Neutral unless something is wrong: orange looked like "1 problem" when it only counted the checks that are set up.
+              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border cursor-pointer ${
+                failing.length ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                  : warned.length ? 'bg-amber-100 text-amber-800 border-amber-400 hover:bg-amber-200'
+                  : 'bg-gray-100 text-gray-600 border-gray-300 hover:bg-gray-200'}`}
+              title={checksSay}
             >
-              <CheckCircle className="w-2.5 h-2.5" />
-              <span>{data.checks.length}</span>
+              {failing.length ? <X className="w-2.5 h-2.5" strokeWidth={3} /> : warned.length ? <AlertTriangle className="w-2.5 h-2.5" /> : <CheckCircle className="w-2.5 h-2.5" />}
+              <span>{failing.length ? `${failing.length} of ${data.checks.length} didn't pass` : warned.length ? `${warned.length} of ${data.checks.length} warned` : data.checks.length}</span>
             </button>
           )}
 
