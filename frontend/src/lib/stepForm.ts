@@ -248,6 +248,9 @@ const WHERE: Array<[string, RegExp, { label: string; help?: string }]> = [
   ['mode', /create_if_not_exists/i, { label: 'When it is there already' }],
 ];
 
+/** Whether a field has words written for it here, better than any made from its name. */
+export const hasWords = (name: string) => name in WORDS;
+
 /** Names that say nothing by themselves ("By"). Their short description is the better label. */
 const VAGUE = /^(by|on|how|to|top|k|n)$/i;
 

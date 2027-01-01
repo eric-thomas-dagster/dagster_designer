@@ -7,9 +7,8 @@ import {
   DollarSign, Briefcase, Boxes, ArrowRight,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
-import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
-import { installViaCli } from '../lib/installViaCli';
+import { sayNotAdded, installViaCli } from '../lib/installViaCli';
 
 interface ManifestComponent {
   id: string;
@@ -90,7 +89,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
       onTargetPicked(data.component_type);
       onOpenChange(false);
     },
-    onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
+    onError: sayNotAdded,
     onSettled: () => setInstallingId(null),
   });
 
