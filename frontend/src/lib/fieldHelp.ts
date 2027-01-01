@@ -14,6 +14,8 @@ export function splitHelp(text: string | undefined): { start: string; rest: stri
 
 const OPTION_LABELS: Record<string, Record<string, string>> = {
   asset_shape: { single: 'One table', multi_asset: 'A separate table for each' },
+  action: { save_to_table: 'Save its messages to a table', start_runs: 'Start a job or agent for each message', send_rows: 'Send rows to it' },
+  service: { azure_queue: 'Azure Storage queue', sqs: 'Amazon SQS', rabbitmq: 'RabbitMQ' },
   backfill_policy: { single_run: 'All dates in one run', multi_run: 'One run per date' },
 };
 

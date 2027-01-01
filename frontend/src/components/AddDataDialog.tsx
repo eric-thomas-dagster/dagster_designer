@@ -13,7 +13,7 @@ import { notify } from './Notifications';
 import { API_BASE, designerLocApi, authoredApi, projectsApi, ingestionAssistantApi, SANDBOX_LOCATION_NAME } from '@/services/api';
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
-import { installViaCli, packagesPending, packagesReady } from '../lib/installViaCli';
+import { sayNotAdded, installViaCli, packagesPending, packagesReady } from '../lib/installViaCli';
 import { dropSuperseded } from '../lib/ingestionCatalog';
 
 interface ManifestComponent {
@@ -273,7 +273,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       onSourcePicked(data.component_type, prefill ?? undefined);
       onOpenChange(false);
     },
-    onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
+    onError: sayNotAdded,
     onSettled: (_data, _error, id) => setInstallingId((now) => (now === id ? null : now)),
   });
 

@@ -5,7 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Search, Package, Loader2, Download, Info } from 'lucide-react';
 import { notify } from './Notifications';
 import { API_BASE, projectsApi } from '@/services/api';
-import { installViaCli } from '../lib/installViaCli';
+import { sayNotAdded, installViaCli } from '../lib/installViaCli';
 import { useProjectStore } from '@/hooks/useProject';
 import { DBT_UPSTREAM_REASON, isDbtBackedType } from '@/lib/dbtUpstream';
 
@@ -109,7 +109,7 @@ export function CommunityTransformPicker({
       onInstalled(result);
       onOpenChange(false);
     },
-    onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
+    onError: sayNotAdded,
     onSettled: () => setInstallingId(null),
   });
 

@@ -44,8 +44,15 @@ function installPackages(projectId: string, url: string, init: RequestInit, name
   installing.set(projectId, both);
 }
 
+const NOT_ADDED = 'Not added: ';
+
+/** Says why a step wasn't added, unless the person already heard it or said no to the upgrade themselves. */
+export function sayNotAdded(e: Error) {
+  if (!e.message.startsWith(NOT_ADDED)) notify.error(`Could not add it: ${e.message}`);
+}
+
 function notAdded(message: string): Response {
-  return new Response(JSON.stringify({ detail: message }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+  return new Response(JSON.stringify({ detail: NOT_ADDED + message }), { status: 409, headers: { 'Content-Type': 'application/json' } });
 }
 
 export async function installViaCli(componentId: string, init: RequestInit, opts: InstallViaCliOptions = {}): Promise<Response> {
@@ -63,7 +70,7 @@ async function install(componentId: string, init: RequestInit, opts: InstallViaC
     const extra = await confirmUpgradeBeforeAdd(
       opts.versionStatus, componentId, opts.componentName || componentId, confirmDialog, (m) => notify.info(m),
     );
-    if (extra === null) return notAdded('Not added: this component needs a newer version of the component library.');
+    if (extra === null) return notAdded('this component needs a newer version of the component library.');
     if (Object.keys(extra).length) {
       let payload: Record<string, unknown> = {};
       try { payload = JSON.parse(String(init.body ?? '{}')); } catch { /* keep {} */ }

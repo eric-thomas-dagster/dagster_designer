@@ -38,7 +38,7 @@ describe('installViaCli', () => {
     const res = await installViaCli('x', init);
     expect(f).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(409);
-    expect((await res.json()).detail).toBe('pinned too old');
+    expect((await res.json()).detail).toBe('Not added: pinned too old');
   });
 
   it('leaves unrelated 409s alone', async () => {

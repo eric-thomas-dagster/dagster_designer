@@ -74,7 +74,7 @@ export const CONNECTION_HELP = 'Set it up once and reuse it, or fill in the logi
 /** What a connection is for, in steps that take more than one: the start of the setting's name says so. */
 const ROLES: Record<string, string> = {
   llm: 'AI connection', embedding: 'Embedding connection', rerank: 'Reranking connection', vector_store: 'Vector store connection',
-  graph: 'Graph database connection', bucket: 'File storage connection', source: 'Connection to read from', destination: 'Connection to write to',
+  graph: 'Graph database connection', bucket: 'Cloud storage connection', source: 'Connection to read from', destination: 'Connection to write to',
 };
 const DATABASE_KINDS = new Set([...DATABASES, 'MongoDBResource']);
 

@@ -9,13 +9,12 @@ import { CreatePythonAssetDialog } from './CreatePythonAssetDialog';
 import { AgentPipelineBuilder } from './AgentPipelineBuilder';
 import { useProjectStore } from '@/hooks/useProject';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { notify } from './Notifications';
 import { API_BASE } from '@/services/api';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { requestAddData } from './WelcomeScreen';
 import { commonFirst, findComponents, groupOf, groupsOf, isCommon, cardText, plainName, setUpOn } from '@/lib/componentGroups';
 import { CardIcon, GroupIcon, type PickableCard } from './ComponentCards';
-import { installViaCli } from '../lib/installViaCli';
+import { sayNotAdded, installViaCli } from '../lib/installViaCli';
 import { findTemplates } from '../lib/templates';
 import { useLibraryVersion } from '../lib/libraryVersion';
 import { LibraryVersionBadge, LibraryVersionBar } from './LibraryVersionBar';
@@ -145,7 +144,7 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
         void queryClient.invalidateQueries({ queryKey: ['library-version', currentProject.id] });
       }
     },
-    onError: (e: Error) => notify.error(`Install failed: ${e.message}`),
+    onError: sayNotAdded,
     onSettled: () => setInstallingId(null),
   });
 

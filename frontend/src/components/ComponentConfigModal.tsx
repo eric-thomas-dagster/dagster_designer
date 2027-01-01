@@ -50,7 +50,7 @@ import { isDltRestSchema, resourcesAreWizardEditable } from '@/lib/dltRestWizard
 import { isReplicationSchema } from '@/lib/replicationWizard';
 import { isSaasIngestionSchema } from '@/lib/ingestionWizard';
 import { GENERIC_FIELD_GROUPS, prettifyFieldName } from '@/lib/genericFields';
-import { arrangeFields, choicesFor, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, splitFieldShown, splitWords, stepTitle } from '@/lib/stepForm';
+import { arrangeFields, choicesFor, fieldWords, inputsFromMap, joinWords, sourceTakesOnlySql, splitFieldShown, splitWords, stepTitle, hasWords } from '@/lib/stepForm';
 import { addTitle, plainDescription, sourceWord } from '@/lib/componentGroups';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { dbg } from '@/lib/debug';
@@ -3000,7 +3000,7 @@ export function ComponentConfigModal({
                 // two fields both labeled bare "resource_key" with nothing
                 // to tell them apart, confirmed confusing live.
                 const isDestinationResourceKey = fieldName === 'resource_key' && fieldSchema.type !== 'object' && !isResourceComponentType;
-                const connection = isDestinationResourceKey || takesConnection(fieldName) ? connectionLabel(fieldSchema, connectionCatalog, fieldName) : undefined;
+                const connection = isDestinationResourceKey || (takesConnection(fieldName) && !(simple && hasWords(fieldName))) ? connectionLabel(fieldSchema, connectionCatalog, fieldName) : undefined;
                 const words = isUnifiedSource ? { label: 'Data source', help: "Where this step's data comes from." }
                   : isDestinationResourceKey ? { label: connection ?? (fieldSchema.label === 'Connection' ? 'Connection' : 'Destination resource'), help: connection ? CONNECTION_HELP : fieldSchema.description }
                     : connection ? { label: connection, help: connectionHelp(fieldSchema.description) }
