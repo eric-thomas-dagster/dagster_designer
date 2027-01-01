@@ -22,6 +22,7 @@
  * SqlTransformerComponent.
  */
 
+import { stepTitle } from './stepTitle';
 import { createdColumn, describeStep, isComplete, stepToOps, type RecipeStep } from './recipeSteps';
 
 export type PipelineEngine = 'pandas' | 'polars' | 'warehouse';
@@ -807,10 +808,20 @@ export function friendlyStringStep(column: string, code: string): string | null 
   return null;
 }
 
+/** An imported op names the tool it came from first: "12 Formula: flag the late ones". */
+const FROM_TOOL = /^(\d+ [^:]{1,40})(?::\s*(.+))?$/;
+
 /** A one-line label + detail for an existing op, for the recipe panel: in the words it was given (`label:`), if any. */
-export function describeOp(op: PipelineOp): { label: string; detail?: string; icon: OpIcon } {
+export function describeOp(op: PipelineOp): { label: string; detail?: string; icon: OpIcon; /** The other app's tool it came from. */ from?: string } {
   const said = describeWhatItDoes(op);
   const own = typeof op.label === 'string' ? op.label.trim() : '';
+  const tool = own.match(FROM_TOOL);
+  if (tool) {
+    const words = tool[2]?.trim() ?? '';
+    // A word or two ("stores") only makes sense next to the tool's name: then what it does says more. SQL says nothing by itself.
+    const good = words.split(/\s+/).length > 2 || (said.label === 'SQL' && words);
+    return { ...said, label: good ? words[0].toUpperCase() + words.slice(1) : said.label, detail: said.detail ?? (good ? said.label : undefined), from: tool[1] };
+  }
   return own ? { ...said, label: own, detail: said.detail ?? said.label } : said;
 }
 
@@ -842,6 +853,7 @@ function describeWhatItDoes(op: PipelineOp): { label: string; detail?: string; i
     case 'drop_nulls': return { label: 'Drop rows with blanks', detail: op.subset ? `in ${list(op.subset)}` : undefined, icon: 'wand' };
     case 'fill_null': return { label: 'Fill blanks', detail: `with ${JSON.stringify(op.value ?? 0)}`, icon: 'wand' };
     case 'cast': return { label: 'Change types', detail: op.mapping ? Object.entries(op.mapping).map(([k, v]) => `${k}: ${v}`).join(', ') : undefined, icon: 'cols' };
+    case 'surrogate_key': return { label: 'Number the rows', detail: op.column ? `in ${op.column}` : undefined, icon: 'rank' };
     case 'sql': return { label: 'SQL', detail: op.sql, icon: 'package' };
     case 'pivot': return { label: 'Pivot', detail: `${list(op.pivot_column)} → columns`, icon: 'arrows' };
     case 'unpivot': return { label: 'Unpivot', detail: list(op.value_columns), icon: 'arrows' };
@@ -850,7 +862,11 @@ function describeWhatItDoes(op: PipelineOp): { label: string; detail?: string; i
     case 'to_datetime': return { label: 'Parse dates', detail: `${op.column}${op.pattern ? ` (${op.pattern})` : ''}`, icon: 'calc' };
     case 'coalesce': return { label: `First non-blank → ${op.output_column}`, detail: list(op.columns), icon: 'calc' };
     case 'head_per_group': return { label: `Top ${op.n} per group`, detail: list(op.group_by), icon: 'play' };
-    case 'join': return { label: 'Join', detail: op.right?.ref ? `with step ${op.right.ref}` : typeof op.right === 'string' ? `with ${op.right}` : undefined, icon: 'arrows' };
+    case 'join': {
+      const other = op.right?.ref ? `“${stepTitle(op.right.ref)}”` : typeof op.right === 'string' ? op.right : '';
+      if (op.how === 'cross') return { label: `Pair with every row of ${other || 'the other table'}`, icon: 'arrows' };
+      return { label: other ? `Join with ${other}` : 'Join', detail: list(op.on_columns ?? op.on) ? `by ${list(op.on_columns ?? op.on)}` : undefined, icon: 'arrows' };
+    }
     case 'distinct': return { label: 'Drop duplicates', icon: 'wand' };
     case 'dedup': return { label: 'Drop duplicates', detail: op.subset ? `by ${list(op.subset)}` : undefined, icon: 'wand' };
     case 'top_n': return { label: `Top ${op.n}`, detail: `by ${list(op.sort_by)}`, icon: 'rank' };

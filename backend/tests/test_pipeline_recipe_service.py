@@ -186,3 +186,51 @@ def test_new_pipeline_assets_get_a_plain_description():
     assert "LazyFrame" not in new_polars_pipeline_attributes("clean", "sales_raw", ops)["description"]
     long = describe_recipe("t", [{"op": "with_columns", "python_expressions": {f"c{i}": "x"}} for i in range(5)] + [{"op": f"op_{i}"} for i in range(40)])
     assert len(long) <= 240 and long.endswith("...")
+
+
+IMPORTED = """# How each tool was moved: ../job_code/__init__.py
+type: dagster_community_components.PandasPipelineComponent
+attributes:
+  asset_name: totals
+  steps:
+    - id: stores  # 73 Text Input
+      source:
+        kind: inline
+        text: |
+          Store,City
+          A,Houston
+      operations:
+        - {op: with_columns, expressions: {Store: "TRIM(Store)"}, label: "73 Text Input"}
+    - id: nearest  # 67 Find Nearest
+      source: {kind: ref, ref: stores}
+      operations:
+        # Ties go to the first one.
+        - op: sql
+          sql: |
+            SELECT * FROM self
+            ORDER BY Store
+
+        - {op: drop, columns: [City]}
+    # the last one
+    - id: totals
+      source: {kind: ref, ref: nearest}
+  primary_step: totals
+"""
+
+
+def test_saving_one_step_leaves_the_rest_of_the_file_as_it_was_written():
+    import yaml
+    from app.services.pipeline_recipe_service import recipe_text, write_recipe
+    parsed = yaml.safe_load(IMPORTED)
+    ops = parsed["attributes"]["steps"][1]["operations"]
+    added = {"op": "with_columns", "expressions": {"N": "1"}}
+    text = recipe_text(IMPORTED, [*ops, added], 1)
+    assert yaml.safe_load(text) == write_recipe(parsed, [*ops, added], 1)
+    assert text == IMPORTED.replace("        - {op: drop, columns: [City]}\n", "        - {op: drop, columns: [City]}\n        - op: with_columns\n          expressions:\n            N: '1'\n")
+    assert recipe_text(IMPORTED, ops, 1) == IMPORTED
+    # other order, one less, none at all, and a step that had none
+    swapped = recipe_text(IMPORTED, ops[::-1], 1)
+    assert yaml.safe_load(swapped) == write_recipe(parsed, ops[::-1], 1) and "# Ties go to the first one." in swapped
+    for new, step in ((ops[:1], 1), ([], 1), ([added], 0), ([added], 2)):
+        assert yaml.safe_load(recipe_text(IMPORTED, new, step)) == write_recipe(parsed, new, step)
+    assert "# the last one" in recipe_text(IMPORTED, [], 1) and "73 Text Input" in recipe_text(IMPORTED, [], 1)

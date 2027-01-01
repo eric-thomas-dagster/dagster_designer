@@ -287,7 +287,9 @@ export function DataPreviewModal({
   // Saved steps of the pipeline being edited (existingPipeline). The data the editor works on is the upstream with
   // these applied by the library itself (backend preview); steps added now apply on top, in the browser.
   const [baseOps, setBaseOps] = useState<PipelineOp[]>(() => existingPipeline?.operations ?? []);
+  /** -1 is before the first op. */
   const [baseStepView, setBaseStepView] = useState<number | null>(null);
+  const [baseStepLoading, setBaseStepLoading] = useState(false);
   const [baseStepData, setBaseStepData] = useState<AssetDataPreview | null>(null);
   const [editingBaseOp, setEditingBaseOp] = useState<number | null>(null);
   const pipelineEngine: PipelineEngine = existingPipeline?.engine ?? 'polars';
@@ -333,14 +335,15 @@ export function DataPreviewModal({
   }, [baseOpsKey]);
   // Clicking a saved step shows the data as of that step (previewed by the library, like the steps themselves).
   React.useEffect(() => {
-    if (baseStepView === null || !existingPipeline) { setBaseStepData(null); return; }
+    if (baseStepView === null || !existingPipeline) { setBaseStepData(null); setBaseStepLoading(false); return; }
     let cancelled = false;
-    setBaseStepData(null);
+    setBaseStepLoading(true);  // what is on screen stays until the new rows are here
     assetsApi.previewPipelineOps(projectId, {
       componentId: existingPipeline.componentId, stepIndex: existingPipeline.stepIndex,
       engine: existingPipeline.engine, operations: baseOps.slice(0, baseStepView + 1), sampleLimit: 500,
     }).then((r) => { if (!cancelled) setBaseStepData(r); })
-      .catch((e) => { if (!cancelled) setBaseStepData({ success: false, error: e?.message || String(e) } as AssetDataPreview); });
+      .catch((e) => { if (!cancelled) setBaseStepData({ success: false, error: e?.message || String(e) } as AssetDataPreview); })
+      .finally(() => { if (!cancelled) setBaseStepLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseStepView]);
@@ -1812,7 +1815,7 @@ export function DataPreviewModal({
   };
 
   const displayData = baseStepView !== null
-    ? (baseStepData ?? { success: false, error: 'Loading this step…' } as AssetDataPreview)
+    ? (baseStepData ?? data ?? { success: false, error: 'Loading this step…' } as AssetDataPreview)
     : mode === 'transform' ? transformedData : data;
 
   // Column-profile-driven suggestions, recomputed live off whatever's
@@ -1822,6 +1825,8 @@ export function DataPreviewModal({
   // any other reason data changed shape.
   const columnSuggestions: TransformSuggestion[] = useMemo(() => {
     if (mode !== 'transform' || !displayData?.success || !displayData.data || !displayData.columns) return [];
+    // What is added goes at the end, so nothing is suggested for the data halfway.
+    if (baseStepView !== null && baseStepView < baseOps.length - 1) return [];
     const rows = displayData.data;
     const cols = displayData.columns;
     // Follow-ons: what usually comes next after a step already in the recipe.
@@ -2052,7 +2057,7 @@ export function DataPreviewModal({
       const d = describeOp(op);
       const editable = isEditableOp(op, pipelineEngine);
       return {
-        id: `saved-${i}`, icon: d.icon, label: d.label, detail: d.detail, saved: true, locked: !editable,
+        id: `saved-${i}`, icon: d.icon, label: d.label, detail: d.detail, from: d.from, saved: true, locked: !editable,
         onEdit: editable ? () => setEditingBaseOp(i) : undefined,
         onRemove: editable ? () => setBaseOps((arr) => arr.filter((_, j) => j !== i)) : undefined,
       };
@@ -2190,39 +2195,21 @@ export function DataPreviewModal({
               <TableIcon className="w-5 h-5 text-blue-600" />
               <div>
                 <Dialog.Title className="text-lg font-semibold text-gray-900">
-                  {existingPipeline ? `Edit steps: ${stepTitle(existingPipeline.componentId)}` : `${mode === 'view' ? 'The data' : 'Transform'}: ${stepTitle(assetName)}`}
+                  {existingPipeline ? `Edit steps: ${stepTitle(existingPipeline.steps.length > 1 ? existingPipeline.steps.find((st) => st.index === existingPipeline.stepIndex)?.id ?? existingPipeline.componentId : existingPipeline.componentId)}` : `${mode === 'view' ? 'The data' : 'Transform'}: ${stepTitle(assetName)}`}
                 </Dialog.Title>
                 {existingPipeline && (
                   <div className="text-sm text-gray-600 mt-0.5 flex items-center gap-2 flex-wrap">
-                    {existingPipeline.steps.length > 1 && (
-                      <label className="inline-flex items-center gap-1.5">
-                        <span>Step</span>
-                        <select
-                          aria-label="Step to edit"
-                          value={existingPipeline.stepIndex}
-                          onChange={async (e) => {
-                            const next = Number(e.target.value);
-                            const unsaved = recipeSteps.filter((st) => !st.saved).length;
-                            if (unsaved > 0 && !(await confirmDialog(`Switch steps? ${unsaved === 1 ? 'The change you added here isn\'t' : `The ${unsaved} changes you added here aren't`} saved yet.`, { title: 'Not saved yet', destructive: true, confirmLabel: 'Switch' }))) return;
-                            openRecipeEditor(existingPipeline.componentId, next);
-                          }}
-                          className="border border-gray-300 rounded px-1.5 py-0.5 text-sm bg-white"
-                        >
-                          {existingPipeline.steps.map((st) => (
-                            <option key={st.index} value={st.index} disabled={!st.editable} title={st.reason || undefined}>
-                              {st.index + 1}. {st.id}{st.editable || st.op_count ? ` (${st.op_count} op${st.op_count === 1 ? '' : 's'})` : ''}{st.editable ? '' : ' (can\'t be edited here)'}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                    <span>Starts from {existingPipeline.sourceLabel.startsWith('asset ') ? stepTitle(existingPipeline.sourceLabel.slice(6)) : existingPipeline.sourceLabel}</span>
+                    {existingPipeline.steps.length > 1 && <span>Step {existingPipeline.stepIndex + 1} of {existingPipeline.steps.length} in {stepTitle(existingPipeline.componentId)} ·</span>}
+                    <span>Starts from {/^(asset|step) /.test(existingPipeline.sourceLabel) ? `“${stepTitle(existingPipeline.sourceLabel.replace(/^(asset|step) /, ''))}”` : existingPipeline.sourceLabel}</span>
                   </div>
                 )}
                 {displayData && displayData.success && (
                   <div className="text-sm text-gray-500 mt-1">
                     {loading && <span role="status" className="mr-2 inline-flex items-center gap-1 text-xs"><Loader2 className="h-3 w-3 animate-spin" /> Checking for newer data…</span>}
                     {displayData.row_count?.toLocaleString()} rows × {displayData.column_count} columns
+                    {baseStepView !== null && (baseStepLoading
+                      ? <span role="status" className="ml-2 inline-flex items-center gap-1 text-xs"><Loader2 className="h-3 w-3 animate-spin" /> Getting the data at that point…</span>
+                      : <span className="ml-2 text-primary">{baseStepView < 0 ? 'before any change' : `after: ${recipeSteps[baseStepView]?.label ?? baseStepView + 1}`}</span>)}
                     {displayData.sample_limit && data?.row_count && data.row_count > displayData.sample_limit && (
                       <span className="ml-2 text-amber-600">
                         (showing first {displayData.sample_limit.toLocaleString()} rows)
@@ -4681,6 +4668,18 @@ export function DataPreviewModal({
             {mode === 'transform' && (
               <RecipePanel
                 steps={recipeSteps}
+                hasStart={!!existingPipeline && baseOps.length > 0}
+                onSave={existingPipeline && (recipeSteps.some((st) => !st.saved) || JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations)) ? handleSaveAsNewAsset : undefined}
+                saving={saving}
+                pipeline={existingPipeline && existingPipeline.steps.length > 1 ? {
+                  current: existingPipeline.stepIndex,
+                  rows: existingPipeline.steps.map((st) => ({ index: st.index, title: stepTitle(st.id), count: st.op_count ?? 0, closed: st.editable ? undefined : st.reason || "It can't be changed here." })),
+                  onOpen: async (next) => {
+                    const unsaved = recipeSteps.filter((st) => !st.saved).length || (JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations) ? 1 : 0);
+                    if (unsaved > 0 && !(await confirmDialog(`Open another step? ${unsaved === 1 ? 'The change you made here isn\'t' : `The ${unsaved} changes you made here aren't`} saved yet.`, { title: 'Not saved yet', destructive: true, confirmLabel: 'Open it' }))) return;
+                    openRecipeEditor(existingPipeline.componentId, next);
+                  },
+                } : undefined}
                 previewAtStep={baseStepView ?? (previewAtStep !== null ? baseOps.length + previewAtStep : null)}
                 onSelectStep={(i) => {
                   if (i === null) { setBaseStepView(null); setPreviewAtStep(null); }

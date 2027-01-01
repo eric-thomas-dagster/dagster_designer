@@ -60,6 +60,12 @@ export interface TransformSuggestion {
 // Comma and space are deliberately excluded here (see detectStructuredSplit) --
 // both are the highest false-positive delimiters on ordinary prose/numbers.
 const DELIMITER_CANDIDATES = ['-', '_', '/', ':', '|'];
+/** A shape on the map written as text: "POINT (-95.56 29.84)". */
+const SHAPE_RE = /^\s*(SRID=\d+;)?(MULTI)?(POINT|LINESTRING|POLYGON|GEOMETRYCOLLECTION)\s*Z?M?\s*\(/i;
+/** A latitude or longitude: with 2 decimals a place is up to a kilometre off. */
+const isMapPosition = (column: string, values: string[]): boolean =>
+  (/(^|[_\s.-])(lat|lon|lng|long|latitude|longitude)$/i.test(column) || /[a-z](Lat|Lon|Lng|Long|Latitude|Longitude)$/.test(column))
+  && values.every((v) => Math.abs(Number(v)) <= 180);
 const PUNCTUATION_RE = /[!"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~\\]/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -196,7 +202,7 @@ export function computeColumnSuggestions(
     // Not for dates: the "-" and ":" in "2026-11-02 08:30" are structure, not stray punctuation.
     const allDates = values.length > 0 && values.every((v) => recognizeTimestamp(v) !== null);
     // Nor for amounts, emails and web addresses: without its "." "55.25" is 5525.
-    const meansSomething = values.some((v) => looksNumericText(v) || /[0-9][.,][0-9]/.test(v) || EMAIL_RE.test(v.trim()) || /:\/\//.test(v));
+    const meansSomething = values.some((v) => looksNumericText(v) || SHAPE_RE.test(v) || /[0-9][.,][0-9]/.test(v) || EMAIL_RE.test(v.trim()) || /:\/\//.test(v));
     if (profile.kind === 'string' && !allDates && !meansSomething && values.some((v) => v.length > 6 && PUNCTUATION_RE.test(v))) {
       candidates.push({
         id: `punct-${col}`,
@@ -237,7 +243,7 @@ export function computeColumnSuggestions(
     }
 
     // Numeric with excess decimal precision.
-    if (profile.kind === 'numeric') {
+    if (profile.kind === 'numeric' && !isMapPosition(col, values)) {
       const hasExcessPrecision = values.some((v) => {
         const dot = v.indexOf('.');
         return dot >= 0 && v.length - dot - 1 > 2;
@@ -303,6 +309,8 @@ export function computeColumnSuggestions(
 function detectStructuredSplit(column: string, values: string[], takenInto: Set<string>): TransformSuggestion | null {
   // "2026-11-02" has a consistent "-" shape too, but splitting a date into three columns is never the fix.
   if (values.length > 0 && values.every((v) => recognizeTimestamp(v) !== null)) return null;
+  // In "POINT (-95.56 29.84)" the "-" is a minus sign.
+  if (values.some((v) => SHAPE_RE.test(v))) return null;
   const avgLen = values.reduce((a, v) => a + v.length, 0) / values.length;
   if (avgLen > 30) return null;
 
