@@ -25,3 +25,10 @@ def test_a_new_step_keeps_a_few_rows_unless_told_not_to():
     props = {"query": {"type": "string"}, "include_preview_metadata": {"type": "boolean", "default": False}}
     assert _merge({"query": "x"}, props) == {"query": "x", "include_preview_metadata": True}
     assert _merge({"query": "x", "include_preview_metadata": False}, props)["include_preview_metadata"] is False
+
+
+def test_a_copy_that_doesnt_open_its_files_keeps_no_rows():
+    props = {"source_url": {"type": "string"}, "dest_format": {"type": "string"}, "include_preview_metadata": {"type": "boolean"}}
+    merge = lambda a: merge_plan_attributes("object_store_copy_asset", a, set(props), props)[0]  # noqa: E731
+    assert merge({"source_url": "a", "include_preview_metadata": True}) == {"source_url": "a"}
+    assert merge({"source_url": "a", "dest_format": "csv"})["include_preview_metadata"] is True

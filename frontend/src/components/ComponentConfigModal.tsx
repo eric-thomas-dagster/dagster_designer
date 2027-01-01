@@ -244,7 +244,7 @@ export function ComponentConfigModal({
     // Someone adding a step here wants to hear about it.
     const onMissing = (componentSchema.schema.properties as Record<string, any>).on_missing_file;
     if (onMissing?.enum?.includes('fail')) defaults.on_missing_file = 'fail';
-    if ('include_preview_metadata' in defaults) defaults.include_preview_metadata = true; // the server makes the same choice
+    if ('include_preview_metadata' in defaults && !('after_transfer' in defaults)) defaults.include_preview_metadata = true; // the server makes the same choice
     if (Object.keys(defaults).length === 0) return;
     setFormData((prev) => ({ ...defaults, ...prev }));
   }, [isNew, componentSchema]);
