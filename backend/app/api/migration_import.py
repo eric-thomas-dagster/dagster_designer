@@ -135,9 +135,12 @@ async def run_import(req: RunRequest):
                 if source.data_env:
                     env[source.data_env] = (out / svc.DATA_FOLDER).as_posix()
 
+                extra = req.extra_instructions
+                if source.id == "dbt_cloud" and before is not None:
+                    extra = await asyncio.to_thread(svc.keep_dbt_projects, extra, out, pkg)
                 prompt = svc.build_prompt(
                     source, target=req.target, input_path=staged, out=out, pkg=pkg,
-                    project_dir=project_dir, extra=req.extra_instructions, prepared=before is not None, with_tools=bool(other), data=data,
+                    project_dir=project_dir, extra=extra, prepared=before is not None, with_tools=bool(other), data=data,
                 )
                 if other and before is None:
                     raise RuntimeError("The empty project couldn't be made. Check the internet connection and try again.")

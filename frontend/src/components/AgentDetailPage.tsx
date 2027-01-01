@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Lightbulb, PiggyBank } from 'lucide-react';
 import { readable, readsFrom, stepLabel, type Step } from '@/lib/agentFlow';
-import { howLong, isPartOf, LAST_FAILED, money, standsOut, stepsIn, waysToSpendLess, within, type AgentHistory, type AgentRun, type Way } from '@/lib/agentHistory';
+import { howLong, isPartOf, LAST_FAILED, money, standsOut, stepsIn, waysToSpendLess, whyItCosts, within, type AgentHistory, type AgentRun, type Way } from '@/lib/agentHistory';
 import { openRun } from '@/lib/runLink';
 import { outOf, ratedIn, sinceTheChange } from '@/lib/agentReceipts';
 import type { AgentReceipt as Receipt } from '@/services/api';
@@ -72,8 +72,9 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
   const rated = ratedIn(runs, ratings), change = sinceTheChange(runs, ratings);
   const spent = stepsIn(runs);
   const whole = spent.reduce((n, s) => n + (s.cost ?? 0), 0);
+  const why = whyItCosts(runs, (id) => steps.find((x) => x.id === id));
   const notes = standsOut(runs);
-  const ways = waysToSpendLess(runs, (id) => { const s = steps.find((x) => x.id === id); return s ? readsFrom(s) : []; }, inOrder ? steps.map((s) => String(s.id)) : []);
+  const ways = waysToSpendLess(runs, (id) => { const s = steps.find((x) => x.id === id); return s ? readsFrom(s) : []; }, inOrder ? steps.map((s) => String(s.id)) : [], (id) => steps.find((x) => x.id === id));
   const tools = spent.flatMap((s) => s.tools).reduce((m, t) => m.set(t.name, (m.get(t.name) ?? 0) + t.times), new Map<string, number>());
   return (
     <NoRatings.Provider value={cantRate === 'checking' ? cantRate : cantRate ? () => { setReceipt(null); setTab('settings'); } : null}>
@@ -157,7 +158,8 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
                   const op = steps.find((x) => x.id === s.id)?.op;
                   const share = whole > 0 && s.cost !== null ? s.cost / whole : null;
                   return (
-                    <tr key={s.id}>
+                    <Fragment key={s.id}>
+                    <tr>
                       <td className={`${TD} font-medium text-gray-900`}>{readable(s.id)}</td>
                       <td className={`${TD} text-gray-600`}>{op ? stepLabel(op) : ''}</td>
                       <td className={`${TD} text-gray-600`}>{s.models.map((m) => m.split('/').pop()).join(', ')}</td>
@@ -165,6 +167,8 @@ export function AgentDetailPage({ name, about, steps, history, reading, problem,
                       <td className={`${TD} tabular-nums text-gray-700`}>{s.usualCost === null ? '—' : money(s.usualCost)}</td>
                       <td className={TD}>{share !== null && <span className="flex items-center gap-2"><span className="h-1.5 w-24 overflow-hidden rounded bg-gray-100" aria-hidden><span className="block h-full rounded bg-violet-500" style={{ width: `${share * 100}%` }} /></span><span className="tabular-nums text-gray-700">{Math.round(share * 100)}%</span></span>}</td>
                     </tr>
+                    {why[s.id] && <tr className="!border-t-0"><td colSpan={6} className="pb-2 pl-0 pr-3 text-xs text-gray-600"><span className="font-medium text-gray-700">Why: </span>{why[s.id].join(' ')}</td></tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>
