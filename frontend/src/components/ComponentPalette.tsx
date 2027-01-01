@@ -1,3 +1,4 @@
+import { current } from '@/lib/ingestionCatalog';
 import { useCarry } from '@/lib/mapCarry';
 import { setMapDrop } from '@/lib/mapEdits';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -33,6 +34,7 @@ interface ComponentPaletteProps {
 
 interface ManifestComponent {
   id: string;
+  deprecated?: unknown;
   name: string;
   category: string;
   description: string;
@@ -192,8 +194,8 @@ export function ComponentPalette({ onComponentClick, dropped = false }: Componen
       ...copies.map((c) => ({ ...copyOf(c.type)!, type: c.type })),
       ...own.filter((c) => !copyOf(c.type)).map((c) => ({ id: c.type, name: plainName(c.name), description: c.description, category: c.category, icon: c.icon, own: true, type: c.type })),
       ...(data?.components ?? []).filter((c) => isAssetProducing(c.category)).map((c) => ({ id: c.type, name: c.name, description: c.description, category: c.category, type: c.type })),
-      ...installed.map((c) => ({ ...c, name: known.get(c.id)?.name ?? c.name, summary: known.get(c.id)?.summary, produces: known.get(c.id)?.produces, type: c.component_type })),
-      ...(manifest?.components ?? []).filter((c) => !have.has(c.id)),
+      ...installed.filter((c) => !known.get(c.id)?.deprecated).map((c) => ({ ...c, name: known.get(c.id)?.name ?? c.name, summary: known.get(c.id)?.summary, produces: known.get(c.id)?.produces, type: c.component_type })),
+      ...current(manifest?.components).filter((c) => !have.has(c.id)),
     ];
     // What only points at data somewhere else isn't on the "Bring in data" screen.
     return list.map((c) => (c.category === 'external' ? { ...c, category: 'other' } : c));

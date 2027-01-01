@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
+import { current } from '@/lib/ingestionCatalog';
 import { communityTemplatesApi, connectionsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { componentVersionNote, useLibraryVersion } from '@/lib/libraryVersion';
@@ -25,7 +26,7 @@ export function ConnectionTypePicker({ onPick, only }: { onPick: (type: Connecti
     staleTime: 30 * 60 * 1000,
   });
   const services = (general?.fields.find((f) => f.name === 'service')?.options ?? []).map(String);
-  const every = withServices((manifest?.components ?? []).filter((c) => c.category === 'resource' && c.id !== 'mcp_server_resource' && (!only || only.includes(c.id))), only ? [] : services);
+  const every = withServices((only ? manifest?.components ?? [] : current(manifest?.components)).filter((c) => c.category === 'resource' && c.id !== 'mcp_server_resource' && (!only || only.includes(c.id))), only ? [] : services);
   const types = pickConnectionTypes(every, search, all || !!only);
   return (
     <div>

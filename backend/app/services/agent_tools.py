@@ -158,7 +158,7 @@ async def offered(folder: Path | None = None) -> list[dict[str, Any]]:
     out = [{"id": i, "name": f["name"], "summary": f["summary"]} for i, f in FORMS.items() if i not in too_old]
     for c in (await fetch_manifest()).get("components", []):
         cid = c["id"]
-        if cid == GENERAL or cid in OWN_LOOKUPS | _CHAT_ONLY | too_old or cid in _SIGN_INS:
+        if c.get("deprecated") or cid == GENERAL or cid in OWN_LOOKUPS | _CHAT_ONLY | too_old or cid in _SIGN_INS:
             continue
         if family(c.get("component_type")) in types or (cid in names_itself and c.get("produces") == ["resource"]):
             name = re.sub(r"\s+((MCP|Tool)\s+)?(Server|Tools)$", "", c.get("name") or cid)

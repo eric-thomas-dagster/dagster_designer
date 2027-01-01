@@ -14,7 +14,7 @@ import { API_BASE, designerLocApi, authoredApi, projectsApi, ingestionAssistantA
 import type { IngestionPrefill } from '../lib/ingestionWizardFlow';
 import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { sayNotAdded, installViaCli, packagesPending, packagesReady } from '../lib/installViaCli';
-import { dropSuperseded } from '../lib/ingestionCatalog';
+import { current, dropSuperseded } from '../lib/ingestionCatalog';
 
 interface ManifestComponent {
   id: string;
@@ -313,7 +313,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
   };
 
   const dataComponents = useMemo(() => {
-    const all = manifest?.components ?? [];
+    const all = current(manifest?.components);
     return dropSuperseded(all.filter((c) => DATA_CATEGORIES.has((c.category || '').toLowerCase())));
   }, [manifest]);
 

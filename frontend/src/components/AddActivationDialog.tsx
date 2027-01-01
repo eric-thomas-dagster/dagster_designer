@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
 import { API_BASE } from '@/services/api';
+import { current } from '../lib/ingestionCatalog';
 import { sayNotAdded, installViaCli } from '../lib/installViaCli';
 
 interface ManifestComponent {
@@ -94,7 +95,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
   });
 
   const targetComponents = useMemo(() => {
-    const all = manifest?.components ?? [];
+    const all = current(manifest?.components);
     return all.filter((c) => ACTIVATION_CATEGORIES.has((c.category || '').toLowerCase()));
   }, [manifest]);
 
