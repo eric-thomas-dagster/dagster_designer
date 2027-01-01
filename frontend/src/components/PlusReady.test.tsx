@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useProjectStore } from '@/hooks/useProject';
 import { projectsApi, type PlusFinding } from '@/services/api';
 import { PlusReady } from './PlusReady';
 
@@ -32,6 +33,20 @@ it('solves one and checks again', async () => {
   fireEvent.click(await screen.findByText('Copy it into the project'));
   await waitFor(() => expect(screen.getByText(/nothing in it needs this computer/)).toBeTruthy());
   expect(fix).toHaveBeenCalledWith('p', 'a');
+});
+
+it('moves what it makes to cloud storage', async () => {
+  const report = { id: 'report', component_type: 'dagster_community_components.DataframeToExcelComponent', attributes: { asset_name: 'report', file_path: 'report.xlsx' } };
+  const old = { id: 'old', component_type: 'dagster_community_components.DataframeToCsvComponent', attributes: { asset_name: 'old', file_path: 's3://shop/out/old.csv', bucket_resource_key: 'store' } };
+  useProjectStore.setState({ currentProject: { id: 'p', components: [report, old], graph: { nodes: [], edges: [] } } as any });
+  answer = [finding({ id: 'w', kind: 'written', step: 'report', sure: false, fix: null })];
+  const keep = vi.spyOn(projectsApi, 'keepOnline').mockImplementation(async () => { answer = []; return { steps: ['report'], added: [] }; });
+  show();
+  fireEvent.click(await screen.findByText('Keep results in cloud storage…'));
+  expect((screen.getByLabelText('Folder in cloud storage') as HTMLInputElement).value).toBe('s3://shop/out');
+  fireEvent.click(screen.getByText('Keep them there'));
+  await waitFor(() => expect(screen.getByText(/nothing in it needs this computer/)).toBeTruthy());
+  expect(keep).toHaveBeenCalledWith('p', { changes: { report: { file_path: 's3://shop/out/report.xlsx', bucket_resource_key: 'store' } }, items: [], needs_version: '0.10.336' });
 });
 
 it('copies everything with one click', async () => {

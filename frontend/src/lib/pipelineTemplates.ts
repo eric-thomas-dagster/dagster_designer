@@ -172,7 +172,7 @@ export function whatIsMissing(t: PipelineTemplate, answers: Answers): string | n
   if (f) return `Still to fill in: ${f.label.replace(/[?:]$/, '')}.`;
   const few = fieldsOf(t).find((x) => x.at_least && isShown(x.when, answers) && answers[x.id]?.length > 0 && answers[x.id].length < x.at_least);
   if (few) return `${few.label.replace(/[?:]$/, '')}: choose at least ${few.at_least}.`;
-  return isPerFile(t, answers) && !watchedPlace(t, answers) ? 'Choose a folder on this computer.' : null;
+  return isPerFile(t, answers) && !watchedPlace(t, answers) ? 'Choose a folder on this computer or in cloud storage.' : null;
 }
 
 /** Which way copies go: the one account that gets them, or nothing for both ways. One that isn't ticked any more doesn't count. */
@@ -192,12 +192,14 @@ const knownFrom = (t: PipelineTemplate, answers: Answers, name: string): Answers
 /** Whether every file gets a run of its own. Those steps only ever run for a file. */
 export const isPerFile = (t: PipelineTemplate, answers: Answers) => !!t.watch?.each && isShown(t.watch.when, answers);
 
-/** The folder and the files to look at. None when there is nothing on this computer to look at. */
+export const isBucket = (v: unknown): v is string => typeof v === 'string' && /^(s3a?|gs|gcs|az|abfss?):\/\/[^/\s]+/i.test(v.trim());
+
+/** The folder and the files to look at, on this computer or in cloud storage. None when there is nothing to look at. */
 export function watchedPlace(t: PipelineTemplate, answers: Answers): { folder: string; files: string } | null {
   const w = t.watch;
   if (!w || !isShown(w.when, answers)) return null;
   const path = String(fillIn(w.file ?? w.folder, knownFrom(t, answers, ''))).replace(/\\/g, '/');
-  if (!path || path.includes('://')) return null;
+  if (!path || (path.includes('://') && !isBucket(path))) return null;
   if (!w.file) return { folder: path.replace(/(?<=[^:/])\/+$/, ''), files: w.files ?? '.*' };
   const cut = path.lastIndexOf('/');
   return { folder: cut < 0 ? '.' : path.slice(0, cut) || '/', files: `^${path.slice(cut + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$` };

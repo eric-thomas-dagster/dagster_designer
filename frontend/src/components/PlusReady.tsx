@@ -5,8 +5,11 @@ import { useProjectStore } from '@/hooks/useProject';
 import { isAgentFlow } from '@/lib/agentFlow';
 import { openAgent } from '@/lib/agentLink';
 import { focusOnMap } from '@/lib/mapFocus';
+import { BUCKET_SINCE, BUCKETS, isBucket, moveOnline, storageOf } from '@/lib/templateFiles';
 import { projectsApi, type PlusFinding } from '@/services/api';
+import { ConnectionField } from './ConnectionField';
 import { notify } from './Notifications';
+import { INPUT } from './TemplateForm';
 
 /** What works on this computer but won't on Dagster+. `way`: some things only matter when it goes through GitHub. */
 export function usePlusReady(projectId: string, way: 'github' | 'here', enabled = true) {
@@ -21,6 +24,24 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
   const { findings, stops, known, isError, refetch } = usePlusReady(projectId, way);
   const [fixing, setFixing] = useState<string | null>(null);
   const copies = findings.filter((f) => f.fix);
+  const [storage, setStorage] = useState<{ address: string; connection: string } | null>(null);
+  const makers = [...new Set(findings.filter((f) => ['written', 'forgotten', 'approval'].includes(f.kind ?? '') && f.step).map((f) => f.step!))];
+  const plan = moveOnline(project?.components ?? [], makers, storage && isBucket(storage.address) ? storage.address : 's3://bucket', storage?.connection ?? '');
+  const moves = makers.filter((m) => plan.changes[m] || plan.items.some((i) => i.attributes.deps?.includes(project?.components.find((c) => c.id === m)?.attributes?.asset_name))).length;
+  const keepOnline = async () => {
+    setFixing('online');
+    try {
+      await projectsApi.keepOnline(projectId, { ...plan, needs_version: BUCKET_SINCE });
+      notify.success(`${moves} step${moves === 1 ? ' now keeps' : 's now keep'} what ${moves === 1 ? 'it makes' : 'they make'} in cloud storage.`);
+      setStorage(null);
+      await useProjectStore.getState().loadProject(projectId);
+    } catch (e) {
+      notify.problem(e, { title: 'Nothing was changed' });
+    } finally {
+      await cache.invalidateQueries({ queryKey: ['ready-for-plus', projectId] });
+      setFixing(null);
+    }
+  };
 
   const fix = async (f: PlusFinding) => {
     setFixing(f.id);
@@ -71,6 +92,25 @@ export function PlusReady({ projectId, way, onLeave }: { projectId: string; way:
             {fixing === 'all' && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}{fixing === 'all' ? `Copying ${copies.length}…` : `Copy all ${copies.length} into the project`}
           </button>
           <span>Good for files that rarely change.</span>
+        </div>
+      )}
+      {moves > 0 && (
+        <div className="space-y-2 border-b border-gray-100 px-3 py-2 text-xs text-gray-600">
+          <div className="flex items-center gap-3">
+            <button type="button" disabled={!!fixing} aria-expanded={!!storage} onClick={() => setStorage(storage ? null : storageOf(project?.components ?? []) ?? { address: '', connection: '' })} className="flex-shrink-0 rounded border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50">Keep results in cloud storage…</button>
+            <span>For {moves} step{moves === 1 ? '' : 's'} whose results are gone after each run there.</span>
+          </div>
+          {storage && (
+            <div role="group" aria-label="Cloud storage" className="space-y-2">
+              <label className="block font-medium text-gray-700">Folder in cloud storage
+                <input value={storage.address} onChange={(e) => setStorage({ ...storage, address: e.target.value })} placeholder="For example: s3://my-bucket/reports" className={`mt-1 ${INPUT}`} />
+              </label>
+              <div className="font-medium text-gray-700">Storage connection<div className="mt-1 font-normal"><ConnectionField value={storage.connection} onChange={(connection) => setStorage({ ...storage, connection })} wanted={BUCKETS} /></div></div>
+              <button type="button" disabled={!!fixing || !isBucket(storage.address) || !storage.connection} onClick={() => void keepOnline()} className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
+                {fixing === 'online' && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}{fixing === 'online' ? 'Changing the steps…' : 'Keep them there'}
+              </button>
+            </div>
+          )}
         </div>
       )}
       <ul className="max-h-64 divide-y divide-gray-100 overflow-y-auto">

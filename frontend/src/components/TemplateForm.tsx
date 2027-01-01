@@ -48,7 +48,7 @@ export function FolderField({ label, value, onChange }: { label: string; value: 
 }
 
 /** A template opened to be filled in: what it is, its questions, and the button that adds all its steps in one go. */
-export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], aside, onBack, onShowOnMap, children }: {
+export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], aside, after, onBack, onShowOnMap, children }: {
   title: string; description: string; steps: string[];
   items: BatchInstallItem[];
   /** What to open when it has run. */
@@ -61,6 +61,8 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
   startsItself?: boolean;
   /** Assets of the project it reads that were never made. */
   runFirst?: string[];
+  /** What is left to do once its steps are in, such as copying files along. */
+  after?: () => Promise<void>;
   /** Beside the questions, such as what will be sent. Under them where there is no room. */
   aside?: React.ReactNode;
   onBack: () => void; onShowOnMap: () => void;
@@ -92,6 +94,10 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
       if (done.rolled_back || failed) throw new Error(done.error || failed?.error || done.validation_error || "Dagster couldn't load it.");
       if (done.project) useProjectStore.getState().setCurrentProject(done.project);
       else await useProjectStore.getState().loadProject(project.id);
+      if (after) {
+        setSaving('Copying your files into the project…');
+        try { await after(); } catch (e) { notify.problem(e, { title: 'Its files weren’t copied into the project', kind: 'warning' }); }
+      }
       if (done.warnings.length) notify.problem(done.warnings.join('\n'), { title: 'Added, but not ready to run', kind: 'warning' });
       else if (next) notify.success(`Added ${items.length} step${items.length === 1 ? '' : 's'}.`);
       else if (startsItself) notify.success(`Added ${items.length} step${items.length === 1 ? '' : 's'}. It starts by itself in about half a minute.`, { durationMs: 20_000 });

@@ -12042,8 +12042,12 @@ async def fix_for_plus(project_id: str, request: FixForPlusRequest):
     return {"step": step, "now_at": now_at}
 
 
+class FixAllForPlusRequest(BaseModel):
+    steps: list[str] | None = None  # only for these, such as the ones that were just added
+
+
 @router.post('/{project_id}/ready-for-plus/fix-all')
-async def fix_all_for_plus(project_id: str):
+async def fix_all_for_plus(project_id: str, request: FixAllForPlusRequest | None = None):
     """The same for everything that can be copied, with one check at the end. All of it, or nothing is changed."""
     from ..services import plus_ready
     from ..services.asset_introspection_service import asset_introspection_service
@@ -12052,7 +12056,10 @@ async def fix_all_for_plus(project_id: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     root = project_service._get_project_dir(project)
-    found = [f for f in await asyncio.to_thread(plus_ready.check, root) if f["fix"]]
+    only = request.steps if request else None
+    found = [f for f in await asyncio.to_thread(plus_ready.check, root) if f["fix"] and (only is None or f["step"] in only)]
+    if not found:
+        return {"steps": []}
     before: dict[Path, str] = {}
     now: dict[str, dict] = {}
 
@@ -12080,6 +12087,56 @@ async def fix_all_for_plus(project_id: str):
         undo()
         raise
     return {"steps": list(now)}
+
+
+class KeepOnlineRequest(BaseModel):
+    changes: dict[str, dict]  # the settings to change, by step
+    items: list[dict] = []  # steps to add, as install-batch takes them
+    needs_version: str  # the library whose steps open a storage connection
+
+
+@router.post('/{project_id}/ready-for-plus/keep-online')
+async def keep_online_for_plus(project_id: str, request: KeepOnlineRequest):
+    """What the project makes goes to cloud storage: other settings for the steps that make it, and the steps that copy. All of it, or nothing."""
+    from ..services.asset_introspection_service import asset_introspection_service
+    from ..services.component_dependencies import ensure_package_provides
+    from .templates_registry import (BatchInstallItem, BatchInstallRequest, UpdateComponentAttributesRequest, _latest_library_release,
+                                     install_components_batch, update_component_instance_attributes)
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if missing := [s for s in request.changes if s not in {c.id for c in project.components}]:
+        raise HTTPException(status_code=409, detail=f"{missing[0]} isn't in the project any more. Check again.")
+    root = project_service._get_project_dir(project)
+    up = await asyncio.to_thread(ensure_package_provides, root, "object_store_copy_asset", at_least=request.needs_version,
+                                 latest=await _latest_library_release(request.needs_version))
+    if up["blocked"] or up["failed"]:
+        raise HTTPException(status_code=409, detail=f"This needs a newer component library. {up['blocked'] or up['failed']}")
+    before: dict[Path, str] = {}
+    now: dict[str, dict] = {}
+
+    def undo() -> None:
+        for path, text in before.items():
+            path.write_text(text, encoding="utf-8")
+        project_service.update_project(project_id, ProjectUpdate(components=project.components))
+    try:
+        for step, settings in request.changes.items():
+            for path in (*root.glob(f"src/*/defs/{step}/defs.yaml"), *root.glob(f"*/defs/{step}/defs.yaml")):
+                before.setdefault(path, path.read_text(encoding="utf-8"))
+            now[step] = (await update_component_instance_attributes(step, UpdateComponentAttributesRequest(project_id=project_id, attributes=settings, check=False)))["attributes"]
+        project_service.update_project(project_id, ProjectUpdate(components=[c.model_copy(update={"attributes": now[c.id]}) if c.id in now else c for c in project.components]))
+        if request.items:
+            done = await install_components_batch(BatchInstallRequest(project_id=project_id, items=[BatchInstallItem(**i) for i in request.items]))
+            failed = next((r for r in done["results"] if not r["ok"]), None)
+            ok, error = not (done["rolled_back"] or failed or not done["ok"]), done["error"] or done["validation_error"] or (failed or {}).get("error")
+        else:
+            ok, error = await asset_introspection_service.validate_project_defs_async(project)
+        if not ok:
+            raise HTTPException(status_code=400, detail=f"With cloud storage, the project didn't load, so its steps are as they were:\n\n{error}")
+    except Exception:
+        undo()
+        raise
+    return {"steps": list(now), "added": [i["instance_name"] for i in request.items]}
 
 
 @router.post('/{project_id}/publish-github')
