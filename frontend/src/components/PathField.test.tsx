@@ -50,7 +50,7 @@ describe('PathFieldWrapper', () => {
   it('notes a local path, but not a cloud one', async () => {
     const { PathFieldWrapper } = await load(true);
     const { rerender } = render(<PathFieldWrapper name="file_path" value="C:\\Users\\ana\\sales.csv" onPicked={() => {}}><input /></PathFieldWrapper>);
-    expect(screen.getByTestId('local-file-notice').textContent).toMatch(/only run here.*Dagster\+/);
+    expect(screen.getByTestId('local-file-notice').textContent).toMatch(/Dagster\+ can’t reach it/);
     rerender(<PathFieldWrapper name="file_path" value="s3://bucket/sales.csv" onPicked={() => {}}><input /></PathFieldWrapper>);
     expect(screen.queryByTestId('local-file-notice')).toBeNull();
   });

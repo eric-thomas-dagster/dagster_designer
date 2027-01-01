@@ -281,3 +281,96 @@ def test_hermes_on_a_server_is_there_on_dagster_plus_too(root):
     step(root, "here", steps=[{"id": "a", "op": "hermes"}])
     step(root, "there", steps=[{"id": "a", "op": "hermes", "server_url_env_var": "HERMES_SERVER_URL", "server_key_env_var": "HERMES_SERVER_KEY"}])
     assert [k for k in kinds(root) if k[0] == "program"] == [("program", "here", True)]
+
+
+@pytest.mark.parametrize("name, setting", [("a.json", "credentials_path"), ("service-account.json", "file_path"), ("id_rsa", "path"), ("plain.json", "file_path"), ("store.pem", "file_path")])
+def test_a_key_is_never_offered_to_be_copied(root, tmp_path, name, setting):
+    (tmp_path / name).write_text('{"private_key": "x"}', encoding="utf-8")
+    step(root, "events", **{setting: str(tmp_path / name)})
+    [found] = plus_ready.check(root)
+    assert (found["kind"], found["fix"], found["sure"]) == ("key_file", None, True)
+    with pytest.raises(LookupError):
+        plus_ready.fix(root, found["id"])
+
+
+def test_a_watched_folder_is_not_copied_since_nothing_new_would_come(root, tmp_path):
+    (tmp_path / "in").mkdir()
+    step(root, "new", directory_path=str(tmp_path / "in"))
+    step(root, "video", path=f"{tmp_path / 'in'}/{{partition_key}}")
+    found = plus_ready.check(root)
+    assert [(f["kind"], f["fix"]) for f in found] == [("watched", None)] * 2 and all("in, on this computer" in f["title"] for f in found)
+    step(root, "new", directory_path="s3://shop/in")
+    step(root, "video", path="s3://shop/in/{partition_key}")
+    assert plus_ready.check(root) == []
+
+
+def test_a_folder_inside_one_that_is_saved_is_kept_too(root):
+    step(root, "sound", output_dir="videos/sound")
+    step(root, "saved", _type="x.ObjectStoreCopyAssetComponent", source_url="videos", dest_url="s3://shop/videos")
+    assert kinds(root) == []
+
+
+def test_a_site_that_is_put_online_is_kept_there_but_a_blog_needs_its_posts_again(root):
+    step(root, "page", _type="x.StaticSiteComponent", asset_name="page", output_dir="site", site_type="dashboard")
+    assert kinds(root) == [("written", "page", False)]
+    step(root, "host", _type="x.StaticSitePublishComponent", asset_name="host", upstream_asset_key="page", target="vercel")
+    assert kinds(root) == []
+    step(root, "page", _type="x.StaticSiteComponent", asset_name="page", output_dir="site", site_type="blog")
+    assert kinds(root) == [("written", "page", False)]
+
+
+@pytest.fixture
+def project(root, monkeypatch):
+    from app.models.project import ComponentInstance
+    from app.services import component_dependencies
+    step(root, "report", file_path="report.xlsx", _type="x.DataframeToExcelComponent")
+    project = SimpleNamespace(id="p", components=[ComponentInstance(id="report", component_type="x.DataframeToExcelComponent", label="Report", attributes={"file_path": "report.xlsx"}, is_asset_factory=False)],
+                              custom_lineage=[], asset_field_overrides={}, saved=[])
+    for service in (projects.project_service, templates_registry.project_service):
+        monkeypatch.setattr(service, "get_project", lambda pid: project)
+        monkeypatch.setattr(service, "_get_project_dir", lambda p: root)
+        monkeypatch.setattr(service, "update_project", lambda pid, u: project.saved.append(u))
+    monkeypatch.setattr(component_dependencies, "ensure_package_provides", lambda *a, **k: {"upgraded": False, "blocked": None, "failed": None})
+
+    async def latest(v=None):
+        return v
+    monkeypatch.setattr(templates_registry, "_latest_library_release", latest)
+    return project
+
+
+@pytest.mark.parametrize("loads", [True, False])
+@pytest.mark.parametrize("adds", [True, False])
+def test_what_it_makes_moves_to_cloud_storage_or_nothing_changes(root, project, monkeypatch, loads, adds):
+    from app.services.asset_introspection_service import asset_introspection_service
+    old, asked = (root / "src/demo/defs/report/defs.yaml").read_text(encoding="utf-8"), []
+
+    async def validate(p):
+        return loads, None if loads else "no such thing"
+
+    async def install(request):
+        asked.append([i.instance_name for i in request.items])
+        return {"ok": loads, "rolled_back": not loads, "error": None, "validation_error": "no such thing", "results": [{"ok": True}]}
+    monkeypatch.setattr(asset_introspection_service, "validate_project_defs_async", validate)
+    monkeypatch.setattr(templates_registry, "install_components_batch", install)
+    items = [{"component_id": "object_store_copy_asset", "instance_name": "saved", "attributes": {}}] if adds else []
+    r = TestClient(app).post("/api/v1/projects/p/ready-for-plus/keep-online", json={
+        "changes": {"report": {"file_path": "s3://shop/report.xlsx", "bucket_resource_key": "store"}}, "items": items, "needs_version": "0.10.336"})
+    assert asked == ([["saved"]] if adds else [])
+    now = (root / "src/demo/defs/report/defs.yaml").read_text(encoding="utf-8")
+    if loads:
+        assert r.status_code == 200 and "s3://shop/report.xlsx" in now and plus_ready.check(root) == []
+    else:
+        assert r.status_code == 400 and "no such thing" in r.json()["detail"] and now == old
+        assert project.saved[-1].components == project.components
+
+
+def test_moving_a_step_that_is_gone_says_so(project):
+    r = TestClient(app).post("/api/v1/projects/p/ready-for-plus/keep-online", json={"changes": {"gone": {}}, "needs_version": "0.10.336"})
+    assert r.status_code == 409
+
+
+def test_only_the_steps_that_were_just_added_get_copies(root, project, tmp_path):
+    (tmp_path / "a.csv").write_text("a", encoding="utf-8")
+    step(root, "orders", file_path=str(tmp_path / "a.csv"))
+    assert TestClient(app).post("/api/v1/projects/p/ready-for-plus/fix-all", json={"steps": ["other"]}).json() == {"steps": []}
+    assert not (root / "data/a.csv").exists()

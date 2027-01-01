@@ -97,6 +97,9 @@ def merge_plan_attributes(component_id: str, attributes: dict, allowed_keys: "se
     # A few rows are kept with each run, so a result can be looked at where it can't be read again (a warehouse, Dagster+).
     if "include_preview_metadata" in schema_props:
         merged.setdefault("include_preview_metadata", True)
+    # A copy that doesn't open the files has no rows to show, and versions of the library up to 0.10.346 refuse to load with it.
+    if component_id == "object_store_copy_asset" and not (merged.get("dest_format") or merged.get("dest_table")):
+        merged.pop("include_preview_metadata", None)
     return merged, dropped
 
 

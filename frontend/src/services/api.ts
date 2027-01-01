@@ -1413,7 +1413,10 @@ export const projectsApi = {
   fixForPlus: async (projectId: string, id: string): Promise<{ step: string; now_at: string }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix`, { id }, { timeout: 120_000 })).data,
 
   /** The same for everything that can be copied: all of it, or nothing. */
-  fixAllForPlus: async (projectId: string): Promise<{ steps: string[] }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix-all`, null, { timeout: 600_000 })).data,
+  fixAllForPlus: async (projectId: string, steps?: string[]): Promise<{ steps: string[] }> => (await api.post(`/projects/${projectId}/ready-for-plus/fix-all`, steps ? { steps } : null, { timeout: 600_000 })).data,
+  /** What it makes goes to cloud storage (moveOnline in templateFiles.ts): all of it, or nothing. */
+  keepOnline: async (projectId: string, body: { changes: Record<string, Record<string, any>>; items: unknown[]; needs_version: string }): Promise<{ steps: string[]; added: string[] }> =>
+    (await api.post(`/projects/${projectId}/ready-for-plus/keep-online`, body, { timeout: 600_000 })).data,
 
   /** Whether this computer can publish by itself, and whether GitHub deploys this project already. */
   publishWays: async (projectId: string): Promise<{ directly: boolean; set_up: boolean }> => (await api.get(`/projects/${projectId}/publish-github`)).data,
@@ -4724,7 +4727,7 @@ export interface AgentSuggestion { step: string; title: string; why: string; hel
 export interface AgentAdvice { found: Array<{ step: string; kind: string; text: string }>; runs: number; suggestions: AgentSuggestion[] | null; ready: boolean }
 
 export interface PlusFinding {
-  id: string; title: string; text: string; step: string | null;
+  id: string; kind?: string; at?: Array<string | number>; title: string; text: string; step: string | null;
   /** It fails there. Otherwise it runs, but not as somebody would expect. */
   sure: boolean;
   /** What the button that solves it says; null when a person has to. */

@@ -109,7 +109,9 @@ describe('pipeline templates', () => {
     const one = given(t, { listen_to: 'file', file: 'C:/a.mp3' });
     expect(buildWatch(t, one, 'mine', [])).toEqual([]);
     expect(buildPipeline(t, one, 'mine', openai, [])[0].attributes).toMatchObject({ path: 'C:/a.mp3' });
-    expect(whatIsMissing(t, { ...answers, folder: 's3://b/x' })).toBe('Choose a folder on this computer.');
+    expect(whatIsMissing(t, { ...answers, folder: 's3://b/x' })).toBeNull();
+    expect(buildWatch(t, { ...answers, folder: 's3://b/x/' }, 'mine', [])[1].attributes).toMatchObject({ directory_path: 's3://b/x', partition_mode: 'dynamic_partition' });
+    expect(whatIsMissing(t, { ...answers, folder: 'https://b/x' })).toBe('Choose a folder on this computer or in cloud storage.');
   });
   it('watches a whole folder, or one file', () => {
     const sensor = buildWatch(get('invoices'), given(get('invoices'), { folder: '/in' }), 'mine', [])[1];

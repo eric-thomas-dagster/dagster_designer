@@ -5,7 +5,7 @@ import { useClaudeHere } from '@/hooks/useClaudeHere';
 import { isOlder } from '@/lib/agentLookups';
 import { BACKUP_SINCE, hasAiStep, withBackup } from '@/lib/backupModel';
 import { useLibraryVersion } from '@/lib/libraryVersion';
-import { asksForTable, BUCKET_SINCE, BUCKETS, canBeInBucket, fromProject, inBucket, isBucket, isFromProject, keepsFiles, projectAsset, readsBucket, tablesOf } from '@/lib/templateFiles';
+import { asksForTable, BUCKET_SINCE, BUCKETS, canBeInBucket, fromProject, inBucket, isBucket, isFromProject, isInput, keepsFiles, projectAsset, readsBucket, storageOf, tablesOf, WATCH_SINCE } from '@/lib/templateFiles';
 import { emailOf, isColor } from '@/lib/emailPreview';
 import { toId } from '@/lib/agentFlow';
 import { freeName, takenNames } from '@/lib/documentSources';
@@ -13,6 +13,7 @@ import {
   askedAbout, buildSchedule, buildWatch, firstAnswers, claudeCan, isPerFile, isShown, resultOf, shapeOf, usesAi, watchedPlace, wayOf, waysOf, whatIsMissing, withLayout,
   type PipelineTemplate, type TemplateField,
 } from '@/lib/pipelineTemplates';
+import { isLocalPath } from '@/lib/pathFields';
 import { modelName } from '@/lib/knowledgeStores';
 import { channelsFrom, peopleFrom } from '@/lib/agentSlack';
 import { forProject } from '@/lib/ownTemplates';
@@ -88,8 +89,11 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
   const canBackUp = hasAiStep(built) && !!library?.latest && !isOlder(library.latest, BACKUP_SINCE);
   const own = canBackUp ? withBackup(built, backup) : built;
   const perFile = isPerFile(template, answers);
-  const bucketsWork = !template.own && !perFile && !!library?.latest && !isOlder(library.latest, BUCKET_SINCE);
-  const [keep, setKeep] = useState({ online: false, address: '', connection: '' });
+  const watchesOnline = !!library?.latest && !isOlder(library.latest, WATCH_SINCE);
+  const bucketsWork = !template.own && (!perFile || watchesOnline) && !!library?.latest && !isOlder(library.latest, BUCKET_SINCE);
+  // A project that keeps files in cloud storage goes on doing that.
+  const [keep, setKeep] = useState(() => { const before = storageOf(components); return { online: !!before, address: before?.address ?? '', connection: before?.connection ?? '' }; });
+  const [carry, setCarry] = useState(true);
   const makesFiles = keepsFiles(own), readsOnline = readsBucket(template, answers);
   const online = bucketsWork && makesFiles && keep.online;
   const steps = id && bucketsWork ? inBucket(own, id, online ? keep.address : '', readsOnline || online ? keep.connection : '') : own;
@@ -101,20 +105,24 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
     const made = own.length === template.steps.length ? own[at] : like.length === 1 ? like[0] : undefined;
     return made && !f.type ? lookupFor(setting, schemas[made.component_id], made.attributes) : null;
   };
-  const notThere = template.form.flatMap((p) => p.fields).find((f) => isShown(f.when, answers) && ['file', 'folder'].includes(shapeOf(f, template, schemas).type) && isBucket(answers[f.id]) && !canBeInBucket(template, f));
-  const canWatch = !!template.watch && isShown(template.watch.when, answers) && !String(answers[/\{\{(\w+)/.exec(template.watch.file ?? template.watch.folder ?? '')?.[1] ?? ''] ?? '').includes('://');
+  const notThere = template.form.flatMap((p) => p.fields).find((f) => isShown(f.when, answers) && ['file', 'folder'].includes(shapeOf(f, template, schemas).type) && isBucket(answers[f.id]) && !canBeInBucket(template, f, watchesOnline));
+  const watchedAnswer = String(answers[/\{\{(\w+)/.exec(template.watch?.file ?? template.watch?.folder ?? '')?.[1] ?? ''] ?? '');
+  const canWatch = !!template.watch && isShown(template.watch.when, answers) && (!watchedAnswer.includes('://') || (watchesOnline && isBucket(watchedAnswer)));
   const watching = perFile || (starts === 'file' && canWatch);
   const scheduled = !watching && starts === 'schedule';
-  const items = watching && id ? [...steps, ...buildWatch(template, answers, id, steps)] : scheduled && id ? [...steps, buildSchedule(id, when, timezone, steps)] : steps;
+  const items = watching && id ? [...steps, ...inBucket(buildWatch(template, answers, id, steps), id, '', keep.connection)] : scheduled && id ? [...steps, buildSchedule(id, when, timezone, steps)] : steps;
   const missing = strange.length ? `There is no column “${strange[0]}” in this file.` : picked.length > 1 && answers.save_to === 'sheet' ? 'Save several tabs as files, or pick one tab for a Google Sheet.' : !id ? 'Give it a name.'
     : whatIsMissing(template, answers)
       ?? (template.form.flatMap((p) => p.fields).some((f) => isShown(f.when, answers) && isFromProject(answers[f.id]) && !projectAsset(answers[f.id])) ? 'Choose a table of this project.' : null)
       ?? (notThere ? `${notThere.label.replace(/[?:]$/, '')}: this one has to be on this computer or in the project.` : null)
       ?? (online && !isBucket(keep.address) ? 'Give the address of a folder in cloud storage, such as s3://my-bucket/reports.' : null)
-      ?? (watching && !watchedPlace(template, answers) ? 'Choose a folder on this computer, or another way to start it.' : null)
+      ?? (watching && !watchedPlace(template, answers) ? 'Choose a folder, or another way to start it.' : null)
       ?? (usesAi(template) && !modelIsReady(model) ? 'Choose an AI model.'
         : scheduled && when.cadence === 'custom' && !isValidCron(when.cron) ? describeWhen(when)
           : items.some((i) => taken.has(i.instance_name)) ? 'Something in this project has this name already.' : null);
+  // Dagster+ can't reach these. What starts it by changing stays where it is.
+  const local = !online ? [] : template.form.flatMap((p) => p.fields).filter((f) => isShown(f.when, answers) && isInput(f) && !/credential|key/.test(f.setting ?? '') && ['file', 'folder'].includes(shapeOf(f, template, schemas).type)
+    && isLocalPath(answers[f.id]) && !(watching && answers[f.id] === watchedAnswer));
   const recipes = opensRecipe(template) && columns.length > 0 ? steps.filter((s) => s.component_id === 'pandas_pipeline') : [];
   const next = recipes.length ? {
     label: 'Add and open the steps',
@@ -127,7 +135,7 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
   const set = (field: string, value: unknown) => setAnswers((a) => ({ ...a, [field]: value }));
 
   return (
-    <TemplateFrame aside={email && <EmailPreview projectId={project.id} settings={email} />} title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
+    <TemplateFrame after={local.length && carry ? async () => { await projectsApi.fixAllForPlus(project.id, items.map((i) => i.instance_name)); await useProjectStore.getState().loadProject(project.id); } : undefined} aside={email && <EmailPreview projectId={project.id} settings={email} />} title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
       {template.form.map((part) => {
         const fields = part.fields.filter((f) => isShown(f.when, answers) && (f.type !== 'one_way' || waysOf(f, answers).length > 0));
         return fields.length > 0 && (
@@ -153,6 +161,13 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
           )}
           {makesFiles && !online && <p className="text-xs text-gray-500">What it makes is saved in your project’s folder. On Dagster+ that is gone after each run, so choose cloud storage if you want to publish it.</p>}
           {online && <Field label="Folder in cloud storage" help="An address in S3, Google Cloud Storage or Azure. What it makes goes there, and AI answers are remembered there."><input value={keep.address} onChange={(e) => setKeep({ ...keep, address: e.target.value })} placeholder="For example: s3://my-bucket/reports" className={INPUT} /></Field>}
+          {local.length > 0 && (
+            <div>
+              <Tick on={carry} onChange={setCarry}>Copy what it reads from this computer into the project</Tick>
+              <p className="mt-1 text-xs text-gray-500">{local.map((f) => f.label.replace(/[?:]$/, '')).join(', ')}: Dagster+ can’t reach {local.length === 1 ? 'it' : 'them'} here. A copy goes along, and doesn’t change when the original does.</p>
+            </div>
+          )}
+          {watching && !!watchedAnswer && isLocalPath(watchedAnswer) && online && <p className="text-xs text-amber-800">It starts from a folder on this computer, which only works here. To use it on Dagster+, watch a folder in cloud storage.</p>}
           {(online || readsOnline) && (
             <div role="group" aria-label="Storage connection" className="text-xs font-medium text-gray-700">Storage connection
               <div className="mt-1 font-normal"><ConnectionField value={keep.connection} onChange={(connection) => setKeep({ ...keep, connection })} wanted={BUCKETS} /></div>

@@ -27,6 +27,9 @@ _DATABASE = re.compile(r"\.(duckdb|ddb|sqlite3?|db)$", re.I)
 _WRITES = {"output_path", "output_file", "output_dir", "output_directory", "destination_path", "destination_file", "export_path"}
 _SAVES_FILES = {"DataframeToExcelComponent", "DataframeToCsvComponent"}  # what they write is their file_path
 _PROGRAMS = {"claude_code": "Claude Code", "codex": "Codex", "vibe": "Mistral Vibe", "opencode": "OpenCode", "hermes": "Hermes"}
+# A file with one of these names is a key. It must never go along to GitHub.
+_KEY_SETTING = re.compile(r"credential|secret|private_key|key_?file|key_path|keyfile|client_cert|service_account", re.I)
+_KEY_FILE = re.compile(r"\.(pem|p12|pfx|key|ppk|jks|keystore)$|^\.env|^id_(rsa|ed25519|ecdsa)$|credentials?.*\.json$|service[-_ ]?account.*\.json$|client_secret.*\.json$", re.I)
 # Words for people and models, not places. A path in them is only talk.
 _PROSE = {"description", "system_prompt", "prompt", "prompt_template", "text", "instructions", "sql", "query", "summary"}
 
@@ -55,7 +58,7 @@ def _where(value: str, root: Path) -> tuple[Path, str]:
     path = _place(value, root)
     if path.exists():
         return path, ""
-    first = next((n for n, part in enumerate(path.parts) if n and re.search(r"[*?\[]", part)), None)
+    first = next((n for n, part in enumerate(path.parts) if n and re.search(r"[*?\[{]", part)), None)
     return (path, "") if first is None else (Path(*path.parts[:first]), "/" + "/".join(path.parts[first:]))
 
 
@@ -162,6 +165,17 @@ def _as_written(at: tuple | list) -> bool:
     return at[0] == "steps" and len(at) > 1
 
 
+def _is_key_file(path: Path, at: tuple) -> bool:
+    """Whether it is somebody's key: by what the setting is for, by its name, or by what a Google key file says in it."""
+    setting = next((k for k in reversed(at) if isinstance(k, str)), "")
+    if _KEY_SETTING.search(setting) or _KEY_FILE.search(path.name):
+        return True
+    try:
+        return path.suffix.lower() == ".json" and path.is_file() and path.stat().st_size < 20_000 and '"private_key"' in path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any] | None:
     templated = bool(ROOT.search(value))
     if not templated and not is_local(value) and not re.match(r"\.\.[\\/]", value.strip()):
@@ -170,6 +184,9 @@ def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any
         return None
     path, _ = _where(value, root)
     within = _inside(path, root)
+    if within is None and _is_key_file(path, at):
+        return _finding("key_file", f"{path.name} is a key that is only on this computer", "Dagster+ can't reach it, and a key must not go to GitHub with your project. "
+                        "If the step has a setting for a saved key, use that and paste what the file says. Otherwise give Dagster+ the key in its environment variables.", step, at)
     if within is not None:
         if templated and _as_written(at):
             return _finding("unfilled", f"{path.name} won't be found", "Dagster doesn't fill in the project's folder inside an agent's steps, so this step fails, here and on Dagster+.",
@@ -182,6 +199,9 @@ def _path_finding(step: str, at: tuple, value: str, root: Path) -> dict[str, Any
     if not path.exists():
         return _finding("outside", f"{path.name or value} isn't in your project", "It is a place on this computer, which Dagster+ can't reach. "
                         "Use a file in the project, or cloud storage such as S3, Google Cloud Storage or Azure.", step, at)
+    if at[-1] == "directory_path" or "{partition" in value:
+        # A copy would never get a new file, so that is no help here.
+        return _finding("watched", f"It waits for files in {path.name}, on this computer", "Dagster+ can't look in there, so nothing would start. Let it watch a folder in cloud storage: an address that starts with s3://, gs:// or az://.", step, at)
     small = _size(path) <= _COPY_LIMIT
     return _finding("outside", f"The {kind} {path.name} isn't in your project", f"It is only on this computer, so Dagster+ won't find it. "
                     + ("Copy it into the project, and it goes along. " if small else "It is too big to go along with the project. ")
@@ -260,7 +280,7 @@ def _in_steps(steps: list[tuple[str, dict[str, Any]]], root: Path, saved: dict[s
             elif key == "remember_answers_in" and _on_disk(value):
                 yield _finding("forgotten", "AI answers aren’t remembered there", "They are kept in a file, and on Dagster+ that is gone after the run. So AI does every row again each time, and you pay for it again. "
                                "Keep them in cloud storage: an address that starts with s3://, gs:// or az://.", step, at, sure=False)
-            elif (key in _WRITES or (at == ("file_path",) and step in saving)) and _on_disk(value) and _place(value, root) not in kept:
+            elif (key in _WRITES or (at == ("file_path",) and step in saving)) and _on_disk(value) and not ({_place(value, root), *_place(value, root).parents} & kept):
                 yield _finding("written", f"{Path(value.strip()).name} is gone after the run", "It is saved on the computer that runs it, and on Dagster+ that is a new one every time. "
                                "Save it in cloud storage to keep it.", step, at, sure=False)
         if any(value.startswith("claude-code/") for at, value in _values(attributes) if at[-1] == "model"):
@@ -338,6 +358,11 @@ def check(root: Path) -> list[dict[str, Any]]:
     saving = {name for name, kind, _ in typed if kind in _SAVES_FILES}
     kept = {_place(str(a["source_url"]), root) for _, kind, a in typed
             if kind == "ObjectStoreCopyAssetComponent" and "://" in str(a.get("dest_url") or "") and _on_disk(str(a.get("source_url") or "://"))}
+    # A site that is put online in the same run is kept there. One that adds to its own pages needs them again next time.
+    online = {str(k) for _, kind, a in typed if kind == "StaticSitePublishComponent" and a.get("target") != "local" and not a.get("dry_run")
+              for k in (a.get("upstream_asset_key") if isinstance(a.get("upstream_asset_key"), list) else [a.get("upstream_asset_key")]) if k}
+    kept |= {_place(str(a["output_dir"]), root) for _, kind, a in typed
+             if kind == "StaticSiteComponent" and not (a.get("site_type") == "blog" and a.get("keep_posts", True)) and a.get("output_dir") and str(a.get("asset_name")) in online}
     found = {f["id"]: f for f in [*_in_steps(steps, root, read_env_file(root), saving, kept, *_stores(typed)), *_in_code(root), *_left_out(steps, root)]}
     return sorted(found.values(), key=lambda f: not f["sure"])
 
