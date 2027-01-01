@@ -3,12 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
+const api = vi.hoisted(() => ({ get: vi.fn(), make: vi.fn(), save: vi.fn(), addFile: vi.fn(), removeFile: vi.fn(), newer: vi.fn(), bringSaved: vi.fn(), saveAs: vi.fn(), look: vi.fn(), bringFound: vi.fn(), fileUrl: (_p: string, _s: string, n: string) => `/files/${n}` }));
 vi.mock('@/services/api', async (original) => ({ ...(await original<object>()), brandingApi: api }));
 vi.mock('@/hooks/useProject', () => ({ useProjectStore: () => ({ currentProject: { id: 'p', updated_at: '1' }, loadProject: vi.fn() }) }));
 import { BrandingPage } from './BrandingPage';
 
-const state = (settings: object | null) => ({ ready: true, needs: '0.10.349', steps: [], brandings: settings ? [{ step: 'branding', key: 'branding', settings, files: [], fonts: { 'Kiln.ttf': 'Kiln' }, source: null }] : [] });
+const state = (settings: object | null) => ({ ready: true, needs: '0.10.351', steps: [], brandings: settings ? [{ step: 'branding', key: 'branding', settings, files: [], fonts: { 'Kiln.ttf': 'Kiln' }, source: null }] : [] });
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BrandingPage /></QueryClientProvider>);
 beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
@@ -33,4 +33,33 @@ it('saves what was changed and keeps the files', async () => {
   fireEvent.change(name, { target: { value: 'Quiet Kiln' } });
   fireEvent.click(screen.getByText('Save'));
   await waitFor(() => expect(api.save).toHaveBeenCalledWith('p', 'branding', { ...settings, company_name: 'Quiet Kiln' }));
+});
+
+it('switches between kept brandings, asking before changes are lost', async () => {
+  const kept = [{ name: 'Personal', company_name: 'Me', accent_color: '#1f6f8b' }, { name: 'Work', company_name: 'Kiln', accent_color: '#b4532a' }];
+  const on = (name: string, settings: object) => { const s: any = state(settings); s.brandings[0].source = { saved: name }; return { ...s, saved: kept }; };
+  api.newer.mockResolvedValue({ newer: false, changed_here: false });
+  api.get.mockResolvedValue(on('Personal', { accent_color: '#1f6f8b' }));
+  api.bringSaved.mockRejectedValueOnce({ response: { data: { detail: { code: 'changed_here', message: 'Not saved anywhere else yet.' } } } })
+    .mockResolvedValue(on('Work', { company_name: 'Kiln', accent_color: '#b4532a', footer: 'By hand' }));
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Work' }));
+  fireEvent.click(await screen.findByText('Replace'));
+  await waitFor(() => expect(api.bringSaved).toHaveBeenLastCalledWith('p', 'Work', true));
+  await waitFor(() => expect((screen.getByLabelText('Company name') as HTMLInputElement).value).toBe('Kiln'));
+  expect((screen.getByText('Save') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('brings in what was picked behind a link, and says what it could not', async () => {
+  api.get.mockResolvedValue(state({ accent_color: '#b4532a' }));
+  api.look.mockResolvedValue({ look: 'x', more: false, signed_in: false, items: [{ n: 0, name: 'Logo.png', label: 'Our logo', kind: 'logo' }, { n: 1, name: 'Deck.pptx', label: 'Deck', kind: 'powerpoint' }], skipped: [{ name: 'Guide', url: 'https://docs.google.com/document/d/1', why: 'No access' }] });
+  api.bringFound.mockResolvedValue({ ...state({ accent_color: '#b4532a' }), brought: 1, failed: [] });
+  show();
+  fireEvent.change(await screen.findByLabelText('Link'), { target: { value: 'https://www.notion.so/x' } });
+  fireEvent.click(screen.getByText("See what's there"));
+  fireEvent.click(await screen.findByLabelText(/Our logo/));
+  expect(screen.getByText('No access')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Use Our logo as'), { target: { value: 'picture' } });
+  fireEvent.click(screen.getByText('Add this file'));
+  await waitFor(() => expect(api.bringFound).toHaveBeenCalledWith('p', 'branding', 'x', { 0: 'picture' }));
 });

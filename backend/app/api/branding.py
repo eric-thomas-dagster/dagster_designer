@@ -8,14 +8,17 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..services import branding, branding_deck
+from ..services import branding, branding_deck, branding_links
 from ..services.project_service import project_service
 
 router = APIRouter(prefix="/branding", tags=["branding"])
@@ -47,6 +50,21 @@ def _takers(project: Any) -> list[dict[str, Any]]:
     return sorted(out, key=lambda t: (t["kind"], t["name"].lower()))
 
 
+@router.get("/saved")
+async def saved() -> dict[str, Any]:
+    """The brandings kept on this computer, for any project."""
+    return {"saved": branding.saved()}
+
+
+@router.delete("/saved/{name}")
+async def forget(name: str) -> dict[str, Any]:
+    try:
+        branding.forget_saved(name)
+    except branding.BrandingProblem as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return await saved()
+
+
 @router.get("/{project_id}")
 async def read(project_id: str) -> dict[str, Any]:
     from ..services.component_dependencies import package_provides
@@ -59,9 +77,10 @@ async def read(project_id: str) -> dict[str, Any]:
             found.append({"step": c.id, "key": branding.key_of(c), "settings": {k: v for k, v in (c.attributes or {}).items() if k in branding.SETTINGS},
                           "files": sorted(branding._files(folder)) if folder else [],
                           "fonts": {n: name for n, p in (branding._files(folder) if folder else {}).items() if p.suffix.lower() == ".ttf" and (name := branding.font_name(p))},
-                          "source": {k: source.get(k) for k in ("url", "branch", "folder")} if source else None})
+                          "source": {k: source.get(k) for k in ("url", "branch", "folder", "saved")} if source else None,
+                          "kept_as": branding.kept_as(c.attributes or {}, folder) if folder else None})
     there = await asyncio.to_thread(package_provides, root, branding.COMPONENT)
-    return {"brandings": found, "steps": _takers(project), "ready": there is not False, "needs": branding.NEEDS}
+    return {"brandings": found, "steps": _takers(project), "ready": there is not False, "needs": branding.NEEDS, "saved": branding.saved()}
 
 
 class Settings(BaseModel):
@@ -232,16 +251,50 @@ class Shared(BaseModel):
 
 @router.post("/{project_id}/git/bring")
 async def bring(project_id: str, request: Shared) -> dict[str, Any]:
+    return await _bring(project_id, request.replace, lambda into: branding.read_shared(request.url, into), "the one from that repository")
+
+
+class Bring(BaseModel):
+    replace: bool = False
+
+
+@router.post("/{project_id}/saved/{name}/bring")
+async def bring_saved(project_id: str, name: str, request: Bring) -> dict[str, Any]:
+    return await _bring(project_id, request.replace, lambda into: branding.read_saved(name, into), name)
+
+
+class SaveAs(BaseModel):
+    name: str = Field(max_length=100)
+    replace: bool = False
+
+
+@router.post("/{project_id}/{step}/save-as")
+async def save_as(project_id: str, step: str, request: SaveAs) -> dict[str, Any]:
+    async with _lock(project_id):
+        project, root = _project(project_id)
+        found, folder = _one(project, step), branding.folder_of(root, step)
+        try:
+            put = await asyncio.to_thread(branding.save_as, request.name, folder, found.attributes or {}, request.replace)
+        except branding.BrandingProblem as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except FileExistsError:
+            raise HTTPException(status_code=409, detail={"code": "is_there", "message": f"You already have a branding called {request.name.strip()}. Saving replaces it. Projects that use it keep what they have until you update them."})
+        if not (branding.source_of(folder) or {}).get("url"):  # one that came from a repository keeps following that
+            branding.keep_source(folder, put, found.attributes or {})
+    return await read(project_id)
+
+
+async def _bring(project_id: str, replace: bool, reader: Callable[[Path], tuple[dict[str, Any], dict[str, Any]]], where: str) -> dict[str, Any]:
     async with _lock(project_id):
         project, root = _project(project_id)
         there = next((c for c in project.components or [] if branding.is_branding(c)), None)
         folder = branding.folder_of(root, there.id) if there else None
         source = branding.source_of(folder) if folder else None
-        if there and not request.replace and (not source or source.get("as_brought") != branding.mark_of(there.attributes or {}, folder)):
-            raise HTTPException(status_code=409, detail={"code": "changed_here", "message": "This project's branding has changes that aren't in that repository. Bringing it in replaces them."})
+        if there and not replace and not branding.kept_as(there.attributes or {}, folder) and (not source or source.get("as_brought") != branding.mark_of(there.attributes or {}, folder)):
+            raise HTTPException(status_code=409, detail={"code": "changed_here", "message": f"What you changed here isn't saved anywhere else yet. Using {where} replaces it."})
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                settings, came_from = await asyncio.to_thread(branding.read_shared, request.url, Path(tmp) / "b")
+                settings, came_from = await asyncio.to_thread(reader, Path(tmp) / "b")
                 if not there:
                     await _make(project_id, {k: v for k, v in settings.items() if not k.endswith("_path") and k not in branding.NAMED})
                     project, root = _project(project_id)
@@ -252,8 +305,12 @@ async def bring(project_id: str, request: Shared) -> dict[str, Any]:
             kept = Path(tmp) / "before"
             shutil.copytree(folder, kept)
             try:
-                for f in (Path(tmp) / "b").iterdir():
-                    shutil.copyfile(f, folder / f.name)
+                new = {f.name: f for f in (Path(tmp) / "b").iterdir()}
+                for name, f in branding._files(folder).items():
+                    if name not in new:
+                        f.unlink()  # one company's files have no place in the branding of another
+                for name, f in new.items():
+                    shutil.copyfile(f, folder / name)
                 await _write(project_id, there.id, settings, [k for k in branding.SETTINGS if k in (there.attributes or {}) and k not in settings])
                 branding.keep_source(folder, came_from, settings)
             except Exception:
@@ -284,13 +341,112 @@ async def share(project_id: str, step: str, request: Shared) -> dict[str, Any]:
         found, folder = _one(project, step), branding.folder_of(root, step)
         source = branding.source_of(folder)
         try:
-            if source and source["url"] == branding._place(request.url)["url"] and not request.replace and await asyncio.to_thread(branding.newest, source) != source.get("commit"):
+            if source and source.get("url") == branding._place(request.url)["url"] and not request.replace and await asyncio.to_thread(branding.newest, source) != source.get("commit"):
                 raise HTTPException(status_code=409, detail={"code": "newer_there", "message": "Somebody changed the shared branding since it was brought in here. Saving yours replaces what they changed."})
             put = await asyncio.to_thread(branding.share, request.url, folder, found.attributes or {})
         except branding.BrandingProblem as e:
             raise HTTPException(status_code=400, detail=str(e))
         branding.keep_source(folder, put, found.attributes or {})
     return await read(project_id)
+
+
+# Files behind a link
+
+_found: dict[str, tuple[float, str, list[dict[str, Any]]]] = {}  # what a look found: only that can be fetched afterwards
+_KEPT = 50 * 60.0  # Notion's own links to files work for an hour
+
+
+def _drive_sign_in(project: Any) -> str | None:
+    """Where the login of the project's Google Drive sign-in is kept."""
+    return next((a["oauth_dir"] for c in project.components or [] if "drivemcp." in str((a := c.attributes or {}).get("url") or "") and a.get("oauth_dir")), None)
+
+
+class Link(BaseModel):
+    url: str = Field(min_length=4, max_length=2000)
+
+
+@router.post("/{project_id}/links/look")
+async def look(project_id: str, request: Link) -> dict[str, Any]:
+    from ..services import connections
+    project, root = _project(project_id)
+
+    def notion_key() -> str | None:
+        try:
+            return connections._token(project, connections._Env(root), connections.SERVICES["notion_databases"], None)[1]
+        except connections.LookupProblem:
+            return None
+    try:
+        there = await asyncio.wait_for(branding_links.look(request.url, notion_key, _drive_sign_in(project)), 170)
+    except branding_links.LinkProblem as e:
+        raise HTTPException(status_code=422, detail={"code": e.needs or "problem", "message": str(e)})
+    except (httpx.HTTPError, TimeoutError):
+        raise HTTPException(status_code=422, detail={"code": "problem", "message": "That page took too long to answer. Try again in a moment."})
+    for old in [k for k, (at, *_rest) in _found.items() if time.monotonic() - at > _KEPT]:
+        _found.pop(old)
+    key = uuid.uuid4().hex
+    _found[key] = (time.monotonic(), project_id, there["items"])
+    return {"look": key, "items": [{"n": n, "name": i["name"], "label": i["label"], "kind": i["kind"]} for n, i in enumerate(there["items"])],
+            "skipped": there["skipped"], "more": there["more"], "signed_in": there["signed_in"]}
+
+
+class Wanted(BaseModel):
+    look: str
+    items: dict[int, str] = Field(min_length=1, max_length=60)
+    """Which ones, and as what: logo, picture, powerpoint, word, excel, letterhead or font."""
+
+
+@router.post("/{project_id}/{step}/links/bring")
+async def bring_links(project_id: str, step: str, request: Wanted) -> dict[str, Any]:
+    at, whose, found = _found.get(request.look, (0.0, "", []))
+    if whose != project_id or time.monotonic() - at > _KEPT:
+        raise HTTPException(status_code=409, detail="It has been a while since this was looked up. Look again, then pick.")
+    if any(n not in range(len(found)) or kind not in branding.KINDS for n, kind in request.items.items()):
+        raise HTTPException(status_code=400, detail="That isn't one of the files that were found.")
+    project, _root = _project(project_id)
+    _one(project, step)
+    picked = [(found[n], kind) for n, kind in request.items.items()]
+    got = await branding_links.fetch([i for i, _ in picked], _drive_sign_in(project))
+    failed: list[dict[str, str]] = []
+    async with _lock(project_id):
+        project, root = _project(project_id)
+        attributes, folder = dict(_one(project, step).attributes or {}), branding.folder_of(root, step)
+        change: dict[str, Any] = {}
+        new: list[Path] = []
+        taken = set(branding._files(folder))
+        try:
+            for (item, kind), data in zip(picked, got):
+                if isinstance(data, str):
+                    failed.append({"name": item["name"], "why": data})
+                    continue
+                try:
+                    name = branding.checked_file(kind, item["name"], data)
+                except branding.BrandingProblem as e:
+                    failed.append({"name": item["name"], "why": str(e)})
+                    continue
+                if name in taken and (folder / name).read_bytes() == data:
+                    pass  # it is here already, maybe as something else
+                else:
+                    stem, end, n = Path(name).stem, Path(name).suffix, 2
+                    while name in taken:
+                        name, n = f"{stem} {n}{end}", n + 1
+                    (folder / name).write_bytes(data)
+                    new.append(folder / name)
+                    taken.add(name)
+                if kind == "font" and not attributes.get("font_files") and (family := branding.font_name(folder / name)):
+                    change["font_family"] = attributes["font_family"] = family
+                label, same = item["label"], {k for s in branding.NAMED for k, p in (attributes.get(s) or {}).items() if p != f"{branding.STEP}/{name}"}
+                while label in same:
+                    label += " 2"
+                now = branding.with_file(attributes, kind, name, label)
+                attributes.update(now)
+                change.update(now)
+            if change:
+                await _write(project_id, step, change, [])
+        except Exception:
+            for f in new:
+                f.unlink(missing_ok=True)
+            raise
+    return {**await read(project_id), "failed": failed, "brought": len(picked) - len(failed)}
 
 
 # Slides

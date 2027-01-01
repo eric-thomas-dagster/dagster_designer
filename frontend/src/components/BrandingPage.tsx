@@ -8,24 +8,11 @@ import { notify } from './Notifications';
 import { ColorField } from './ColorField';
 import { PageHeader } from './PageHeader';
 import { EXAMPLE, SlidePreview } from './SlidePreview';
+import { BrandingFromLink } from './BrandingFromLink';
+import { MyBrandings } from './BrandingMine';
+import { button, input, primary, said, Section } from './brandingParts';
 
-const input = 'w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm';
-const button = 'inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50';
-const primary = 'inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50';
 const FONTS = ['', 'Helvetica, Arial, sans-serif', 'Georgia, serif', 'Verdana, sans-serif', 'Trebuchet MS, sans-serif', 'Times New Roman, serif'];
-
-const said = (e: any): { message: string; code?: string } => {
-  const d = e?.response?.data?.detail;
-  return typeof d === 'object' && d?.message ? d : { message: typeof d === 'string' ? d : e?.message || 'That did not work. Try again.' };
-};
-
-const Section = ({ title, about, children }: { title: string; about?: string; children: ReactNode }) => (
-  <section aria-label={title} className="rounded-lg border border-gray-200 bg-white p-5">
-    <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
-    {about && <p className="mt-0.5 text-xs text-gray-500">{about}</p>}
-    <div className="mt-4">{children}</div>
-  </section>
-);
 
 function FilePicker({ kind, onPick, disabled, children, label }: { kind: BrandFileKind | 'template'; onPick: (f: File) => void; disabled?: boolean; children: ReactNode; label: string }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -105,7 +92,7 @@ function DraftSlides({ projectId, brand, look, logo, pictures, onKept, onClose }
 
 /** One folder in Git that several projects take their branding from. */
 function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?: Brand; onDone: (s: BrandingState) => void }) {
-  const source = brand?.source;
+  const source = brand?.source?.url ? { ...brand.source, url: brand.source.url } : null;
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState<'bring' | 'share' | null>(null);
   const [asked, setAsked] = useState<{ what: 'bring' | 'share'; message: string } | null>(null);
@@ -125,7 +112,7 @@ function SharedFolder({ projectId, brand, onDone }: { projectId: string; brand?:
     } finally { setBusy(null); }
   };
   return (
-    <Section title="Share it between projects" about="Keep one branding in a GitHub repository. Each project has its own copy and takes changes when you press Update.">
+    <Section title="Share it with your team" about="Keep one branding in a GitHub repository. Each project has its own copy and takes changes when you press Update.">
       {source && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
           <GitBranch className="h-4 w-4 text-gray-400" /><span className="min-w-0 truncate">{source.url.replace(/^https:\/\/|\.git$/g, '')}</span>
@@ -184,7 +171,8 @@ function Editor({ projectId, brand, state, onState }: { projectId: string; brand
   const [busy, setBusy] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
   const [stamp, setStamp] = useState(0); // a file under the same name can be a new picture
-  const saved = JSON.stringify(withoutEmpty(brand.settings)), changed = JSON.stringify(withoutEmpty(form)) !== saved;
+  const words = (s: BrandSettings) => JSON.stringify(Object.entries(withoutEmpty(s)).sort(([a], [b]) => a.localeCompare(b)));
+  const saved = words(brand.settings), changed = words(form) !== saved;
   const files = JSON.stringify([brand.settings.logo_path, brand.files]);
   const was = useRef(brand.settings);
   // Files are saved right away: they join what is being typed, which stays.
@@ -211,6 +199,7 @@ function Editor({ projectId, brand, state, onState }: { projectId: string; brand
 
   return (
     <>
+      <MyBrandings projectId={projectId} brand={brand} state={state} unsaved={changed} onDone={onState} />
       <style>{Object.entries(brand.fonts ?? {}).map(([file, name]) => `@font-face{font-family:"${name}";src:url("${url(file)}");font-weight:${/bold|black|heavy/i.test(file) ? 700 : 400};font-style:${/italic|oblique/i.test(file) ? 'italic' : 'normal'}}`).join('\n')}</style>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-5">
@@ -289,6 +278,8 @@ function Editor({ projectId, brand, state, onState }: { projectId: string; brand
         <p className="mt-2 text-xs text-gray-500">{changed ? 'Save your colors first: new slides are made with them.' : 'Without a template, slides use the built-in designs in your colors. Change a downloaded one in PowerPoint and bring it back in.'}</p>
       </Section>
 
+      <BrandingFromLink projectId={projectId} brand={brand} onDone={onState} />
+
       <Section title="Pictures" about="For slides: headshots, photos, or a picture behind everything.">
         <ul className="mb-3 flex flex-wrap gap-3">
           {Object.entries(brand.settings.pictures ?? {}).map(([n, p]) => (
@@ -344,6 +335,7 @@ export function BrandingPage() {
                 <button type="button" className={primary} disabled={making} onClick={make}>{making && <Loader2 className="h-4 w-4 animate-spin" />}{making ? 'Setting it up…' : 'Set up branding'}</button>
                 {!data.ready && <p className="mt-3 text-xs text-gray-500">This project's component library is updated to {data.needs} first.</p>}
               </div>
+              <MyBrandings projectId={projectId} state={data} onDone={onState} />
               <SharedFolder projectId={projectId} onDone={onState} />
             </>
           )}

@@ -1,4 +1,4 @@
-import type { BrandFileKind, BrandSettings, BrandingState, Deck } from '@/lib/branding';
+import type { BrandFileKind, BrandSettings, BrandingState, Deck, FoundFiles, SavedBranding } from '@/lib/branding';
 import { withoutAsks } from '@/lib/agentAsks';
 import type { PipelineTemplate } from '@/lib/pipelineTemplates';
 import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
@@ -5058,6 +5058,13 @@ export const brandingApi = {
   fileUrl: (projectId: string, step: string, name: string) => `${api.defaults.baseURL}/branding/${projectId}/${step}/files/${encodeURIComponent(name)}`,
   use: async (projectId: string, key: string, steps: Record<string, boolean>): Promise<BrandingState> => (await api.post(`/branding/${projectId}/use`, { key, steps }, BRAND_LOAD)).data,
   bring: async (projectId: string, url: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/git/bring`, { url, replace }, BRAND_LOAD)).data,
+  saved: async (): Promise<{ saved: SavedBranding[] }> => (await api.get('/branding/saved')).data,
+  forget: async (name: string): Promise<{ saved: SavedBranding[] }> => (await api.delete(`/branding/saved/${encodeURIComponent(name)}`)).data,
+  bringSaved: async (projectId: string, name: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/saved/${encodeURIComponent(name)}/bring`, { replace }, BRAND_LOAD)).data,
+  saveAs: async (projectId: string, step: string, name: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/${step}/save-as`, { name, replace }, BRAND_LOAD)).data,
+  look: async (projectId: string, url: string): Promise<FoundFiles> => (await api.post(`/branding/${projectId}/links/look`, { url }, BRAND_LOAD)).data,
+  bringFound: async (projectId: string, step: string, look: string, items: Record<number, BrandFileKind>): Promise<BrandingState & { failed: { name: string; why: string }[]; brought: number }> =>
+    (await api.post(`/branding/${projectId}/${step}/links/bring`, { look, items }, BRAND_LOAD)).data,
   newer: async (projectId: string, step: string): Promise<{ newer: boolean; changed_here: boolean; problem?: string }> => (await api.get(`/branding/${projectId}/${step}/git/newer`, { timeout: 60_000 })).data,
   share: async (projectId: string, step: string, url: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/${step}/git/share`, { url, replace }, BRAND_LOAD)).data,
   draft: async (projectId: string, step: string, wish: string, before?: Deck): Promise<{ deck: Deck }> => (await api.post(`/branding/${projectId}/${step}/slides/draft`, { wish, before }, BRAND_LOAD)).data,

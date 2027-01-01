@@ -5,7 +5,8 @@ import { requestAddData, requestGenieAsk, projectNameFromAsk, unusedName, type W
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { readSteps, sayAbout, useProjectStore } from '@/hooks/useProject';
 import { openRecipeEditor } from '@/lib/recipeEditor';
-import { codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
+import { useQuery } from '@tanstack/react-query';
+import { brandingApi, codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
 import { PartitionBackfill } from './PartitionBackfill';
 import { DbtCloudImportModal } from './DbtCloudImportModal';
 import { MigrationImportModal } from './MigrationImportModal';
@@ -70,6 +71,8 @@ export function ProjectManager() {
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectGitRepo, setNewProjectGitRepo] = useState('');
   const [newProjectGitBranch, setNewProjectGitBranch] = useState('main');
+  const [newProjectBranding, setNewProjectBranding] = useState('');
+  const { data: myBrandings } = useQuery({ queryKey: ['my-brandings'], queryFn: () => brandingApi.saved(), enabled: showNewDialog, staleTime: 0 });
   const [importPath, setImportPath] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
   const [codePreview, setCodePreview] = useState<Record<string, string>>({});
@@ -316,7 +319,14 @@ export function ProjectManager() {
 
     try {
       setIsCreating(true);
-      await createProject(newProjectName, undefined, newProjectGitRepo || undefined, newProjectGitBranch);
+      const made = await createProject(newProjectName, undefined, newProjectGitRepo || undefined, newProjectGitBranch);
+      if (newProjectBranding) {
+        // It waits for the project's own setup, so it goes on while the project is already open.
+        void brandingApi.bringSaved(made.id, newProjectBranding).then(() => {
+          if (useProjectStore.getState().currentProject?.id === made.id) return useProjectStore.getState().loadProject(made.id);
+        }).catch(() => notify.error(`The branding ${newProjectBranding} couldn't be added. You can pick it on the Branding page.`));
+        setNewProjectBranding('');
+      }
 
       // No manual post-setup for the Jaffle Shop template: the store's
       // `createProject` -> `pollDependencyStatus` -> `checkAssets` chain
@@ -1172,6 +1182,16 @@ export function ProjectManager() {
                   autoFocus
                 />
               </div>
+
+              {(myBrandings?.saved.length ?? 0) > 0 && (
+                <label className="block text-sm font-medium text-gray-700">
+                  Branding
+                  <select value={newProjectBranding} onChange={(e) => setNewProjectBranding(e.target.value)} className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 font-normal">
+                    <option value="">None</option>
+                    {myBrandings!.saved.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+                  </select>
+                </label>
+              )}
 
               {newProjectGoal === null && (<>
               <div>
