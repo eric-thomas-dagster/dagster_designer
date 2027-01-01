@@ -50,6 +50,7 @@ export function tasksOf(steps: RawStep[]): Task[] {
       notes: [
         s.branch && 'Chooses what runs next',
         s.expand && 'Runs once for each item',
+        strings(s.resources).length > 0 && `Uses ${[...new Set(strings(s.resources))].map((r) => readable(r.replace(/_resource$/, ''))).join(', ')}`,
         rule !== 'all_success' && (RULES.find((r) => r.rule === rule)?.say ?? rule),
         retries > 0 && `If it fails, tries ${retries === 1 ? 'once' : `${retries} times`} more`,
       ].filter(Boolean) as string[],

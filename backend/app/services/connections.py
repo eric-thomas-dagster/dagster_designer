@@ -83,7 +83,8 @@ async def learn_default_keys(project: Any) -> None:
 
 def _mentions(settings: Any, key: str, name: str = "") -> bool:
     if isinstance(settings, dict):
-        return any(_mentions(v, key, str(k)) for k, v in settings.items())
+        # `resources: {redis: redis_resource}` hands a connection to a function's argument, whatever that is called.
+        return any(_mentions(v, key, name if name == "resources" else str(k)) for k, v in settings.items())
     if isinstance(settings, list):
         return any(_mentions(v, key, name) for v in settings)
     return settings == key and "resource" in name
