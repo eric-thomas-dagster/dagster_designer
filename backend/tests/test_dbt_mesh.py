@@ -90,7 +90,9 @@ def test_what_a_project_already_has_in_front_of_its_keys():
 def test_dbt_projects_that_come_in_together_know_each_other(tmp_path, two):
     (tmp_path / "marketing" / "models" / "m.sql").write_text("select * from {{ ref('shop', 'best') }}")
     alone = project_service._enriched_dbt_attributes("shop", tmp_path, [two[0]])
-    assert alone["translation"] == {"key_prefix": "{{ node['resource_type'] }}s"} and "upstream_projects" not in alone
+    assert alone["translation"]["key_prefix"] == "{{ node['resource_type'] }}s" and "upstream_projects" not in alone
+    groups = [Environment().from_string(alone["translation"]["group_name"]).render(spec=NS(group_name=g)) for g in (None, "finance")]
+    assert groups == ["shop", "finance"]  # never "default", and dbt's own groups stay
     shop, marketing = (project_service._enriched_dbt_attributes(n, tmp_path, list(two)) for n in ("shop", "marketing"))
     assert marketing["upstream_projects"] == [{"name": "shop", "project_dir": "{{ project_root }}/shop"}] and "upstream_projects" not in shop
     assert key(shop["translation"]["key"], "model", "shop", "best") == key(marketing["translation"]["key"], "model", "shop", "best") == "shop/models/best"
