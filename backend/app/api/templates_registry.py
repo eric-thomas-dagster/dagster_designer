@@ -17,7 +17,7 @@ from ..services.project_service import project_service
 from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, project_subprocess_env
 from ..services.genie_service import fetch_manifest
 from ..core import offline_bundle
-from ..services import system_tools
+from ..services import branding, system_tools
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 
@@ -2388,7 +2388,7 @@ async def _install_batch_locked(request: BatchInstallRequest):
                     continue
                 ctype = resolve_component_type(project_dir, cid, ctype)
                 props = installed_component_schema_props(project_dir, cid, ctype)
-                attrs = dict(it.attributes or {})
+                attrs = branding.for_new_step(project, ctype, dict(it.attributes or {}), props)
                 merged, dropped = merge_plan_attributes(cid, attrs, set(props) if props else None, props or {})
                 if dropped:
                     print(f"[Install Batch] Dropped unknown attributes for {cid}: {dropped}")

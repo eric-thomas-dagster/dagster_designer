@@ -377,12 +377,13 @@ async def preview_monitor_site(project_id: str, req: MonitorSiteRequest):
 async def create_monitor_site(project_id: str, req: MonitorSiteRequest):
     """Install both components (template only) and write each instance through /templates/configure."""
     from app.api.templates_registry import InstallComponentRequest, configure_component, install_component_via_cli
+    from app.services import branding
 
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     try:
-        components = build_monitor_site_components(req)
+        components = [{**c, "attributes": branding.for_new_step(project, c["type"], c["attributes"])} for c in build_monitor_site_components(req)]
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     existing = {c.id for c in (project.components or [])}

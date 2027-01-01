@@ -3,6 +3,8 @@ import asyncio
 import json
 import subprocess
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.services import branding, branding_deck
@@ -149,3 +151,15 @@ def test_a_font_is_known_by_its_own_name_and_forgotten_with_its_file(tmp_path):
     assert branding.without_file(two, "branding/a.ttf") == ({"font_files": ["branding/b.ttf"]}, [])
     assert branding.without_file(one, "branding/a.ttf") == ({}, ["font_files"])
     assert branding.usable({"font_files": ["/etc/passwd", "x/a.ttf"]}, {"a.ttf", "passwd"}) == {"font_files": ["branding/a.ttf"]}
+
+
+def test_a_new_step_takes_the_branding():
+    def project(*keys):
+        return SimpleNamespace(components=[SimpleNamespace(component_type=branding.TYPE, attributes={"resource_key": k}) for k in keys])
+    page = "dagster_community_components.StaticSiteComponent"
+    assert branding.for_new_step(project("shop"), page, {"a": 1}) == {"a": 1, "branding_key": "shop"}
+    assert branding.for_new_step(project("shop"), page, {"branding_key": None}) == {"branding_key": None}
+    assert branding.for_new_step(project("shop"), page, {}, {"asset_name": {}}) == {}  # an older library, whose page has no such setting
+    for other in (project(), project("shop", "market")):
+        assert branding.for_new_step(other, page, {}) == {}
+    assert branding.for_new_step(project("shop"), "x.DataframeToTableComponent", {}) == {}

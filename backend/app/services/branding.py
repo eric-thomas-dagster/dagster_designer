@@ -61,6 +61,15 @@ def key_of(component: Any) -> str:
     return str((component.attributes or {}).get("resource_key") or "branding")
 
 
+def for_new_step(project: Any, component_type: str, attributes: dict[str, Any], known: Any = None) -> dict[str, Any]:
+    """A new step's settings, with the project's branding when it has just one and the step can take it. `known`: the
+    settings this project's version of the step has."""
+    if str(component_type).rsplit(".", 1)[-1] not in TAKES or "branding_key" in attributes or (known and "branding_key" not in known):
+        return attributes
+    keys = {key_of(c) for c in project.components or [] if is_branding(c)}
+    return {**attributes, "branding_key": keys.pop()} if len(keys) == 1 else attributes
+
+
 def folder_of(root: Path, step: str) -> Path | None:
     return next((p.parent for p in (*root.glob(f"src/*/defs/{step}/defs.yaml"), *root.glob(f"*/defs/{step}/defs.yaml"))), None)
 
