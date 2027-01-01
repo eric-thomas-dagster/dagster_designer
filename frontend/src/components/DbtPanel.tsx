@@ -1448,6 +1448,7 @@ export function DbtPanel({ onOpenFile, onOpenAsset }: DbtPanelProps) {
         open={showAddModel}
         onOpenChange={setShowAddModel}
         projectId={currentProject.id}
+        dbtPath={data?.dbt_project_relative_path ?? undefined}
         onCreated={async (sqlPath) => {
           if (onOpenFile) onOpenFile(sqlPath);
           await refresh();

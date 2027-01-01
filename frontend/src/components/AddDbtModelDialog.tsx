@@ -12,6 +12,8 @@ interface AddDbtModelDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId: string;
+  /** The dbt project on screen: a new model goes there unless another is picked. */
+  dbtPath?: string;
   /** Called after a successful create so callers can regenerate assets
    *  / open the SQL file in the code editor. Passes the sql path
    *  relative to the project root. */
@@ -19,10 +21,10 @@ interface AddDbtModelDialogProps {
 }
 
 const MATERIALIZATIONS = [
-  { value: 'view', label: 'view', hint: 'Recreated each run — cheap for lightweight transforms.' },
-  { value: 'table', label: 'table', hint: 'Dropped and rebuilt each run — good for full-refresh workloads.' },
-  { value: 'incremental', label: 'incremental', hint: 'Only new/changed rows are inserted — needs a unique key + is_incremental() logic.' },
-  { value: 'ephemeral', label: 'ephemeral', hint: 'Compiled inline as a CTE; never materialized.' },
+  { value: 'view', label: 'View', hint: 'Worked out each time someone reads it. Takes no space.' },
+  { value: 'table', label: 'Table', hint: 'Built again in full on every run. Quick to read.' },
+  { value: 'incremental', label: 'Incremental', hint: 'Only adds what is new. Needs a unique key, and is_incremental() in the SQL.' },
+  { value: 'ephemeral', label: 'Ephemeral', hint: 'Not kept in the database. Becomes a part of the models that use it.' },
 ] as const;
 
 const STARTER_SQL = `select
@@ -33,7 +35,7 @@ const STARTER_SQL = `select
 -- or raw sources with {{ source('source_name', 'table_name') }}.
 `;
 
-export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: AddDbtModelDialogProps) {
+export function AddDbtModelDialog({ open, onOpenChange, projectId, dbtPath, onCreated }: AddDbtModelDialogProps) {
   const isDark = useIsDarkMode();
   const [dbtProjects, setDbtProjects] = useState<Array<{
     name: string; relative_path: string; model_paths: string[]; is_git_repo: boolean;
@@ -46,15 +48,15 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
   const [materialization, setMaterialization] = useState<'view' | 'table' | 'incremental' | 'ephemeral'>('view');
   const [sql, setSql] = useState(STARTER_SQL);
   const [description, setDescription] = useState('');
-  const [createTest, setCreateTest] = useState(true);
-  const [testColumn, setTestColumn] = useState('id');
+  const [createTest, setCreateTest] = useState(false);
+  const [testColumn, setTestColumn] = useState('');
   const [saving, setSaving] = useState(false);
   // Compose mode — visual composer generates SQL live and streams it
   // into the same `sql` state, so switching to the SQL tab shows the
   // compiled result ready to fine-tune. AI works the same way: one
   // generate call writes into `sql`, then flips to the SQL tab so the
   // draft always gets a review pass before saving, never saved directly.
-  const [composeMode, setComposeMode] = useState<'visual' | 'sql' | 'ai'>('sql');
+  const [composeMode, setComposeMode] = useState<'visual' | 'sql' | 'ai'>('visual');
   const [aiTask, setAiTask] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
   const { models: availableAiModels, model: aiModel, setModel: setAiModel } = useAiModel(open);
@@ -66,9 +68,9 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
     projectsApi.listDbtProjects(projectId).then((r) => {
       if (cancelled) return;
       setDbtProjects(r.projects);
-      if (r.projects.length > 0 && !dbtProjectPath) {
-        setDbtProjectPath(r.projects[0].relative_path);
-      }
+      const shown = r.projects.find((p) => p.relative_path === dbtPath);
+      if (shown) setDbtProjectPath(shown.relative_path);
+      else if (r.projects.length > 0 && !dbtProjectPath) setDbtProjectPath(r.projects[0].relative_path);
       setLoadingProjects(false);
     }).catch((e) => {
       if (cancelled) return;
@@ -77,12 +79,12 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
     });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, projectId]);
+  }, [open, projectId, dbtPath]);
 
   const nameError = useMemo(() => {
     if (!modelName) return null;
     if (modelName[0]?.match(/[0-9]/)) return 'Must start with a letter.';
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(modelName)) return 'Snake_case only (letters, digits, underscore).';
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(modelName)) return 'Use letters, numbers and _ only.';
     return null;
   }, [modelName]);
 
@@ -96,7 +98,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
     if (isRemote) setComposeMode('sql');
   }, [isRemote]);
 
-  const canSubmit = !!dbtProjectPath && !!modelName && !nameError && sql.trim().length > 0;
+  const canSubmit = !!dbtProjectPath && !!modelName && !nameError && sql.trim().length > 0 && (!createTest || !!testColumn.trim());
 
   const handleGenerateSql = async () => {
     if (!aiTask.trim() || !dbtProjectPath) return;
@@ -113,7 +115,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
       // Draft lands in the SQL tab for review -- never saved directly
       // from here, same as the Visual composer's own generated SQL.
       setComposeMode('sql');
-      notify.success('Draft generated — review it in the SQL tab before saving.');
+      notify.success('Here is a draft. Look it over before you save.');
     } catch (e: any) {
       const detail = e?.response?.data?.detail;
       notify.error(detail || e?.message || 'Failed to generate SQL.');
@@ -212,7 +214,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
                 New dbt model
               </Dialog.Title>
               <p className="text-sm text-gray-500 mt-0.5">
-                Write a SQL file into an existing dbt project. Dagster picks it up on the next reload.
+                Pick where the data comes from and what to do with it, or write the SQL yourself.
               </p>
             </div>
             <Dialog.Close asChild>
@@ -258,7 +260,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
                 )}
               </div>
               <div>
-                <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Materialization</label>
+                <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Built as</label>
                 <select
                   value={materialization}
                   onChange={(e) => setMaterialization(e.target.value as any)}
@@ -309,9 +311,9 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
             {!isRemote && (
               <div className="border-b border-gray-200 flex items-center gap-1">
                 {([
-                  { v: 'visual', label: 'Visual composer', icon: Wand2,     hint: 'Form-driven — pick a source, columns, filters, joins.' },
-                  { v: 'sql',    label: 'SQL editor',      icon: Code2,     hint: 'Write raw SQL directly with dbt jinja.' },
-                  { v: 'ai',     label: 'AI',              icon: Sparkles,  hint: 'Describe the model in plain language — generates SQL you review before saving.' },
+                  { v: 'visual', label: 'Without SQL', icon: Wand2,    hint: 'Pick a table, its columns, filters and joins.' },
+                  { v: 'sql',    label: 'SQL',         icon: Code2,    hint: 'Write the SQL yourself.' },
+                  { v: 'ai',     label: 'Describe it', icon: Sparkles, hint: 'Say what you want. AI writes the SQL for you to look over.' },
                 ] as const).map(({ v, label, icon: Icon, hint }) => (
                   <button
                     key={v}
@@ -426,7 +428,7 @@ export function AddDbtModelDialog({ open, onOpenChange, projectId, onCreated }: 
                     className="w-4 h-4 mt-0.5"
                   />
                   <div>
-                    <div>Add default not_null + unique tests</div>
+                    <div>Test that a column is never empty and never appears twice</div>
                     <div className="mt-1 flex items-center gap-1">
                       <span className="text-[11px] text-gray-500">on column</span>
                       <input
