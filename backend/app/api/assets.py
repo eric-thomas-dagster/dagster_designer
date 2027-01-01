@@ -2936,12 +2936,16 @@ async def get_warehouse_target(project_id: str, asset_key: str):
 
 
 async def _run_pipeline_ops_script(project, payload: dict) -> dict:
+    from ..services.warehouse_recipe_service import read_env_file
+
     project_dir = project_service._get_project_dir(project)
+    env = project_subprocess_env(project_dir, fast_load=True)
+    env.update({k: v for k, v in read_env_file(project_dir).items() if k not in env})  # as `dg` applies them: a step may read `@{env('FOLDER')}`
     try:
         result = await asyncio.to_thread(
             subprocess.run,
             [str(project_service._get_project_python_path(project)), "-m", "scripts.preview_pipeline_ops"],
-            input=json.dumps(payload, default=str), cwd=Path.cwd(), env=project_subprocess_env(project_dir, fast_load=True),
+            input=json.dumps(payload, default=str), cwd=Path.cwd(), env=env,
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **isolated_console_kwargs(),
         )
     except subprocess.TimeoutExpired:
@@ -2996,7 +3000,7 @@ async def _preview_pipeline_step(project_id: str, project, request: PipelineOpsP
     described = describe_steps(engine, steps)[index]
     if not described["editable"]:
         return {"success": False, "error": described["reason"]}
-    run = steps_needed(steps, index)
+    run = steps_needed([*steps[:index], {**steps[index], "operations": request.operations}], index)
     sample_limit = max(1, min(request.sampleLimit, 5000))
     upstreams: dict[str, dict] = {}
     for i in [*run, index]:
@@ -3021,7 +3025,8 @@ async def _preview_pipeline_step(project_id: str, project, request: PipelineOpsP
         "operations": request.operations,
         "sample_limit": request.sampleLimit,
         "project_dir": str(project_service._get_project_dir(project)),
-        "pipeline": {"steps": steps, "target": index, "run": run, "upstreams": upstreams, "source_row_cap": 5000},
+        "pipeline": {"steps": steps, "target": index, "run": run, "upstreams": upstreams, "source_row_cap": 5000,
+                     **{k: (parsed.get("attributes") or {}).get(k) for k in ("parameters", "variables")}},
     })
 
 

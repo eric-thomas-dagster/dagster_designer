@@ -125,12 +125,15 @@ async def run_import(req: RunRequest):
                 env = svc.run_env(await asyncio.to_thread(dagster_ai_service.sign_in_env, planner_env(dict(os.environ))))
                 _, before = await asyncio.gather(
                     community_skill_service.install(source.skill, svc.SKILL_MAX_FILES, work / ".claude" / "skills"),
-                    asyncio.to_thread(svc.prepare_project, out, planner_env(dict(os.environ))),
+                    asyncio.to_thread(svc.prepare_project, out, planner_env(dict(os.environ)), svc.packages_for(source, staged)),
                 )
+                data = await asyncio.to_thread(svc.keep_data, source, staged, out) if before is not None else []
+                if source.data_env:
+                    env[source.data_env] = (out / svc.DATA_FOLDER).as_posix()
 
                 prompt = svc.build_prompt(
                     source, target=req.target, input_path=staged, out=out, pkg=pkg,
-                    project_dir=project_dir, extra=req.extra_instructions, prepared=before is not None, with_tools=bool(other),
+                    project_dir=project_dir, extra=req.extra_instructions, prepared=before is not None, with_tools=bool(other), data=data,
                 )
                 if other and before is None:
                     raise RuntimeError("The empty project couldn't be made. Check the internet connection and try again.")
@@ -159,6 +162,8 @@ async def run_import(req: RunRequest):
                     yield line + "\n"
 
                 if req.target == "existing":
+                    await asyncio.to_thread(svc.keep_data, source, staged, project_dir)
+                    await asyncio.to_thread(svc.point_to_data, source, project_dir)
                     yield _event(event="imported", project_id=project.id, target="existing")
                     return
                 root = svc.find_project_root(out)
@@ -172,7 +177,10 @@ async def run_import(req: RunRequest):
                     return
                 yield _event(event="stage", message="Creating the Designer project and installing its dependencies…")
                 shutil.rmtree(root / ".venv", ignore_errors=True)
+                if before is None:
+                    await asyncio.to_thread(svc.keep_data, source, staged, root)
                 new_project = await asyncio.to_thread(project_service.import_project, str(root))
+                await asyncio.to_thread(svc.point_to_data, source, project_service._get_project_dir(new_project))
                 new_project.name = req.project_name.strip()
                 new_project.description = f"Imported from {source.label} ({input_path.name})"
                 project_service._save_project(new_project)

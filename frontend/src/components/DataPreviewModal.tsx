@@ -2210,7 +2210,7 @@ export function DataPreviewModal({
                         >
                           {existingPipeline.steps.map((st) => (
                             <option key={st.index} value={st.index} disabled={!st.editable} title={st.reason || undefined}>
-                              {st.index + 1}. {st.id} ({st.op_count} op{st.op_count === 1 ? '' : 's'}){st.editable ? '' : ' (can\'t be edited here)'}
+                              {st.index + 1}. {st.id}{st.editable || st.op_count ? ` (${st.op_count} op${st.op_count === 1 ? '' : 's'})` : ''}{st.editable ? '' : ' (can\'t be edited here)'}
                             </option>
                           ))}
                         </select>

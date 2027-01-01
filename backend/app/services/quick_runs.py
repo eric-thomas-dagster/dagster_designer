@@ -58,6 +58,16 @@ def one_after_another(project: Any, keys: list[str]) -> bool:
     return len(links) == len(ids) - 1 and all(n < 2 for n in [*before.values(), *after.values()])
 
 
+def steps_of_one_pipeline(project: Any, keys: list[str]) -> bool:
+    """Whether this is one pipeline component whose steps are assets of their own (`step_execution: asset_per_step`), with at most
+    a few other steps, such as the files it reads. Without that setting the same work is one step in one process."""
+    by_step = {c.id for c in getattr(project, "components", None) or [] if (c.attributes or {}).get("step_execution") == "asset_per_step"}
+    made_by = {(n.data or {}).get("asset_key") or n.id: (n.data or {}).get("component_id") for n in project.graph.nodes if n.node_kind == "asset"}
+    behind = [made_by.get(k) for k in keys]
+    pipelines = {c for c in behind if c in by_step}
+    return len(pipelines) == 1 and sum(c not in by_step for c in behind) <= 3
+
+
 def has_own_executor(project_dir: Path) -> bool:
     """A project that says how its steps run keeps that."""
     for f in (project_dir / "src").rglob("*"):
@@ -73,6 +83,6 @@ def has_own_executor(project_dir: Path) -> bool:
 def in_one_process(project: Any, project_dir: Path, keys: list[str], config: dict[str, Any] | None) -> dict[str, Any] | None:
     """The run's config, with its steps in the run's own process where nothing could run side by side anyway: a process for each
     step took 3 s to start and 3 to end."""
-    if (config or {}).get("execution") or not one_after_another(project, keys) or has_own_executor(project_dir):
+    if (config or {}).get("execution") or not (one_after_another(project, keys) or steps_of_one_pipeline(project, keys)) or has_own_executor(project_dir):
         return config
     return {**(config or {}), "execution": {"config": {"in_process": {}}}}

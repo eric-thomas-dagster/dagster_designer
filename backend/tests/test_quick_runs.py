@@ -64,3 +64,17 @@ def test_a_day_that_is_missing_above_is_made_too(tmp_path, monkeypatch):
     above = lambda day: asyncio.run(projects._upstream_without_that_day(p, ["note"], day, tmp_path))  # noqa: E731
     assert above("2026-01-01") == ["reviews"]  # raw has that day
     assert above("2026-01-02") == ["raw", "reviews"]  # started but never made
+
+
+def test_a_pipeline_whose_steps_are_assets_runs_in_one_process():
+    """An imported workflow: two files it reads, and one pipeline component with a box for each step."""
+    p = project([("orders", "x_steps/a"), ("items", "x_steps/b"), ("x_steps/a", "x_steps/c"), ("x_steps/b", "x_steps/c"), ("x_steps/c", "x")],
+                "orders", "items", "x_steps/a", "x_steps/b", "x_steps/c", "x")
+    for n in p.graph.nodes:
+        n.data["component_id"] = "flow" if n.data["asset_key"].startswith("x") else n.data["asset_key"]
+    p.components = [NS(id="flow", attributes={"step_execution": "asset_per_step"}), NS(id="orders", attributes={}), NS(id="items", attributes={})]
+    keys = [n.data["asset_key"] for n in p.graph.nodes]
+    assert quick_runs.steps_of_one_pipeline(p, keys)
+    assert not quick_runs.steps_of_one_pipeline(p, ["orders", "items"])
+    p.components[0].attributes = {}
+    assert not quick_runs.steps_of_one_pipeline(p, keys)

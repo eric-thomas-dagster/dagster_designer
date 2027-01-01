@@ -120,8 +120,8 @@ def test_steps_needed_follows_refs_and_joins():
     steps = MULTI["attributes"]["steps"]
     assert steps_needed(steps, 2) == [0, 1]
     assert steps_needed(steps, 1) == []
-    sql_step = {"id": "q", "source": {"kind": "ref", "ref": "orders"}, "operations": [{"op": "sql", "sql": "select 1"}]}
-    assert steps_needed(steps[:3] + [sql_step], 3) == [0, 1, 2]
+    sql_step = {"id": "q", "source": {"kind": "ref", "ref": "orders"}, "operations": [{"op": "sql", "sql": "select * from self join Customers using (id)"}]}
+    assert steps_needed(steps[:3] + [sql_step], 3) == [0, 1]  # only the steps its text names
 
 
 @pytest.mark.parametrize("attrs", [
@@ -137,10 +137,31 @@ def test_not_editable_shapes_say_why(attrs):
         write_recipe({"type": PANDAS, "attributes": attrs}, [])
 
 
-def test_inline_source_only_for_polars():
+def test_rows_typed_into_a_pipeline_can_be_opened():
     attrs = {"asset_name": "x", "source": {"kind": "inline", "rows": [{"a": 1}]}, "operations": []}
-    assert read_recipe({"type": POLARS, "attributes": attrs})["editable"]
-    assert not read_recipe({"type": PANDAS, "attributes": attrs})["editable"]
+    for engine in (POLARS, PANDAS):
+        info = read_recipe({"type": engine, "attributes": attrs})
+        assert info["editable"] and info["source_label"] == "rows typed in here"
+
+
+def test_steps_without_operations_are_named_and_say_why():
+    """A migrated workflow: rows typed in, Python for one tool, a file written."""
+    steps = [
+        {"id": "items", "source": {"kind": "inline", "rows": [{"a": 1}]}, "operations": []},
+        {"name": "ranked", "op": "call_python", "function": "shop.code:rank"},
+        {"name": "saved", "op": "write", "input": "ranked", "kind": "csv", "path": "x.csv"},
+        {"id": "top", "source": {"kind": "ref", "ref": "ranked"}, "operations": [{"op": "sql", "sql": "select * from self"}]},
+        {"name": "walk", "op": "until", "condition": "@true", "steps": []},
+        {"id": "after", "source": {"kind": "ref", "ref": "walk"}, "operations": []},
+    ]
+    info = read_recipe({"type": PANDAS, "attributes": {"asset_name": "x", "steps": steps}})
+    assert [(s["id"], s["editable"]) for s in info["steps"]] == [
+        ("items", True), ("ranked", False), ("saved", False), ("top", True), ("walk", False), ("after", False)]
+    assert info["step_id"] == "top" and steps_needed(steps, 3) == [1]
+    why = {s["id"]: s["reason"] for s in info["steps"]}
+    assert "shop.code:rank" in why["ranked"] and "file or table" in why["saved"] and "until" in why["walk"]
+    with pytest.raises(ValueError, match="saves rows"):
+        write_recipe({"type": PANDAS, "attributes": {"asset_name": "x", "steps": steps}}, [], step=2)
 
 
 def test_new_polars_attributes():
