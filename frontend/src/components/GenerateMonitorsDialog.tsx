@@ -109,7 +109,7 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
   const createAll = async () => {
     if (accepted.size === 0) { notify.error('Accept at least one proposal.'); return; }
     setCreating(true);
-    let ok = 0, fail = 0;
+    let ok = 0, fail = 0, drafts = 0;
     const createdNames: string[] = [];
     // Each addMonitor call writes to its own independent
     // defs/monitors/<name>/ directory -- no shared file between them, so
@@ -129,8 +129,9 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
           column: p.column || undefined,
           params_json: p.params,
           schedule_cron: p.schedule_cron || undefined,
+          schedule_timezone: p.schedule_cron ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined,
           run_on_materialization: p.run_on_materialization ?? true,
-        }).then(() => p.name);
+        }).then((r) => { if (r.draft) drafts++; return p.name; });
       })
     );
     for (const result of results) {
@@ -142,7 +143,7 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
         fail++;
       }
     }
-    if (ok > 0) {
+    if (ok > drafts) {
       // Each addMonitor call above only writes a defs.yaml -- it doesn't
       // update the project's stored graph, so the Monitors page's own
       // Refresh would just re-read the same stale list. Every other
@@ -172,8 +173,9 @@ export function GenerateMonitorsDialog({ open, onOpenChange, projectId, onGenera
       }
     }
     setCreating(false);
-    if (ok > 0) notify.success(`Created ${ok} monitor${ok === 1 ? '' : 's'}`);
-    if (fail > 0) notify.error(`${fail} proposal${fail === 1 ? '' : 's'} failed — check console.`);
+    if (drafts > 0) { notify.success(`Saved ${drafts} check${drafts === 1 ? '' : 's'} as one draft. ${drafts === 1 ? 'It runs' : 'They run'} on Dagster+ once the pull request is merged.`); window.dispatchEvent(new Event('designer:open-drafts')); }
+    else if (ok > 0) notify.success(`Created ${ok} monitor${ok === 1 ? '' : 's'}`);
+    if (fail > 0) notify.error(`${fail} proposal${fail === 1 ? '' : 's'} could not be added${drafts ? ' to a live project' : ''}.`);
     if (ok > 0) {
       onGenerated?.();
       onOpenChange(false);

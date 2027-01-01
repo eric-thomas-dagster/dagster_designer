@@ -10,15 +10,15 @@ const FIELD = 'rounded-md border border-gray-300 bg-white px-2 py-1.5';
 const LOOKS = [['email', 'an email address'], ['web', 'a web address'], ['phone', 'a phone number'], ['digits', 'only digits']];
 
 /** With the others, or at a time of its own (a cron expression). */
-export function OwnTime({ label, rest, start, timezone, cron, onChange }: {
-  label: string; rest: string; start: When; timezone: string; cron: string | undefined; onChange: (cron: string | undefined) => void;
+export function OwnTime({ label, rest, own = 'At its own time', start, timezone, cron, onChange }: {
+  label: string; rest: string; own?: string; start: When; timezone: string; cron: string | undefined; onChange: (cron: string | undefined) => void;
 }) {
   const [when, setWhen] = useState<When>(() => (cron ? whenOf(cron) : start));
   return (
     <div>
       <select aria-label={label} value={cron === undefined ? 'rest' : 'own'} onChange={(e) => onChange(e.target.value === 'own' ? buildCron(when) : undefined)} className={`${FIELD} max-w-full`}>
         <option value="rest">{rest}</option>
-        <option value="own">At its own time</option>
+        <option value="own">{own}</option>
       </select>
       {cron !== undefined && <div className="mt-2"><WhenPicker when={when} setWhen={(next) => { const w = next(when); setWhen(w); onChange(buildCron(w)); }} timezone={timezone} /></div>}
     </div>

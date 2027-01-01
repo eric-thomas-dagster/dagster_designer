@@ -9,7 +9,8 @@ import { useQuery } from '@tanstack/react-query';
 import { projectsApi, assetsApi, watchApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { AddWatchedCheck } from './AddWatchedCheck';
-import { cronToWords } from '@/lib/planSummary';
+import { OwnTime } from './AddCheck';
+import { whenOf } from '@/lib/quickSchedule';
 import { notify } from './Notifications';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 
@@ -47,40 +48,43 @@ interface CheckKindDef {
   default_params?: Record<string, any>;
 }
 
+/** The ones the library has no step for, so they can't go to Dagster+. */
+const NOT_LIVE = new Set<CheckKind>(['freshness', 'distribution_drift', 'quantile_check', 'schema_change', 'referential_integrity', 'zero_count', 'any']);
+
 const CHECK_KINDS: CheckKindDef[] = [
   // Core presets — dedicated forms
-  { id: 'freshness',            label: 'Freshness',            hint: 'Fail when the asset hasn\'t been updated for N seconds.',                     icon: Clock,       implementations: ['enhanced_check'],             requires_column: false,      group: 'core' },
-  { id: 'row_count',            label: 'Row count',            hint: 'Volume drop / spike (min, max, Z-score anomaly).',                            icon: Layers,      implementations: ['enhanced_check'],             requires_column: false,         group: 'volume' },
-  { id: 'null_ratio',           label: 'Null ratio',           hint: 'Fail when a column has more than X% nulls.',                                  icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,      group: 'value' },
-  { id: 'uniqueness',           label: 'Uniqueness',           hint: 'Every value in the column must be unique.',                                   icon: ShieldCheck, implementations: ['enhanced_check', 'dbt_test'], requires_column: true, group: 'value' },
-  { id: 'not_null',             label: 'Not null',             hint: 'No null values in this column.',                                              icon: ShieldCheck, implementations: ['dbt_test', 'enhanced_check'], requires_column: true,               group: 'value' },
-  { id: 'accepted_values',      label: 'Accepted values',      hint: 'Column value must be in a fixed set.',                                        icon: ShieldCheck, implementations: ['dbt_test', 'enhanced_check'], requires_column: true,        group: 'value' },
-  { id: 'accepted_range',       label: 'Accepted range',       hint: 'Numeric column must fall in [min, max].',                                     icon: ShieldCheck, implementations: ['enhanced_check', 'dbt_test'], requires_column: true,   group: 'value' },
+  { id: 'freshness',            label: 'How recent it is', hint: 'Fails when it hasn\'t been updated for a while.',                     icon: Clock,       implementations: ['enhanced_check'],             requires_column: false,      group: 'core' },
+  { id: 'row_count',            label: 'Number of rows', hint: 'Too few, too many, or unusual.',                            icon: Layers,      implementations: ['enhanced_check'],             requires_column: false,         group: 'volume' },
+  { id: 'null_ratio',           label: 'Share of blanks', hint: 'Fails when too much of a column is empty.',                                  icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,      group: 'value' },
+  { id: 'uniqueness',           label: 'No duplicates', hint: 'Every value in the column appears once.',                                   icon: ShieldCheck, implementations: ['enhanced_check', 'dbt_test'], requires_column: true, group: 'value' },
+  { id: 'not_null',             label: 'No blanks', hint: 'Every row has a value in this column.',                                              icon: ShieldCheck, implementations: ['dbt_test', 'enhanced_check'], requires_column: true,               group: 'value' },
+  { id: 'accepted_values',      label: 'Only these values', hint: 'The column holds nothing outside a fixed list.',                                        icon: ShieldCheck, implementations: ['dbt_test', 'enhanced_check'], requires_column: true,        group: 'value' },
+  { id: 'accepted_range',       label: 'Between two numbers', hint: 'Every value is within a lowest and a highest.',                                     icon: ShieldCheck, implementations: ['enhanced_check', 'dbt_test'], requires_column: true,   group: 'value' },
   // Advanced presets — JSON params
-  { id: 'distribution_drift',   label: 'Distribution drift',   hint: 'KS test / PSI against a historical baseline.',                                icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,      group: 'anomaly',  default_params: { column: '<col>', method: 'ks', p_threshold: 0.05, baseline_window: 30 } },
-  { id: 'anomaly_detection',    label: 'Anomaly detection',    hint: 'Z-score / IQR against rolling history for any numeric metric.',                icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: false,        group: 'anomaly',  default_params: { metric: 'row_count', method: 'zscore', threshold: 3.0, window: 30 } },
-  { id: 'mean_shift',           label: 'Mean shift',           hint: 'Column mean drift vs historical baseline.',                                    icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,            group: 'anomaly',  default_params: { column: '<col>', max_delta_pct: 20, baseline_window: 14 } },
-  { id: 'stddev_check',         label: 'Stddev check',         hint: 'Column stddev inside an allowed band.',                                        icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,            group: 'anomaly',  default_params: { column: '<col>', max_stddev: 10 } },
-  { id: 'quantile_check',       label: 'Quantile check',       hint: 'P95 / P99 / any quantile against a threshold.',                                icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,  group: 'anomaly',  default_params: { column: '<col>', quantile: 0.95, max_value: 1000 } },
-  { id: 'regex_match',          label: 'Regex match',          hint: 'All values in a column match a regex pattern.',                                icon: Code2,       implementations: ['enhanced_check'],             requires_column: true,          group: 'value',    default_params: { column: '<col>', pattern: '^.+$' } },
-  { id: 'schema_change',        label: 'Schema change',        hint: 'Fail if columns / types change vs a snapshot.',                                icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: false,         group: 'schema',   default_params: { fail_on: ['column_added', 'column_removed', 'type_changed'] } },
-  { id: 'referential_integrity',label: 'Referential integrity',hint: 'Every value in col X must exist in ref(other).col Y.',                         icon: ShieldCheck, implementations: ['enhanced_check', 'dbt_test'], requires_column: true,  group: 'schema',   default_params: { column: '<col>', to_asset: '<other_asset>', to_column: '<col>' } },
-  { id: 'duplicate_count',      label: 'Duplicate count',      hint: 'Count of duplicated key(s) below threshold.',                                  icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,           group: 'value',    default_params: { columns: ['<col>'], max_duplicates: 0 } },
-  { id: 'zero_count',           label: 'Zero count',           hint: 'Fail if number of rows with 0 / null / missing key exceeds a threshold.',      icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,           group: 'volume',   default_params: { column: '<col>', max_zeros: 0 } },
-  { id: 'sum_check',            label: 'Sum check',            hint: 'Column sum inside an allowed range.',                                          icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,        group: 'volume',   default_params: { column: '<col>', min_sum: 0 } },
-  { id: 'min_max_check',        label: 'Min / max',            hint: 'Column min or max above / below a threshold.',                                 icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,         group: 'value',    default_params: { column: '<col>', min_of_min: null, max_of_max: null } },
+  { id: 'distribution_drift',   label: 'Values spread differently', hint: 'Compares how the values are spread with earlier runs.',                                icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,      group: 'anomaly',  default_params: { column: '<col>', method: 'ks', p_threshold: 0.05, baseline_window: 30 } },
+  { id: 'anomaly_detection',    label: 'Unusual number', hint: 'A number that is far from what it was in earlier runs.',                icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: false,        group: 'anomaly',  default_params: { metric: 'row_count', method: 'zscore', threshold: 3.0, window: 30 } },
+  { id: 'mean_shift',           label: 'Average changed', hint: 'The average moved too far from earlier runs.',                                    icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,            group: 'anomaly',  default_params: { column: '<col>', max_delta_pct: 20, baseline_window: 14 } },
+  { id: 'stddev_check',         label: 'How much values vary', hint: 'Fails when values are too far apart.',                                        icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,            group: 'anomaly',  default_params: { column: '<col>', max_stddev: 10 } },
+  { id: 'quantile_check',       label: 'Highest few values', hint: 'The top 5% (or another part) stays under a limit.',                                icon: Sparkles,    implementations: ['enhanced_check'],             requires_column: true,  group: 'anomaly',  default_params: { column: '<col>', quantile: 0.95, max_value: 1000 } },
+  { id: 'regex_match',          label: 'Follows a pattern', hint: 'Every value looks like the pattern says, such as an email address.',                                icon: Code2,       implementations: ['enhanced_check'],             requires_column: true,          group: 'value',    default_params: { column: '<col>', pattern: '^.+$' } },
+  { id: 'schema_change',        label: 'Columns changed', hint: 'Fails when a column is added, gone or of another type.',                                icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: false,         group: 'schema',   default_params: { fail_on: ['column_added', 'column_removed', 'type_changed'] } },
+  { id: 'referential_integrity',label: 'Exists in another table', hint: 'Every value is also in a column of another table.',                         icon: ShieldCheck, implementations: ['enhanced_check', 'dbt_test'], requires_column: true,  group: 'schema',   default_params: { column: '<col>', to_asset: '<other_asset>', to_column: '<col>' } },
+  { id: 'duplicate_count',      label: 'Few duplicates', hint: 'No more repeated values than you allow.',                                  icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,           group: 'value',    default_params: { columns: ['<col>'], max_duplicates: 0 } },
+  { id: 'zero_count',           label: 'Not too many zeros', hint: 'Counts the rows with a zero or nothing.',      icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,           group: 'volume',   default_params: { column: '<col>', max_zeros: 0 } },
+  { id: 'sum_check',            label: 'Total of a column', hint: 'The total is within a lowest and a highest.',                                          icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,        group: 'volume',   default_params: { column: '<col>', min_sum: 0 } },
+  { id: 'min_max_check',        label: 'Lowest and highest', hint: 'The smallest and largest value stay within limits.',                                 icon: ShieldCheck, implementations: ['enhanced_check'],             requires_column: true,         group: 'value',    default_params: { column: '<col>', min_of_min: null, max_of_max: null } },
   // Full escape hatches
-  { id: 'custom',               label: 'Custom SQL / Python',  hint: 'Write your own logic — SQL for dbt tests, Python for enhanced checks.',        icon: Code2,       implementations: ['enhanced_check', 'dbt_test'], requires_column: false,         group: 'custom' },
-  { id: 'any',                  label: 'Any kind (advanced)',  hint: 'Type any kind supported by your enhanced-check component. Params as JSON.',    icon: Wand2,       implementations: ['enhanced_check'],             requires_column: false,   group: 'custom',   default_params: {} },
+  { id: 'custom',               label: 'Your own SQL or Python', hint: 'Write the check yourself.',        icon: Code2,       implementations: ['enhanced_check', 'dbt_test'], requires_column: false,         group: 'custom' },
+  { id: 'any',                  label: 'Another kind (advanced)', hint: 'Type the name of a kind and its settings as JSON.',    icon: Wand2,       implementations: ['enhanced_check'],             requires_column: false,   group: 'custom',   default_params: {} },
 ];
 
 const GROUP_ORDER: Array<{ id: CheckKindDef['group']; label: string }> = [
-  { id: 'core',    label: 'Freshness & volume' },
-  { id: 'volume',  label: 'Volume + counts' },
-  { id: 'value',   label: 'Value integrity' },
-  { id: 'schema',  label: 'Schema & referential' },
-  { id: 'anomaly', label: 'Anomaly detection' },
-  { id: 'custom',  label: 'Custom / escape hatches' },
+  { id: 'core',    label: 'How recent' },
+  { id: 'volume',  label: 'Rows and totals' },
+  { id: 'value',   label: 'Values in a column' },
+  { id: 'schema',  label: 'Columns and other tables' },
+  { id: 'anomaly', label: 'Unusual changes' },
+  { id: 'custom',  label: 'Your own' },
 ];
 
 const STARTER_CUSTOM_SQL = `-- Returns rows *when the check should fail*.
@@ -100,9 +104,10 @@ const STARTER_CUSTOM_PYTHON = [
 
 export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initialTargetAsset }: AddMonitorDialogProps) {
   const isDark = useIsDarkMode();
+  const live = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
   // Step state — a very lightweight wizard. We show all sections at
   // once but scope validation to what's currently active.
-  const [step, setStep] = useState<'kind' | 'target' | 'config' | 'schedule' | 'review'>('kind');
+  const [step, setStep] = useState<'kind' | 'target' | 'config' | 'review'>('kind');
   const [generatingPreview, setGeneratingPreview] = useState(false);
   const [assets, setAssets] = useState<string[]>([]);
   const [dbtProjects, setDbtProjects] = useState<Array<{ relative_path: string; name: string }>>([]);
@@ -111,13 +116,17 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
   // Core config
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [checkKind, setCheckKind] = useState<CheckKind>('freshness');
+  const [checkKind, setCheckKind] = useState<CheckKind>(live ? 'row_count' : 'freshness');
   const [implementation, setImplementation] = useState<Implementation>('enhanced_check');
   const [severity, setSeverity] = useState<'error' | 'warn' | 'info'>('error');
   const [targetAsset, setTargetAsset] = useState<string>('');
   const [column, setColumn] = useState<string>('');
   const [dbtProjectPath, setDbtProjectPath] = useState<string>('');
   const [dbtModelUid, setDbtModelUid] = useState<string>('');
+
+  /** When it also runs by itself, besides each time the table or file is made. */
+  const [cron, setCron] = useState<string | undefined>();
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   // Kind-specific config
   const [maxAgeSeconds, setMaxAgeSeconds] = useState<string>('3600');
@@ -139,10 +148,6 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
   const [advancedParamsJson, setAdvancedParamsJson] = useState<string>('{}');
 
   // Schedule + routing
-  const [scheduleMode, setScheduleMode] = useState<'none' | 'cron' | 'interval'>('none');
-  const [scheduleCron, setScheduleCron] = useState<string>('0 * * * *');
-  const [scheduleInterval, setScheduleInterval] = useState<string>('60');
-  const [runOnMaterialize, setRunOnMaterialize] = useState<boolean>(true);
 
   const [saving, setSaving] = useState(false);
 
@@ -230,8 +235,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     setMaxNullRatio('0.05'); setAcceptedValues([]); setPendingValue('');
     setMinValue(''); setMaxValue('');
     setCustomSql(STARTER_CUSTOM_SQL); setCustomPython(STARTER_CUSTOM_PYTHON); setCustomLang('sql');
-    setScheduleMode('none'); setScheduleCron('0 * * * *'); setScheduleInterval('60');
-    setRunOnMaterialize(true);
+    setCron(undefined);
   };
 
   // A name that fits, so nobody has to think one up. It can still be changed, or emptied.
@@ -271,7 +275,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     }
     setSaving(true);
     try {
-      await projectsApi.addMonitor(projectId, {
+      const added = await projectsApi.addMonitor(projectId, {
         implementation,
         name: name.trim(),
         target_asset_key: implementation === 'dbt_test' ? (selectedDbtModel?.name ?? targetAsset) : targetAsset.trim(),
@@ -291,12 +295,20 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
         max_value: checkKind === 'accepted_range' && maxValue ? Number(maxValue) : undefined,
         custom_sql: checkKind === 'custom' && customLang === 'sql' ? customSql : undefined,
         custom_python: checkKind === 'custom' && customLang === 'python' ? customPython : undefined,
-        schedule_cron: scheduleMode === 'cron' ? scheduleCron : undefined,
-        schedule_interval_minutes: scheduleMode === 'interval' ? Number(scheduleInterval) : undefined,
-        run_on_materialization: runOnMaterialize,
+        schedule_cron: implementation === 'dbt_test' ? undefined : cron,
+        schedule_timezone: cron ? timezone : undefined,
+        run_on_materialization: true,
         dbt_relative_path: implementation === 'dbt_test' ? dbtProjectPath : undefined,
         dbt_model_unique_id: implementation === 'dbt_test' ? dbtModelUid : undefined,
       });
+      if (added.draft) {
+        notify.success('Saved as a draft. It runs on Dagster+ once its pull request is merged.');
+        window.dispatchEvent(new Event('designer:open-drafts'));
+        onSaved?.();
+        onOpenChange(false);
+        reset();
+        return;
+      }
       // Writing the monitor's defs.yaml (or dbt test) doesn't update the
       // project's stored graph by itself -- same reason every other
       // "write a new component" dialog in the app (CreatePythonAssetDialog,
@@ -384,7 +396,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
           {/* Steps */}
           <div className={watchedIn ? 'hidden' : 'contents'}>
           <div className="border-b border-gray-100 flex items-center px-5 gap-1 text-xs">
-            {(['kind', 'target', 'config', 'schedule', 'review'] as const).map((s, i) => (
+            {(['kind', 'target', 'config', 'review'] as const).map((s, i) => (
               <button
                 key={s}
                 onClick={() => setStep(s)}
@@ -395,7 +407,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                 }`}
               >
                 <span className="text-gray-400 mr-1">{i + 1}.</span>
-                {s === 'kind' ? 'What' : s === 'target' ? 'Where' : s === 'config' ? 'How' : s === 'schedule' ? 'When' : 'Review'}
+                {s === 'kind' ? 'What' : s === 'target' ? 'Where' : s === 'config' ? 'How' : 'Review'}
               </button>
             ))}
           </div>
@@ -413,13 +425,8 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                   </label>
                 )}
                 <h3 className="text-sm font-semibold text-gray-900">What are we checking for?</h3>
-                <p className="text-[11px] text-gray-500 -mt-2">
-                  Enhanced Asset Checks support many more kinds than we can fit on one screen — the picker below is a
-                  curated jumping-off point. Use <span className="font-mono">Any kind (advanced)</span> at the bottom to
-                  configure any kind name + params your component supports.
-                </p>
                 {GROUP_ORDER.map((g) => {
-                  const kinds = CHECK_KINDS.filter((k) => k.group === g.id);
+                  const kinds = CHECK_KINDS.filter((k) => k.group === g.id && !(live && NOT_LIVE.has(k.id)));
                   if (kinds.length === 0) return null;
                   return (
                     <div key={g.id}>
@@ -775,41 +782,6 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
               </div>
             )}
 
-            {step === 'schedule' && (
-              <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-gray-900">When does it run?</h3>
-                <div className="space-y-2">
-                  <label className="flex items-start gap-2 cursor-pointer">
-                    <input type="checkbox" checked={runOnMaterialize} onChange={(e) => setRunOnMaterialize(e.target.checked)} className="mt-0.5 w-4 h-4" />
-                    <div>
-                      <div className="text-sm text-gray-900 font-medium">Every time the table or file is made</div>
-                      <div className="text-[11px] text-gray-500">Right after it runs, on the new data. Best for most checks.</div>
-                    </div>
-                  </label>
-                </div>
-                <div>
-                  <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Also on a schedule</label>
-                  <div className="flex items-center gap-0.5 bg-gray-100 rounded p-0.5 w-fit mb-2">
-                    {(['none', 'cron', 'interval'] as const).map((m) => (
-                      <button key={m} type="button" onClick={() => setScheduleMode(m)}
-                        className={`px-2.5 py-1 text-xs rounded ${scheduleMode === m ? 'bg-white shadow-sm font-medium text-gray-900' : 'text-gray-600'}`}>
-                        {m === 'none' ? 'No extra schedule' : m === 'cron' ? 'Cron' : 'Every N minutes'}
-                      </button>
-                    ))}
-                  </div>
-                  {scheduleMode === 'cron' && (
-                    <input value={scheduleCron} onChange={(e) => setScheduleCron(e.target.value)} placeholder="0 * * * *"
-                      className="w-full h-9 px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                  )}
-                  {scheduleMode === 'interval' && (
-                    <input value={scheduleInterval} onChange={(e) => setScheduleInterval(e.target.value)} placeholder="60"
-                      className="w-full h-9 px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                  )}
-                </div>
-
-              </div>
-            )}
-
             {step === 'review' && (
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold text-gray-900">Review + save</h3>
@@ -820,12 +792,11 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                       className="w-full h-9 px-3 py-2 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
                   </div>
                   <div>
-                    <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">Severity</label>
-                    <select value={severity} onChange={(e) => setSeverity(e.target.value as any)}
+                    <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">When it fails</label>
+                    <select aria-label="When it fails" value={severity} onChange={(e) => setSeverity(e.target.value as any)}
                       className="w-full h-9 px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
-                      <option value="error">Error</option>
-                      <option value="warn">Warn</option>
-                      <option value="info">Info</option>
+                      <option value="error">It counts as a problem</option>
+                      <option value="warn">It only warns</option>
                     </select>
                   </div>
                   <div className="col-span-2">
@@ -834,23 +805,19 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                       className="w-full h-9 px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500" />
                   </div>
                 </div>
+                {implementation !== 'dbt_test' && (
+                  <div>
+                    <label className="text-[10px] uppercase tracking-wider text-gray-500 mb-1 block">When it runs</label>
+                    <OwnTime label="When it runs" rest="Each time the table or file is made" own="Each time it is made, and also by itself" start={whenOf('0 6 * * *')} timezone={timezone} cron={cron} onChange={setCron} />
+                    {cron !== undefined && <p className="mt-1 text-xs text-gray-600">At that time only the check runs. The table or file isn&apos;t made again.</p>}
+                  </div>
+                )}
                 <div className="p-3 bg-gray-50 border border-gray-200 rounded text-xs space-y-1">
                   <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Check</span> <span className="font-mono">{kindDef.label}</span></div>
-                  <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Implementation</span> <span className="font-mono">{implementation}</span></div>
                   <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Target</span> <span className="font-mono">{implementation === 'dbt_test' ? (selectedDbtModel?.name ?? '?') : targetAsset || '?'}</span></div>
                   {kindDef.requires_column && <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Column</span> <span className="font-mono">{column || '?'}</span></div>}
-                  <div className="flex items-baseline gap-2"><span className="text-gray-500 w-32">Schedule</span> <span className="font-mono">
-                    {runOnMaterialize && 'every time it is made'}{runOnMaterialize && scheduleMode !== 'none' && ' + '}
-                    {scheduleMode === 'cron' && (cronToWords(scheduleCron) ?? `cron ${scheduleCron}`).toLowerCase()}
-                    {scheduleMode === 'interval' && `every ${scheduleInterval} minutes`}
-                    {!runOnMaterialize && scheduleMode === 'none' && 'manual only'}
-                  </span></div>
                 </div>
-                <p className="text-[10px] text-gray-500 italic">
-                  {implementation === 'dbt_test'
-                    ? 'Will be written to your dbt project\'s schema.yml (custom SQL → tests/*.sql).'
-                    : 'Will be written to src/<project>/defs/monitors/<name>/defs.yaml — re-run Dagster to pick it up.'}
-                </p>
+                {(live || implementation === 'dbt_test') && <p className="text-xs text-gray-600">{live ? 'It waits as a draft, and runs on Dagster+ once its pull request is merged.' : 'It becomes a test in your dbt project.'}</p>}
               </div>
             )}
           </div>
@@ -858,7 +825,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
           <div className="px-5 py-3 border-t border-gray-200 flex items-center justify-between gap-2">
             <button
               onClick={() => {
-                const seq = ['kind', 'target', 'config', 'schedule', 'review'] as const;
+                const seq = ['kind', 'target', 'config', 'review'] as const;
                 const i = seq.indexOf(step);
                 if (i > 0) setStep(seq[i - 1]);
               }}
@@ -872,7 +839,7 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
               {step !== 'review' ? (
                 <button
                   onClick={() => {
-                    const seq = ['kind', 'target', 'config', 'schedule', 'review'] as const;
+                    const seq = ['kind', 'target', 'config', 'review'] as const;
                     const i = seq.indexOf(step);
                     if (i < seq.length - 1) setStep(seq[i + 1]);
                   }}

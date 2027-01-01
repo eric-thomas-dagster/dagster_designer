@@ -169,12 +169,41 @@ def create_draft(
         return draft
 
 
+def add_checks(project_id: str, location_name: str, deployment_name: str | None, component_type: str, asset: str, checks: dict, schedule: dict | None = None) -> Draft:
+    """A new check, with the others that wait for the same project: they go out as one pull request. `schedule`: what also runs it by itself."""
+    import yaml
+    waiting = next((d for d in list_drafts(project_id) if d.status == "draft" and d.pieces and (d.location_name, d.deployment_name, d.component_type) == (location_name, deployment_name, component_type)), None)
+    pieces = [dict(p) for p in waiting.pieces] if waiting else [{"component_id": "enhanced_data_quality_checks", "name": f"{asset.replace('/', '_')}_checks", "attributes": {"data_source_type": "dataframe", "assets": {}}}]
+    settings = pieces[0]["attributes"]
+    added: set[str] = set()
+    for key, kinds in checks["assets"].items():
+        names = {e["name"] for entries in kinds.values() for e in entries}
+        added |= {f"{key}:{n}" for n in names}
+        there = settings["assets"].get(key) or {}
+        kept = {kind: [e for e in entries if e.get("name") not in names] for kind, entries in there.items()}  # the same name again replaces it
+        for kind, entries in kinds.items():
+            kept[kind] = kept.get(kind, []) + entries
+        settings["assets"][key] = {kind: entries for kind, entries in kept.items() if entries}
+    pieces = [pieces[0], *(p for p in pieces[1:] if not added & set(p["attributes"].get("asset_check_keys") or []))]
+    if schedule:
+        pieces.append({"component_id": "cron_schedule", "name": schedule["schedule_name"], "attributes": schedule})
+    count = sum(len(entries) for kinds in settings["assets"].values() for entries in kinds.values())
+    assets = list(settings["assets"])
+    title = f"{count} check{'' if count == 1 else 's'} on {assets[0] if len(assets) == 1 else f'{len(assets)} tables and files'}"
+    text = yaml.safe_dump({p["name"]: p["attributes"] for p in pieces}, sort_keys=False, allow_unicode=True)
+    if waiting:
+        return update_draft(project_id, waiting.id, attributes=text, title=title, pieces=pieces) or waiting
+    return create_draft(project_id=project_id, location_name=location_name, deployment_name=deployment_name, component_type=component_type, component_id=pieces[0]["name"], title=title, attributes=text, pieces=pieces)
+
+
 def update_draft(
     project_id: str,
     draft_id: str,
     attributes: str | None = None,
     status: DraftStatus | None = None,
     promoted_pr_url: str | None = None,
+    title: str | None = None,
+    pieces: list[dict] | None = None,
 ) -> Draft | None:
     with _lock_for(project_id):
         drafts = _read(project_id)
@@ -182,6 +211,10 @@ def update_draft(
             if d.id == draft_id:
                 if attributes is not None:
                     d.attributes = attributes
+                if title is not None:
+                    d.title = title
+                if pieces is not None:
+                    d.pieces = pieces
                 if status is not None:
                     d.status = status
                 if promoted_pr_url is not None:

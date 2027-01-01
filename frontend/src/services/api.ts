@@ -1125,6 +1125,7 @@ export const projectsApi = {
       custom_python?: string | null;
       schedule_cron?: string | null;
       schedule_interval_minutes?: number | null;
+      schedule_timezone?: string | null;
       run_on_materialization?: boolean;
       slack_channel?: string | null;
       email?: string | null;
@@ -1133,7 +1134,7 @@ export const projectsApi = {
       params_json?: Record<string, any> | null;
       check_kind_override?: string | null;
     },
-  ): Promise<{ success: boolean; kind: string; relative_path: string; detail: string | null }> => {
+  ): Promise<{ success: boolean; kind: string; relative_path: string; detail: string | null; draft?: boolean }> => {
     const response = await api.post(`/projects/${projectId}/monitors`, body);
     return response.data as any;
   },

@@ -8430,6 +8430,7 @@ class AddMonitorRequest(BaseModel):
     # precedence over interval_minutes.
     schedule_cron: str | None = None
     schedule_interval_minutes: int | None = None
+    schedule_timezone: str | None = None
     run_on_materialization: bool = True
     # Routing — kept generic; users refine channel per team.
     slack_channel: str | None = None
@@ -8445,6 +8446,7 @@ class AddMonitorResponse(BaseModel):
     kind: str                                # implementation kind that was used
     relative_path: str                       # where the config was written
     detail: str | None = None
+    draft: bool = False                      # it waits among the drafts, to go to Dagster+ as a pull request
 
 
 @router.post('/{project_id}/monitors', response_model=AddMonitorResponse)
@@ -8549,13 +8551,24 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     else:
         params = _params_from_first_class_form(request)
 
-    schedule_block: dict[str, Any] = {}
-    if request.schedule_cron:
-        schedule_block['cron'] = request.schedule_cron
-    elif request.schedule_interval_minutes:
-        schedule_block['interval_minutes'] = request.schedule_interval_minutes
-    if request.run_on_materialization:
-        schedule_block['on_materialization'] = True
+    # A check always runs when its table or file is made. At its own time as well: a schedule that runs only the check.
+    from ..services.community_monitor import SCHEDULE_TYPE, own_time
+    cron = (request.schedule_cron or '').strip() or (f'*/{request.schedule_interval_minutes} * * * *' if 0 < (request.schedule_interval_minutes or 0) < 60 else '')
+    if cron and len(cron.split()) != 5:
+        raise HTTPException(status_code=400, detail=f"'{cron}' isn't a time Dagster understands. It needs five parts, such as 0 6 * * * for every day at 6:00.")
+    schedule = own_time(name, request.target_asset_key, cron, request.schedule_timezone) if cron else None
+
+    if is_cloud:
+        from ..services import drafts_service
+        from ..services.community_monitor import COMMUNITY_TYPE, advanced
+        node = next((n for n in project.graph.nodes if (n.data or {}).get('asset_key') == request.target_asset_key), None)
+        location = (node.data or {}).get('code_location') if node else None
+        if location and location != '__sandbox__':
+            checks = advanced(effective_kind, params, name=name, asset=request.target_asset_key, severity=request.severity or 'warn')
+            if checks is None:
+                raise HTTPException(status_code=400, detail="This kind of check can't be added to a live project yet. Pick another one. For how old something may get, use a late-data rule.")
+            drafts_service.add_checks(project_id, location, project.dagster_plus_deployment, COMMUNITY_TYPE, request.target_asset_key, checks, schedule)
+            return AddMonitorResponse(success=True, kind='enhanced_check', relative_path='', draft=True, detail='Saved as a draft. It runs on Dagster+ once its pull request is merged.')
 
     alerts_block: dict[str, Any] = {}
     if request.slack_channel:
@@ -8572,8 +8585,6 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     }
     if request.description:
         attributes['description'] = request.description
-    if schedule_block:
-        attributes['schedule'] = schedule_block
     if alerts_block:
         attributes['alerts'] = alerts_block
 
@@ -8652,6 +8663,10 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
         + f"# See docs: https://dagster.io/community-components/enhanced-asset-check\n"
     )
     defs_yaml_path.write_text(header + _yaml.dump(doc, sort_keys=False))
+    if schedule:
+        beside = defs_root.parent / schedule['schedule_name']
+        beside.mkdir(exist_ok=True)
+        (beside / 'defs.yaml').write_text(_yaml.safe_dump({'type': SCHEDULE_TYPE, 'attributes': schedule}, sort_keys=False, allow_unicode=True))
     return AddMonitorResponse(
         success=True,
         kind='enhanced_check',
@@ -10423,6 +10438,7 @@ async def delete_monitor(project_id: str, request: DeleteMonitorRequest):
         if not target.exists():
             raise HTTPException(status_code=404, detail=f"No monitor found at defs/monitors/{candidate_name}.")
         _shutil.rmtree(target, ignore_errors=False)
+        _shutil.rmtree(target.parent / f'{candidate_name}_schedule', ignore_errors=True)  # what ran only this check
         return DeleteMonitorResponse(success=True, detail=f"Removed defs/monitors/{candidate_name}")
 
     if request.kind == 'asset_check':

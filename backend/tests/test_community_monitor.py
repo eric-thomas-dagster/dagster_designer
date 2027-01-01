@@ -41,3 +41,40 @@ def test_kinds_without_a_community_equivalent_return_none():
     assert b("freshness", {"max_age_seconds": 60}, name="m", asset="orders", severity="warn") is None
     assert b("any", {}, name="m", asset="orders", severity="warn") is None
     assert b("accepted_range", {"column": "c"}, name="m", asset="orders", severity="warn") is None
+
+
+def test_what_goes_to_dagster_plus_is_what_the_library_knows():
+    from app.services.community_monitor import advanced
+    def a(kind, **params):
+        got = advanced(kind, params, name="m", asset="orders", severity="warn")
+        return got and {k: v for k, v in _one(got)[1].items() if k not in ("name", "severity")}
+    assert a("row_count", min_row_count=5) == {"min_rows": 5}
+    assert a("sum_check", column="total", min_sum=0) == {"metric": "sum:total", "min_value": 0}
+    assert a("mean_shift", column="total", max_delta_pct=20, baseline_window=14) == {"metric": "mean:total", "max_delta": 20, "history": 14}
+    assert a("min_max_check", column="total", min_of_min=None, max_of_max=9) == {"columns": [{"column": "total", "max_value": 9}]}
+    assert a("duplicate_count", columns=["a", "b"], max_duplicates=2) == {"columns": [{"columns": ["a", "b"], "max_duplicates": 2}]}
+    assert a("anomaly_detection", metric="row_count", method="zscore", threshold=3.0, window=30) == {"metric": "num_rows", "method": "z_score", "threshold": 3.0, "history": 30}
+    assert a("regex_match", column="email", pattern="@") == {"column": "email", "regex_pattern": "@"}
+    assert a("freshness", max_age_seconds=5) is None and a("sum_check", column="total") is None
+
+
+def test_checks_for_one_live_project_wait_in_one_draft(tmp_path, monkeypatch):
+    import yaml
+
+    from app.services import drafts_service
+    from app.services.community_monitor import COMMUNITY_TYPE, own_time
+    monkeypatch.setattr(drafts_service, "_read", lambda p, kept=(kept := []): list(kept))
+    monkeypatch.setattr(drafts_service, "_write", lambda p, drafts: kept.__setitem__(slice(None), drafts))
+    def add(name, asset, where="shop", at=None):
+        checks = b("not_null", {"column": name}, name=name, asset=asset, severity="error")
+        return drafts_service.add_checks("p", where, "prod", COMMUNITY_TYPE, asset, checks, own_time(name, asset, at, "Europe/Paris") if at else None)
+    add("id", "orders", at="0 6 * * *")
+    add("email", "people")
+    two = add("id", "orders", at="0 7 * * *")  # the same one again
+    assert two.title == "2 checks on 2 tables and files" and len(kept) == 1
+    checks, schedule = two.pieces
+    assert checks["attributes"]["assets"]["orders"]["null_check"] == [{"name": "id", "columns": ["id"], "severity": "ERROR"}]
+    assert (schedule["component_id"], schedule["attributes"]["cron_expression"], schedule["attributes"]["asset_check_keys"]) == ("cron_schedule", "0 7 * * *", ["orders:id"])
+    assert list(yaml.safe_load(two.attributes)) == ["orders_checks", "id_schedule"]
+    assert len(add("id", "orders").pieces) == 1  # without a time of its own now
+    assert add("id", "orders", "other").title == "1 check on orders" and len(kept) == 2
