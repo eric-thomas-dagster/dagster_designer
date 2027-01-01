@@ -47,7 +47,8 @@ def _type(component: Any) -> str:
 
 
 def is_connection(component: Any) -> bool:
-    return _type(component).endswith("ResourceComponent")
+    """Branding is shared the same way, but it isn't an account: it has a page of its own."""
+    return _type(component).endswith("ResourceComponent") and _type(component) != "BrandingResourceComponent"
 
 
 _default_keys: dict[str, str] = {}

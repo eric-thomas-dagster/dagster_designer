@@ -139,7 +139,9 @@ export function toolSettings(components: Step[], lookup: Lookup): Attributes & {
     name = `${base}${suffix}`;
     for (let i = 2; taken.has(name); i++) name = `${base}_${i}${suffix}`;
   }
-  if (lookup.kind === 'files') return { ...lookup.settings, ...had, name, resource_key: had?.resource_key ?? `${name}_maker`, mcp_server_resource_key: name };
+  // What it makes looks like the rest of what the project sends.
+  const brand = components.find((c) => extractComponentId(c.component_type) === 'branding_resource');
+  if (lookup.kind === 'files') return { ...lookup.settings, ...(brand && { branding_key: brand.attributes?.resource_key ?? 'branding' }), ...had, name, resource_key: had?.resource_key ?? `${name}_maker`, mcp_server_resource_key: name };
   if (lookup.kind === 'runs') return { ...lookup.settings, name, resource_key: had?.resource_key ?? `${name}_search`, mcp_server_resource_key: name };
   return {
     name, resource_key: `${name}_search`, mcp_server_resource_key: name, ...lookup.settings,

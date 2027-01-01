@@ -128,6 +128,26 @@ def test_why_a_test_was_not_sent(project):
     assert all(not s.sent for s in Server.made)
 
 
+def test_the_branding_fills_in_what_the_email_leaves_empty(project):
+    folder = project_service._get_project_dir(project) / "src" / "shop" / "defs" / "branding"
+    folder.mkdir(parents=True)
+    (folder / "logo.png").write_bytes(b"\x89PNG a logo")
+    project.components.append(SimpleNamespace(id="branding", component_type="dagster_community_components.BrandingResourceComponent",
+                                              attributes={"resource_key": "branding", "accent_color": "#b4532a", "footer": "By hand", "logo_path": "branding/logo.png"}))
+    settings = {"text_format": "markdown", "body_template": "{body}", "subject_template": "{title}", "branding_key": "branding"}
+    see = lambda **s: asyncio.run(emails.preview("p", emails.EmailRequest(settings={**settings, **s})))["html"]  # noqa: E731
+    assert all(part in see() for part in ("#b4532a", "By hand", "data:image/png;base64,"))
+    own = see(accent_color="#123456", footer_template="Mine", logo_url="https://example.com/l.png")
+    assert "#123456" in own and "Mine" in own and "https://example.com/l.png" in own and "data:image" not in own
+    assert "data:image" not in see(logo_path="../../../.env")
+    assert "#b4532a" not in see(branding_key=None)
+    assert "#b4532a" in see(accent_color="#4136d1")  # the color every email has until somebody picks one
+    sent = asyncio.run(emails.send_test("p", emails.TestRequest(settings={**settings, "resource_key": "mail", "sender": "a@example.com"}, to="me@example.com")))
+    assert sent["ok"], sent
+    message = Server.made[-1].sent[0]
+    assert "cid:logo" in message.get_body(("html",)).get_content() and [p.get("Content-ID") for p in message.walk() if p.get_content_type() == "image/png"] == ["<logo>"]
+
+
 def test_the_design_is_the_librarys():
     library = os.environ.get("DESIGNER_LIBRARY")
     if not library:

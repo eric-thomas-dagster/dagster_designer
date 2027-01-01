@@ -79,7 +79,7 @@ import { setActiveTabGlobal } from './services/activeTab';
 import { emitMenuAction, onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
-import { Bot, Globe, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate, Search } from 'lucide-react';
+import { Bot, Globe, Network, Plug, FileCode, Zap, Package, ExternalLink, Settings, SlidersHorizontal, ChevronDown, Skull, AlertTriangle, X, Loader2, CheckCircle, XCircle, PanelLeftClose, PanelLeft, Clock, Play, Radar, Timer, Download, Database, ShieldCheck, Cloud, Bell, BarChart3, Sun, Send, Table2, LayoutTemplate, Palette, Search } from 'lucide-react';
 import { projectsApi as _projectsApi } from './services/api';
 import { dagsterUIApi, projectsApi, filesApi, primitivesApi, dagsterPlusOrgBaseUrl, assetsApi } from './services/api';
 import { subscribeRecipeEditor, type ExistingPipeline } from './lib/recipeEditor';
@@ -125,6 +125,7 @@ const ResourcesManager = lazyPage(() => import('./components/ResourcesManager'),
 const PipelineForm = lazyPage(() => import('./components/PipelineForm'), 'PipelineForm');
 const LateRuleForm = lazyPage(() => import('./components/LateRuleForm'), 'LateRuleForm');
 const AssetDetailPage = lazyPage(() => import('./components/AssetDetailPage'), 'AssetDetailPage');
+const BrandingPage = lazyPage(() => import('./components/BrandingPage'), 'BrandingPage');
 const AppsPanel = lazyPage(() => import('./components/AppsPanel'), 'AppsPanel');
 const AlertsPanel = lazyPage(() => import('./components/AlertsPanel'), 'AlertsPanel');
 const RunsPanel = lazyPage(() => import('./components/RunsPanel'), 'RunsPanel');
@@ -1563,6 +1564,8 @@ function App() {
     { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'activate', label: 'Activate', icon: Send },
     { value: 'apps', label: 'Apps', icon: Globe },
+    // Its files are in the project's folder, which a project opened from Dagster+ doesn't have here.
+    ...(isCloudProject ? [] : [{ value: 'branding', label: 'Branding', icon: Palette }]),
     { value: 'dbt', label: 'dbt', icon: Database },
     { value: 'monitors', label: 'Monitors', icon: ShieldCheck },
     { value: 'alerts', label: 'Alerts', icon: Bell },
@@ -2250,6 +2253,10 @@ function App() {
           {/* Alerts Tab Content */}
           <Tabs.Content value="apps" className="flex-1 overflow-hidden">
             <AppsPanel onOpenAsset={(key) => { setActiveMainTab('assets'); setDetailNodeId(key); }} />
+          </Tabs.Content>
+
+          <Tabs.Content value="branding" className="flex-1 overflow-hidden">
+            {!isCloudProject && <BrandingPage key={currentProject.id} />}
           </Tabs.Content>
 
           <Tabs.Content value="alerts" className="flex-1 overflow-hidden">

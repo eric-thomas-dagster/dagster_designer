@@ -34,7 +34,8 @@ export function withServices(all: ConnectionType[], services: string[]): Connect
 export const connectTitle = (name: string) => `Connect ${connectionName(name).replace(/^Another/, 'another')}`;
 
 /** What to show for a search: names that start with it, then names containing it, then descriptions. When empty: the popular ones, or everything by name. */
-export function pickConnectionTypes(all: ConnectionType[], search: string, everything = false): ConnectionType[] {
+export function pickConnectionTypes(types: ConnectionType[], search: string, everything = false): ConnectionType[] {
+  const all = types.filter((c) => c.id !== 'branding_resource'); // colors and templates aren't an account: they have a page of their own
   const q = search.trim().toLowerCase();
   if (!q && everything) return [...all].sort((a, b) => a.name.localeCompare(b.name));
   if (!q) {

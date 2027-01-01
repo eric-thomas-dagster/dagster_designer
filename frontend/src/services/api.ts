@@ -1,3 +1,4 @@
+import type { BrandFileKind, BrandSettings, BrandingState, Deck } from '@/lib/branding';
 import { withoutAsks } from '@/lib/agentAsks';
 import type { PipelineTemplate } from '@/lib/pipelineTemplates';
 import type { AgentChange, AgentHistory, WordEdit } from '@/lib/agentHistory';
@@ -5045,6 +5046,23 @@ export interface LiveConnection {
 
 /** What agents should know about tables, kept in a GitHub repository. */
 export interface TableNotes { tables: Record<string, any>[]; metrics: Record<string, any>[]; branch: string; folder: string; version: string; problems: string[]; token_env_var: string }
+
+const BRAND_LOAD = { timeout: 300_000 }; // the project is read again after every change
+export const brandingApi = {
+  get: async (projectId: string): Promise<BrandingState> => (await api.get(`/branding/${projectId}`)).data,
+  make: async (projectId: string, settings: BrandSettings): Promise<BrandingState> => (await api.post(`/branding/${projectId}`, { settings }, BRAND_LOAD)).data,
+  save: async (projectId: string, step: string, settings: BrandSettings): Promise<BrandingState> => (await api.put(`/branding/${projectId}/${step}`, { settings }, BRAND_LOAD)).data,
+  addFile: async (projectId: string, step: string, kind: BrandFileKind, file: File): Promise<BrandingState> =>
+    (await api.post(`/branding/${projectId}/${step}/files/${kind}`, file, { ...BRAND_LOAD, params: { name: file.name }, headers: { 'Content-Type': 'application/octet-stream' } })).data,
+  removeFile: async (projectId: string, step: string, name: string): Promise<BrandingState> => (await api.delete(`/branding/${projectId}/${step}/files/${encodeURIComponent(name)}`, BRAND_LOAD)).data,
+  fileUrl: (projectId: string, step: string, name: string) => `${api.defaults.baseURL}/branding/${projectId}/${step}/files/${encodeURIComponent(name)}`,
+  use: async (projectId: string, key: string, steps: Record<string, boolean>): Promise<BrandingState> => (await api.post(`/branding/${projectId}/use`, { key, steps }, BRAND_LOAD)).data,
+  bring: async (projectId: string, url: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/git/bring`, { url, replace }, BRAND_LOAD)).data,
+  newer: async (projectId: string, step: string): Promise<{ newer: boolean; changed_here: boolean; problem?: string }> => (await api.get(`/branding/${projectId}/${step}/git/newer`, { timeout: 60_000 })).data,
+  share: async (projectId: string, step: string, url: string, replace = false): Promise<BrandingState> => (await api.post(`/branding/${projectId}/${step}/git/share`, { url, replace }, BRAND_LOAD)).data,
+  draft: async (projectId: string, step: string, wish: string, before?: Deck): Promise<{ deck: Deck }> => (await api.post(`/branding/${projectId}/${step}/slides/draft`, { wish, before }, BRAND_LOAD)).data,
+  keepSlides: async (projectId: string, step: string, name: string, deck?: Deck): Promise<BrandingState & { made: string }> => (await api.post(`/branding/${projectId}/${step}/slides`, { name, deck }, BRAND_LOAD)).data,
+};
 
 interface EmailToDraw { settings: Record<string, any>; rows?: Record<string, any>[]; title?: string }
 export const emailsApi = {
