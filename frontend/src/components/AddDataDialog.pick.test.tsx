@@ -6,7 +6,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { AddDataDialog } from './AddDataDialog';
 
 const installs: Record<string, (r: Response) => void> = {};
-vi.mock('@/lib/installViaCli', () => ({ packagesPending: () => false, packagesReady: async () => {}, installViaCli: (id: string) => new Promise((done) => { installs[id] = done; }) }));
+vi.mock('@/lib/installViaCli', () => ({ packagesPending: () => false, packagesReady: async () => {}, sayNotAdded: () => {}, installViaCli: (id: string) => new Promise((done) => { installs[id] = done; }) }));
 const done = (id: string) => act(async () => { installs[id](new Response(JSON.stringify({ component_type: `lib.${id}` }))); });
 
 beforeEach(() => {
