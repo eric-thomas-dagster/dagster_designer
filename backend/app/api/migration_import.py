@@ -44,6 +44,8 @@ class ImportStatus(BaseModel):
     reason: str | None = None
     # Who does it, by name, for the page's wording.
     program: str = "Claude Code"
+    # Whether the window asks which Claude does it: not for another program, nor when a model is set for this computer.
+    picks_model: bool = False
 
 
 class RunRequest(BaseModel):
@@ -53,6 +55,8 @@ class RunRequest(BaseModel):
     project_name: str = ""
     project_id: str | None = None
     extra_instructions: str = Field("", max_length=4000)
+    # Which Claude does it, when Claude Code does the work. Another program uses the model chosen in its own settings.
+    model: str | None = Field(None, pattern=r"^claude-[a-z0-9-]{1,60}$")
 
 
 @router.get("/sources", response_model=list[SourceInfo])
@@ -69,7 +73,7 @@ async def import_status() -> ImportStatus:
         reason = await asyncio.to_thread(ai_program.cannot_work, other)
         return ImportStatus(can_run=not reason, reason=reason, program=ai_program.name(other))
     found = bool(dagster_ai_service.find_claude_cli())
-    return ImportStatus(can_run=found, reason=None if found else NOT_INSTALLED)
+    return ImportStatus(can_run=found, reason=None if found else NOT_INSTALLED, picks_model=not svc.model_is_set())
 
 
 def _event(**kw) -> str:
@@ -149,7 +153,7 @@ async def run_import(req: RunRequest):
                     other, source, prompt, work=work, out=out, project_dir=project_dir, check_existing=check_existing,
                 ) if other else ai_fix_service.stream_task(
                     claude_bin, work, "build", prompt, env,
-                    cli_args=svc.build_cli_args(prompt, add_dirs=add_dirs),
+                    cli_args=svc.build_cli_args(prompt, add_dirs=add_dirs, model=req.model),
                     timeout=svc.RUN_TIMEOUT_SECONDS,
                 )
                 async for line in lines:
