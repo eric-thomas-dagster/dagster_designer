@@ -298,3 +298,9 @@ def test_a_model_name_cannot_be_another_option():
     assert RunRequest(source="adf", input_path="x").model is None
     with pytest.raises(ValidationError):
         RunRequest(source="adf", input_path="x", model="--dangerously-skip-permissions")
+
+
+def test_checks_during_an_import_skip_the_list_of_all_components():
+    """Without that list `dg check defs` says every component is missing, unless it goes straight to loading them."""
+    env = svc.run_env({"PATH": "x"})
+    assert env["DAGSTER_COMMUNITY_COMPONENTS_SKIP_LIBRARY_JSON"] == "1" and env["DAGSTER_DG_CHECK_DEFS_CHECK_YAML"] == "false"
