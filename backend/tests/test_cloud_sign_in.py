@@ -126,7 +126,7 @@ def test_the_server_reads_it_and_one_job_renews_it(project, monkeypatch):
     async def changed(project_id):
         told.append(project_id)
 
-    monkeypatch.setattr(api.branding, "sign_in_changed", changed)
+    monkeypatch.setattr("app.api.branding.sign_in_changed", changed)
     assert use() == {"deployment": "prod", "renewed": "every 6 hours"}
     use()  # signing in again renews the same one
     server, *renewers = project.components
