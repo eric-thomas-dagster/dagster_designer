@@ -13,6 +13,7 @@ from typing import Dict, Tuple, Any, List
 from app.services.primitives_service import PrimitivesService, PrimitiveCategory
 from app.core.uv_binary import venv_bin_path
 from app.core.config import settings
+from app.core.project_files import SKIP_DIRS
 from app.services import late_rules
 from app.services.local_only import local_only
 
@@ -1061,66 +1062,46 @@ def _build_asset_check_index(project_path: Path) -> Dict[str, Tuple[str, int]]:
     check_index = {}
 
     try:
-        # Find all defs.yaml files (for community components)
-        find_result = subprocess.run(
-            ["find", ".", "-name", "defs.yaml", "-type", "f", "-not", "-path", "*/.venv/*"],
-            cwd=str(project_path),
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=10,
-        )
+        # One walk that never enters the environment: `find` went through all of .venv, seconds each time.
+        yaml_files, yml_files = [], []
+        for folder, dirs, files in os.walk(project_path):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+            for name in sorted(files):
+                path = Path(folder) / name
+                if name == "defs.yaml":  # community components
+                    yaml_files.append(path)
+                elif name.endswith(".yml") and "dbt_packages" not in path.parts:  # dbt tests
+                    yml_files.append(path)
 
-        if find_result.returncode == 0 and find_result.stdout:
-            yaml_files = [f for f in find_result.stdout.strip().split('\n') if f]
+        # Read each yaml file and index check names
+        for full_path in yaml_files:
+            yaml_file = full_path.relative_to(project_path).as_posix()
+            try:
+                with open(full_path, 'r', encoding="utf-8") as f:
+                    for line_num, line in enumerate(f, 1):
+                        # Look for "name: check_name" pattern
+                        if 'name:' in line:
+                            parts = line.split('name:', 1)
+                            if len(parts) == 2:
+                                check_name = parts[1].strip().strip('"').strip("'")
+                                if check_name and check_name not in check_index:
+                                    check_index[check_name] = (yaml_file, line_num)
+            except Exception:
+                continue
 
-            # Read each yaml file and index check names
-            for yaml_file in yaml_files:
-                try:
-                    full_path = project_path / yaml_file.lstrip('./')
-                    with open(full_path, 'r') as f:
-                        for line_num, line in enumerate(f, 1):
-                            # Look for "name: check_name" pattern
-                            if 'name:' in line:
-                                parts = line.split('name:', 1)
-                                if len(parts) == 2:
-                                    check_name = parts[1].strip().strip('"').strip("'")
-                                    if check_name and check_name not in check_index:
-                                        check_index[check_name] = (yaml_file.lstrip('./'), line_num)
-                except Exception as e:
-                    continue
-
-        # Find all schema.yml files (for dbt tests)
-        find_result = subprocess.run(
-            ["find", ".", "-name", "*.yml", "-type", "f", "-not", "-path", "*/.venv/*", "-not", "-path", "*/dbt_packages/*"],
-            cwd=str(project_path),
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=10,
-        )
-
-        if find_result.returncode == 0 and find_result.stdout:
-            yml_files = [f for f in find_result.stdout.strip().split('\n') if f]
-
-            # For yml files, we need to extract model names and potential test patterns
-            # This is a heuristic - we index model names that could match test name patterns
-            for yml_file in yml_files:
-                try:
-                    full_path = project_path / yml_file.lstrip('./')
-                    with open(full_path, 'r') as f:
-                        content = f.read()
-                        # Use yaml to parse and find model names
-                        import yaml
-                        data = yaml.safe_load(content)
-                        if data and isinstance(data, dict):
-                            models = data.get('models', [])
-                            for model in models:
-                                if isinstance(model, dict) and 'name' in model:
-                                    model_name = model['name']
-                                    # Store yml file for this model - tests will reference it
-                                    # We'll use this as a fallback when exact check name isn't found
-                                    check_index[f"_model_{model_name}"] = (yml_file.lstrip('./'), 1)
-                except Exception as e:
-                    continue
+        # For yml files, we need to extract model names and potential test patterns
+        # This is a heuristic - we index model names that could match test name patterns
+        for full_path in yml_files:
+            try:
+                data = yaml.safe_load(full_path.read_text(encoding="utf-8"))
+                if data and isinstance(data, dict):
+                    for model in data.get('models', []):
+                        if isinstance(model, dict) and 'name' in model:
+                            # Store yml file for this model - tests will reference it
+                            # We'll use this as a fallback when exact check name isn't found
+                            check_index[f"_model_{model['name']}"] = (full_path.relative_to(project_path).as_posix(), 1)
+            except Exception:
+                continue
 
         print(f"[Check Index] Built index with {len(check_index)} entries", file=sys.stderr, flush=True)
         return check_index
@@ -1345,7 +1326,7 @@ async def list_all_definitions(project_id: str):
             print(f"[Definitions] Building check index for {len(checks_to_resolve)} checks...", file=sys.stderr, flush=True)
             start_time = time.time()
 
-            check_index = _build_asset_check_index(project_path)
+            check_index = await asyncio.to_thread(_build_asset_check_index, project_path)
 
             elapsed = time.time() - start_time
             print(f"[Definitions] Check index built in {elapsed:.2f}s, resolving sources...", file=sys.stderr, flush=True)
