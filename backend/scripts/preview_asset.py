@@ -738,7 +738,7 @@ def saved_result(key, ai: bool = False, step: bool = False):
         at = max((f for f in at.rglob("*") if f.is_file()), key=lambda f: f.stat().st_mtime, default=None)
     if not at or not at.is_file():
         if step and not ai:
-            raise NeedsRun(f"Run {key.to_user_string()} to see its rows. It works on what the steps before it made, so they need a run first too.")
+            raise NeedsRun(f"Run {key.to_user_string()} to see its rows. If there are steps before it, run those first.")
         if os.environ.get("DESIGNER_PREVIEW_MODES") and not ai:
             raise NeedsRun(f"Run {key.to_user_string()} to see what it makes. It works with something outside this project or saves something, so it only runs when you say so.")
         raise NeedsRun(f"Run {key.to_user_string()} to see its answer. It asks an AI model, so it only runs when you say so.")

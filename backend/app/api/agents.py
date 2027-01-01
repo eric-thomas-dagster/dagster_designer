@@ -570,7 +570,7 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
     failed: dict[str, Any] | None = None
     home = project_service._get_project_dir(project) / ".designer_dagster_home"
     mark = None if project.is_dagster_plus else await asyncio.to_thread(remembered.runs_mark, home)
-    if mark and (kept := await asyncio.to_thread(remembered.recall, home, "agents", request.agents)) is not None:
+    if mark and (kept := await asyncio.to_thread(remembered.recall, home, "agents2", request.agents)) is not None:
         return {"agents": kept, "ready": True}  # nothing has run since
     if project.is_dagster_plus:
         where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
@@ -586,7 +586,7 @@ async def history(project_id: str, request: Histories) -> dict[str, Any]:
     nodes = [n for p in parts for n in (p.get("assetsOrError") or {}).get("nodes") or []]
     found = past.histories(request.agents, nodes, ((failed or {}).get("runsOrError") or {}).get("results"))
     if mark:
-        await asyncio.to_thread(remembered.keep, home, "agents", request.agents, found, mark)
+        await asyncio.to_thread(remembered.keep, home, "agents2", request.agents, found, mark)
     return {"agents": found, "ready": True}
 
 

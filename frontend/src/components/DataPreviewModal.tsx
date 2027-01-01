@@ -26,6 +26,7 @@ import { computeColumnSuggestions, computeSelectionSuggestions, computeStepSugge
 import { dbg } from '@/lib/debug';
 import { describeOp, isEditableOp, recipeToPipelineOps, recipeToWarehouseOps, type PipelineEngine, type PipelineOp, type WarehouseDialect } from '@/lib/recipeOps';
 import { PipelineOpEditor } from './PipelineOpEditor';
+import { StepNeedsConnection, stepInTrouble } from './StepNeedsConnection';
 import { openRecipeEditor, type ExistingPipeline } from '@/lib/recipeEditor';
 import { RecipeStepSection } from './RecipeStepSection';
 import { SavedStepsNote } from './SavedStepsNote';
@@ -573,6 +574,7 @@ export function DataPreviewModal({
   // (typically a dbt / multi-key group where the underlying table doesn't
   // exist yet). Detect that so we can render the Run-to-here empty state
   // instead of just showing the raw error text.
+  const trouble = stepInTrouble(error, existingPipeline?.steps);
   const isNotMaterializedError = !!error && (
     /run to here/i.test(error) ||
     /only runs when you say so/i.test(error) ||
@@ -2094,6 +2096,8 @@ export function DataPreviewModal({
   };
 
   // ---- Sidebar layout: only the sections in use (or just opened) are shown; "Add a step" opens the rest. ----
+  /** Something to save, when a pipeline's step is open. */
+  const changed = !!existingPipeline && (recipeSteps.some((st) => !st.saved) || JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations));
   const sectionsInUse = useMemo(
     () => new Set(recipeSteps.map((st) => sectionForStep(st.id)).filter((x): x is string => !!x)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4177,7 +4181,7 @@ export function DataPreviewModal({
                       </h3>
                       {existingPipeline ? (
                         <p className="text-xs text-gray-500">
-                          Keeps these steps in “{stepTitle(existingPipeline.componentId)}”, in this order.
+                          {changed ? `Keeps these steps in “${stepTitle(existingPipeline.componentId)}”, in this order.` : 'Nothing to save yet.'}
                         </p>
                       ) : (
                       <input
@@ -4191,7 +4195,7 @@ export function DataPreviewModal({
                       )}
                       <button
                         onClick={handleSaveAsNewAsset}
-                        disabled={(!existingPipeline && !newAssetName.trim()) || saving}
+                        disabled={(existingPipeline ? !changed : !newAssetName.trim()) || saving}
                         className="w-full px-4 py-3 text-sm font-semibold text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow-md"
                       >
                         {saving ? (
@@ -4263,14 +4267,15 @@ export function DataPreviewModal({
                 </div>
               )}
 
-              {error && !isNotMaterializedError && (
+              {trouble && error && !loading && <StepNeedsConnection projectId={projectId} componentId={existingPipeline!.componentId} step={trouble} error={error} onReady={() => void loadData({ noCache: true })} />}
+              {error && !trouble && !isNotMaterializedError && (
                 <div className="flex items-center justify-center h-full">
                   <div className="bg-red-50 border border-red-200 rounded-lg p-6 max-w-2xl">
                     <div className="flex items-start space-x-3">
                       <AlertCircle className="w-5 h-5 text-red-600 mt-0.5 flex-shrink-0" />
                       <div>
                         <h3 className="text-sm font-medium text-red-900 mb-1">
-                          Cannot Preview Asset
+                          Can't show the data yet
                         </h3>
                         <p className="text-sm text-red-700">{error}</p>
                       </div>
@@ -4669,7 +4674,7 @@ export function DataPreviewModal({
               <RecipePanel
                 steps={recipeSteps}
                 hasStart={!!existingPipeline && baseOps.length > 0}
-                onSave={existingPipeline && (recipeSteps.some((st) => !st.saved) || JSON.stringify(baseOps) !== JSON.stringify(existingPipeline.operations)) ? handleSaveAsNewAsset : undefined}
+                onSave={existingPipeline && changed ? handleSaveAsNewAsset : undefined}
                 saving={saving}
                 pipeline={existingPipeline && existingPipeline.steps.length > 1 ? {
                   current: existingPipeline.stepIndex,

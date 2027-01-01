@@ -127,7 +127,7 @@ def _why_not_read(error):
     text = str(error)
     unset = re.search(r"environment variable \"([^\"]+)\" which is not set|env var '([^']+)' is unset or empty", text)
     if unset:
-        return f"{unset[1] or unset[2]} has no value yet. Fill it in on the Connections page, then open these steps again."
+        return f"{unset[1] or unset[2]} has no value yet."
     return re.split(r"\n\[SQL:|\n\(Background|\n\nStack Trace", text)[0].strip()
 
 

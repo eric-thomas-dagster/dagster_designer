@@ -148,7 +148,10 @@ SOURCES: dict[str, Source] = {s.id: s for s in (
         id="dbt_cloud", label="dbt Cloud (from an export)", skill="migrating-dbt-cloud-to-dagster-slim", input_kind="folder", extensions=(),
         expects="A folder with the dbt Cloud Admin API's answers as JSON (account, projects, environments, connections, jobs). Name each dbt project's "
                 "checkout in the extra instructions, e.g. 101=C:/code/analytics-dbt. To pull straight from the API, use Import from dbt Cloud instead.",
-        notes="Never fetch from the dbt Cloud API here and never ask for a token: work only from the export folder given.",
+        notes="Never fetch from the dbt Cloud API here and never ask for a token: work only from the export folder given. "
+              "Designer opens the finished project before anybody has filled in a password, and dbt refuses to start when a variable without a default "
+              "is missing. So give every `env_var()` in profiles.yml and in the dbt project a harmless second argument (`env_var('DBT_PROD_USER', '')`), "
+              "and make `dg check defs` pass with no variables set.",
     ),
 )}
 
@@ -231,6 +234,29 @@ def stage_input(src: Path, work_dir: Path) -> Path:
         _unpack(package, folder)
         package.unlink()
     return dest
+
+
+_CHECKOUT = re.compile(r"(?<![\w=])(\d+)\s*=\s*(\"[^\"]+\"|[^,;\n]+)")
+_DBT_SKIP = ("target", "logs", "dbt_packages", ".env*")
+
+
+def keep_dbt_projects(extra: str, out: Path, pkg: str) -> str:
+    """The dbt checkouts named in the extra instructions ("101=/code/analytics-dbt") copied into the new project, and the instructions
+    naming those copies. The program that does the import can't read or copy from anywhere else, and typed the files over."""
+    import shutil
+
+    def copied(m: re.Match) -> str:
+        src = Path(m.group(2).strip().strip('"')).expanduser()
+        if not (src / "dbt_project.yml").is_file():
+            return m.group(0)
+        size = sum(f.stat().st_size for f in src.rglob("*") if f.is_file() and not ({*_STAGE_SKIP, *_DBT_SKIP} & set(f.relative_to(src).parts)))
+        if size > _STAGE_MAX_BYTES:
+            raise ValueError(f"The dbt project {src.name} is over 500 MB.")
+        dest = out / "src" / pkg / "dbt_projects" / src.name
+        shutil.copytree(src, dest, ignore=shutil.ignore_patterns(*_STAGE_SKIP, *_DBT_SKIP), dirs_exist_ok=True)
+        return f"{m.group(1)}={dest.as_posix()} (a complete copy, already in its place in the new project: use it there and don't copy or retype it)"
+
+    return _CHECKOUT.sub(copied, extra)
 
 
 # An Alteryx package: a zip with a workflow, its macros and its data files. The program that does the import can't unzip.

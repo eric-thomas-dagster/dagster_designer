@@ -1,5 +1,6 @@
 """Recipes are pipeline operations: reading and writing the ops of a pandas_pipeline / polars_pipeline defs.yaml."""
 import pytest
+import yaml
 
 from app.services.pipeline_recipe_service import (
     describe_steps,
@@ -260,3 +261,26 @@ def test_saving_one_step_leaves_the_rest_of_the_file_as_it_was_written():
     for new, step in ((ops[:1], 1), ([], 1), ([added], 0), ([added], 2)):
         assert yaml.safe_load(recipe_text(IMPORTED, new, step)) == write_recipe(parsed, new, step)
     assert "# the last one" in recipe_text(IMPORTED, [], 1) and "73 Text Input" in recipe_text(IMPORTED, [], 1)
+
+
+def test_another_connection_changes_only_that_name():
+    from app.services.pipeline_recipe_service import connection_text, read_recipe
+    text = """type: dagster_community_components.PandasPipelineComponent
+attributes:
+  asset_name: load  # kept
+  steps:
+    - id: prep
+      source: {kind: sql, resource_key: shop, query: "SELECT * FROM a"}  # customers
+      operations: []
+    - id: other
+      source:
+        kind: sql
+        url_env_var: SHOP_DB
+        table: b
+      operations: []
+"""
+    assert [s["connection"] for s in read_recipe(yaml.safe_load(text))["steps"]] == ["shop", None]
+    assert connection_text(text, "copy", 0) == text.replace("resource_key: shop", "resource_key: copy")
+    assert connection_text(text, "copy", 1) == text.replace("url_env_var: SHOP_DB", "resource_key: copy")
+    with pytest.raises(ValueError):
+        connection_text(text, "copy", 5)

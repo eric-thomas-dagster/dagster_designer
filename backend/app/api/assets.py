@@ -3108,6 +3108,39 @@ async def get_pipeline_recipe(project_id: str, component_id: str, step: Optional
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class StepConnection(BaseModel):
+    stepIndex: int
+    connection: str
+
+
+@router.put("/{project_id}/pipeline-recipe/{component_id}/connection")
+async def update_step_connection(project_id: str, component_id: str, request: StepConnection):
+    """Have one step read its rows through another of the project's connections. Nothing else in the file changes."""
+    from ..models.project import ProjectUpdate
+    from ..services.asset_introspection_service import asset_introspection_service
+    from ..services.pipeline_recipe_service import connection_text, use_connection
+
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    connection = request.connection.strip()
+    if not any((c.attributes or {}).get("resource_key") == connection and "Resource" in c.component_type for c in project.components):
+        raise HTTPException(status_code=404, detail=f"This project has no connection named {connection}.")
+    path = _pipeline_defs_yaml(project, component_id)
+    try:
+        text = connection_text(path.read_text(encoding="utf-8"), connection, request.stepIndex)
+        for comp in project.components:
+            if comp.id == component_id:
+                comp.attributes = use_connection({"attributes": comp.attributes or {}}, connection, request.stepIndex)["attributes"]
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    path.write_text(text, encoding="utf-8")
+    for key in [k for k in _PREVIEW_CACHE if k[0] == project_id]:
+        _PREVIEW_CACHE.pop(key, None)
+    asset_introspection_service.clear_cache(project.id)
+    return project_service.update_project(project_id, ProjectUpdate(components=project.components)) or project
+
+
 @router.put("/{project_id}/pipeline-recipe/{component_id}")
 async def update_pipeline_recipe(project_id: str, component_id: str, request: UpdatePipelineRecipeRequest):
     """Save edited steps into the component's own defs.yaml, in place: same type, same shape, every other attribute

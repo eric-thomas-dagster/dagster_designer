@@ -3028,6 +3028,8 @@ export interface PipelineRecipeStep {
   /** What the step starts from, in words: "asset orders", "URL contacts.csv", "step clean". */
   source_label: string;
   upstream_asset_key: string | null;
+  /** The project's connection it reads through. */
+  connection?: string | null;
   op_count: number;
   editable: boolean;
   reason: string | null;
@@ -3278,6 +3280,10 @@ export const assetsApi = {
     const response = await api.put<Project>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}`, { operations, stepIndex });
     return response.data;
   },
+
+  /** Have one step read through another of the project's connections. */
+  useStepConnection: async (projectId: string, componentId: string, stepIndex: number, connection: string): Promise<Project> =>
+    (await api.put<Project>(`/assets/${projectId}/pipeline-recipe/${encodeURIComponent(componentId)}/connection`, { stepIndex, connection })).data,
 
   /** Pipeline ops applied by the library's own code (in the project's Python): on an upstream asset, or on one step
    *  of a pipeline component (componentId + stepIndex), whose input is built the way a run builds it. */

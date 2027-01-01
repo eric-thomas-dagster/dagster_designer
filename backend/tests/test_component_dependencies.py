@@ -203,3 +203,18 @@ def test_a_step_that_writes_to_a_database_gets_its_driver(tmp_path):
         assert needs({"database_url_env_var": "MY"}) == ["pymysql"]
         assert needs({"file_path": "https://a.example/x.csv", "key": "SECRET", "other": "NOT_THERE", "n": 3}) == []
     assert cd.requirements_for_config("postgres_resource", {}) == both
+
+
+def test_a_withdrawn_package_does_not_keep_the_others_out(tmp_path):
+    p = _project(tmp_path)
+    calls = []
+
+    def add(_dir, requirements, **_):
+        calls.append(requirements)
+        bad = "mcp>=1.0.0" in requirements
+        return not bad, "cause: Because mcp>=1.0.0 was yanked (reason: No longer supported) and your project depends on mcp>=1.0.0" if bad else ""
+
+    with patch.object(cd, "missing_requirements", lambda _d, wanted: wanted), patch.object(cd, "install_requirements", add):
+        out = cd.ensure_dependencies(p, {"agentic_pipeline", "openai_agent"})
+    assert calls[1] == ["litellm>=1.30.0", "openai>=1.0"] == out["installed"]
+    assert out["failed"] == 'The makers of "mcp" have withdrawn it, so "agentic pipeline" can\'t run yet. The rest of the project works.'

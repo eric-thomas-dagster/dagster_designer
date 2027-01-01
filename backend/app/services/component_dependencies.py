@@ -335,9 +335,11 @@ def ensure_dependencies(project_dir: Path, component_ids: set[str] | list[str],
     Returns {"checked": [...ids], "installed": [...requirements], "failed": "reason" | None}."""
     from .warehouse_recipe_service import read_env_file
     wanted: list[str] = []
+    needed_by: dict[str, list[str]] = {}
     for cid in sorted(component_ids):
         by_default = _ONLY_BY_DEFAULT.get(cid, set())
         for line in requirements_for_component(project_dir, cid):
+            needed_by.setdefault(line, []).append(cid)
             if line not in wanted and line not in by_default:
                 wanted.append(line)
     env = read_env_file(project_dir) if configs else {}
@@ -347,4 +349,25 @@ def ensure_dependencies(project_dir: Path, component_ids: set[str] | list[str],
     if not missing:
         return {"checked": sorted(component_ids), "installed": [], "failed": None}
     ok, msg = install_requirements(project_dir, missing)
-    return {"checked": sorted(component_ids), "installed": missing if ok else [], "failed": None if ok else msg}
+    if ok:
+        return {"checked": sorted(component_ids), "installed": missing, "failed": None}
+    # uv installs all or nothing: one package that can't be had must not keep the others out.
+    gone = [line for line in missing if re.search(rf"\b{re.escape(_package_name(line))}\S*\s+was yanked", msg)]
+    rest = [line for line in missing if line not in gone]
+    installed, reasons = [], [_withdrawn(line, needed_by.get(line, [])) for line in gone]
+    if gone and rest:
+        ok, msg = install_requirements(project_dir, rest)
+        installed = rest if ok else []
+    if not installed and rest:
+        reasons.append(msg)
+    return {"checked": sorted(component_ids), "installed": installed, "failed": " ".join(reasons)}
+
+
+def _package_name(requirement: str) -> str:
+    return re.split(r"[\s\[<>=!~;]", requirement.strip(), maxsplit=1)[0]
+
+
+def _withdrawn(requirement: str, component_ids: list[str]) -> str:
+    """Its makers took the package back, so nothing can install it."""
+    who = " and ".join(f'"{c.replace("_", " ")}"' for c in component_ids) or "a step here"
+    return f'The makers of "{_package_name(requirement)}" have withdrawn it, so {who} can\'t run yet. The rest of the project works.'
