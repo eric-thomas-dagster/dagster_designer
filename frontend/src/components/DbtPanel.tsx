@@ -613,7 +613,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             onClick={() => setShowAddModel(true)}
             disabled={isCloudProject}
             title={isCloudProject ? "Not available on Dagster+ (read-only)" : undefined}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-orange-500 text-white rounded-md hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-white rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <FileCode className="w-4 h-4" /> New model
           </button>
@@ -712,7 +712,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
           </p>
           <button
             onClick={() => setShowAddModel(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-orange-500 text-white rounded"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-white rounded-md hover:bg-accent"
           >
             <FileCode className="w-4 h-4" /> Scaffold a model
           </button>
@@ -791,7 +791,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
                   {data.models.length === 0 && (
                     <button
                       onClick={() => setShowAddModel(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-orange-500 text-white rounded"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-white rounded-md hover:bg-accent"
                     >
                       <FileCode className="w-4 h-4" /> Create your first model
                     </button>
@@ -895,7 +895,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
           the surface. Clicking a node opens the shared detail drawer
           (rendered once at the bottom of the panel). */}
       {data && view === 'lineage' && data.dbt_project_relative_path && (
-        <div className="relative bg-white" style={{ height: 'calc(100vh - 130px)' }}>
+        <div className="relative bg-white" style={{ height: 'calc(100vh - 154px)' }}>
           <DbtLineageView
             models={data.models}
             onModelClick={(uid) => setSelectedUniqueId(uid)}
@@ -922,7 +922,7 @@ export function DbtPanel({ onOpenFile }: DbtPanelProps) {
             if (sourceRefs.size) parts.push(`${sourceRefs.size} source${sourceRefs.size === 1 ? '' : 's'}`);
             return (
               <div className="absolute top-3 left-3 px-2 py-1 text-[11px] text-gray-600 bg-white/95 border border-gray-200 rounded shadow-sm pointer-events-none">
-                {parts.join(' · ')} · click a node to inspect
+                {parts.join(' · ')} · click one for its details
               </div>
             );
           })()}

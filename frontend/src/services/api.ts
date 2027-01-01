@@ -1981,6 +1981,9 @@ export const automationsApi = {
     (await api.get(`/automations/${projectId}/past`, { params: { kind: a.kind, name: a.name, code_location: a.code_location, repository: a.repository, every } })).data,
   /** What all of them did in the last days, by kind, code location and name. */
   timeline: async (projectId: string, days: number): Promise<Record<string, PastTick[]>> => (await api.get(`/automations/${projectId}/timeline`, { params: { days } })).data.past,
+  /** The tasks of a job as Dagster has loaded it, for one that is written in Python. */
+  tasks: async (projectId: string, job: string, codeLocation?: string): Promise<Array<{ id: string; does: string; about: string; after: string[] }>> =>
+    (await api.get(`/automations/${projectId}/tasks`, { params: { job, code_location: codeLocation } })).data.tasks,
   turn: async (projectId: string, a: Pick<Automation, 'kind' | 'name' | 'code_location'>, on: boolean): Promise<{ on: boolean }> =>
     (await api.post(`/automations/${projectId}/turn`, { kind: a.kind, name: a.name, code_location: a.code_location, on })).data,
   changeWhen: async (projectId: string, a: Automation, cron: string, timezone: string): Promise<{ pull_request: string; number: number }> =>

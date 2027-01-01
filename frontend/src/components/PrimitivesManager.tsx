@@ -8,9 +8,13 @@ import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
 import Editor from '@monaco-editor/react';
 import { approvalPart, scheduleName } from '@/lib/runName';
-import { jobsOfSchedules, jobPiece, pieceOf, startOf, pipelineName, pipelineOf, sayAutomation, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
+import { jobsOfSchedules, jobPiece, pieceOf, startOf, taskJob, pipelineName, pipelineOf, sayAutomation, startersOf, startsOf, whatItDoes } from '@/lib/pipelines';
 import { AutomationHistory } from './AutomationHistory';
 import { PipelinePicture } from './PipelinePicture';
+import { JobTasks, TasksFromDagster } from './JobTasks';
+import { stepsIn } from '@/lib/jobTasks';
+import { matching } from '@/lib/projectJobs';
+import { changeStep } from '@/lib/changeStep';
 import { RefreshButton } from './RefreshButton';
 import { Launchpad } from './Launchpad';
 import { confirmDialog, notify } from './Notifications';
@@ -96,6 +100,9 @@ export function PrimitivesManager({
   const [asTimeline, setAsTimeline] = useState(() => localStorage.getItem('designer:schedules-timeline') === '1');
   const showTimeline = (on: boolean) => { setAsTimeline(on); localStorage.setItem('designer:schedules-timeline', on ? '1' : '0'); };
   const [past, setPast] = useState<string | null>(null);
+  const [asked, setAsked] = useState('');
+  const [most, setMost] = useState(100);
+  useEffect(() => { setAsked(''); setMost(100); }, [currentProject?.id, activeTab]);
   const { simple, advanced } = useSimpleMode();
   // Nearly every schedule and trigger belongs to one pipeline, so they are shown with it, and only have lists of their own for
   // people who want them. Checks are all on the Monitors page.
@@ -211,10 +218,11 @@ export function PrimitivesManager({
 
   const handleDelete = async (category: PrimitiveCategory, name: string) => {
     const piece = currentProject ? pieceOf(currentProject, category, name) : undefined;
-    const own = category === 'job' && !!currentProject && !!piece && jobPiece(currentProject, name)?.id === piece.id;
+    const own = category === 'job' && !!currentProject && !!piece && (jobPiece(currentProject, name) ?? taskJob(currentProject, name))?.id === piece.id;
+    const ofTasks = own && !!taskJob(currentProject!, name);
     const with_it = category === 'job' && piece ? startersOf(currentProject!, name) : [];
     const also = with_it.length ? ` What starts it goes too: ${with_it.map((c) => scheduleName(c.id)).join(', ')}.` : category === 'job' && piece && !own ? ' The schedule it belongs to goes too.' : '';
-    if (await confirmDialog(`Its steps stay in the project.${also}`, { title: `Remove "${nameOf(category, name)}"?`, destructive: true, confirmLabel: 'Remove' })) {
+    if (await confirmDialog(`${ofTasks ? 'Its tasks go too.' : 'Its steps stay in the project.'}${also}`, { title: `Remove "${nameOf(category, name)}"?`, destructive: true, confirmLabel: 'Remove' })) {
       deleteMutation.mutate({ category, name, pieces: piece ? [...with_it.map((c) => c.id), piece.id] : [] });
     }
   };
@@ -459,6 +467,10 @@ export function PrimitivesManager({
       );
     }
 
+    // An older project can have hundreds of jobs, and drawing each of them takes long.
+    const found = matching(primitives, asked);
+    const shown = found.slice(0, most);
+
     const renderRow = (primitive: PrimitiveItem & { isManaged: boolean }) => {
       const automation = automations?.find((a) => a.kind === category && a.name === primitive.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive)));
       const does = whatItDoes(currentProject!, category, primitive, known(primitive));
@@ -466,6 +478,9 @@ export function PrimitivesManager({
       const rowKey = `${category}::${primitiveCodeLocation(primitive) ?? ''}::${primitive.name}`;
       const starts = oneList && category === 'job' ? startsOf(currentProject!, primitive.name, known(primitive)) : [];
       const ran = automation ? [automation] : starts.flatMap((s) => automations?.find((a) => a.kind === s.kind && a.name === s.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive))) ?? []);
+      // A job that saves no data has tasks to show, not steps of the project.
+      const tasksPiece = isCloud || category !== 'job' ? undefined : taskJob(currentProject!, primitive.name);
+      const hasTasks = category === 'job' && !does && (!!tasksPiece || (jobAssetKeys(primitive).length === 0 && !approvalPart(primitive.name)));
       const cron = automation?.cron ?? primitive.cron_schedule ?? primitive.cron;
       const piece = isCloud ? undefined : pieceOf(currentProject!, category, primitive.name);
       const written = piece ? startOf(piece) : null;
@@ -520,6 +535,11 @@ export function PrimitivesManager({
                       {jobAssetKeys(primitive).length} {jobAssetKeys(primitive).length === 1 ? 'step' : 'steps'}
                     </span>
                   )}
+                  {tasksPiece && (
+                    <span className="text-xs text-gray-500">
+                      {stepsIn(tasksPiece.attributes?.steps).length} {stepsIn(tasksPiece.attributes?.steps).length === 1 ? 'task' : 'tasks'}
+                    </span>
+                  )}
                   {category === 'sensor' && primitive.job_name && (
                     <span className="text-xs text-gray-500">
                       Starts {simple ? pipelineName(primitive.job_name) : primitive.job_name}
@@ -572,9 +592,9 @@ export function PrimitivesManager({
                 )}
               </div>
               <div className="flex items-center space-x-2 ml-4">
-                {does && (
-                  <button type="button" aria-expanded={looking === primitive.name} onClick={() => setLooking(looking === primitive.name ? null : primitive.name)}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${looking === primitive.name ? 'border-primary bg-primary/10 text-primary' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                {(does || hasTasks) && (
+                  <button type="button" aria-expanded={looking === rowKey} onClick={() => setLooking(looking === rowKey ? null : rowKey)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${looking === rowKey ? 'border-primary bg-primary/10 text-primary' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
                     <Workflow className="h-3.5 w-3.5" aria-hidden /> What it runs
                   </button>
                 )}
@@ -647,7 +667,14 @@ export function PrimitivesManager({
               </div>
             </div>
             {past === rowKey && <AutomationHistory projectId={currentProject!.id} automations={ran} />}
-            {does && looking === primitive.name && (
+            {hasTasks && looking === rowKey && (
+              <div className="mt-3">
+                {tasksPiece
+                  ? <JobTasks steps={tasksPiece.attributes?.steps} starts={starts} onChange={(steps) => { void changeStep(currentProject!.id, tasksPiece.id, { steps }); }} />
+                  : <TasksFromDagster projectId={currentProject!.id} job={primitive.name} codeLocation={isCloud ? primitiveCodeLocation(primitive) ?? undefined : undefined} starts={starts.length ? starts : []} />}
+              </div>
+            )}
+            {does && looking === rowKey && (
               <div className="mt-3 space-y-1.5">
                 <PipelinePicture project={currentProject!} shown={does} tallest={320} />
                 {does.checksOnly && <p className="text-xs text-gray-500">It only checks these. Nothing makes them again.</p>}
@@ -657,6 +684,8 @@ export function PrimitivesManager({
       );
     };
 
+    const more = found.length > shown.length && <p className="px-8 py-3 text-xs text-gray-600">Showing {shown.length} of {found.length}. <button type="button" onClick={() => setMost(most + 200)} className="text-primary hover:underline">Show more</button></p>;
+
     // No location filter applied and the project actually has more than
     // one code location -- break the flat list into one section (table)
     // per code location instead, so users don't have to filter one at a
@@ -664,7 +693,7 @@ export function PrimitivesManager({
     // single flat list since there's nothing left to group by then.
     if (isCloud && groupByLocationPref && !codeLocationFilter && codeLocationOptions.length > 1) {
       const groups = new Map<string, Array<PrimitiveItem & { isManaged: boolean }>>();
-      for (const p of primitives) {
+      for (const p of shown) {
         const loc = primitiveCodeLocation(p) || 'Unknown location';
         if (!groups.has(loc)) groups.set(loc, []);
         groups.get(loc)!.push(p);
@@ -672,6 +701,7 @@ export function PrimitivesManager({
       const sortedLocs = Array.from(groups.keys()).sort();
       return (
         <div className="divide-y-8 divide-gray-100">
+          {more}
           {sortedLocs.map((loc) => (
             <div key={loc}>
               <div className="px-4 py-2 bg-gray-50 border-b border-gray-200 flex items-center gap-2">
@@ -689,7 +719,9 @@ export function PrimitivesManager({
 
     return (
       <div className="divide-y divide-gray-200">
-        {primitives.map(renderRow)}
+        {shown.map(renderRow)}
+        {!found.length && <p className="px-8 py-6 text-sm text-gray-500">Nothing here with "{asked}" in its name.</p>}
+        {more}
       </div>
     );
   };
@@ -739,6 +771,9 @@ export function PrimitivesManager({
           })}
         </Tabs.List>
           <div className="flex items-center gap-2 pr-3">
+            {!timelineShown && getMergedPrimitives(shownTab).length > 12 && shownTab !== 'freshness_policy' && (
+              <input type="search" aria-label={`Find a ${newWord}`} placeholder={`Find a ${newWord}`} value={asked} onChange={(e) => setAsked(e.target.value)} className="w-48 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary" />
+            )}
             {['job', 'schedule', 'sensor'].includes(shownTab) && (
               <div className="inline-flex rounded-md bg-gray-100 p-0.5" role="group" aria-label="How to show them">
                 {([[false, 'List'], [true, 'Timeline']] as const).map(([on, label]) => (

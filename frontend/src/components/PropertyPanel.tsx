@@ -21,7 +21,7 @@ import { lazyComponent } from '../lib/lazyComponent';
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
 import { notify, confirmDialog, promptDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
-import { assetsApi, projectsApi, primitivesApi, partitionsApi, API_BASE, SANDBOX_LOCATION_NAME, type BackfillRequest } from '@/services/api';
+import { assetsApi, pipelinesApi, projectsApi, primitivesApi, partitionsApi, API_BASE, SANDBOX_LOCATION_NAME, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { ScheduleNote } from './ScheduleNote';
 import { StepSettings } from './StepSettings';
@@ -32,6 +32,10 @@ import { GitCommitDialog } from './GitCommitDialog';
 import { ColumnLineageOverlay } from './ColumnLineageOverlay';
 import { ShareAppDialog } from './ShareAppDialog';
 import { dbg } from '@/lib/debug';
+import { readable } from '@/lib/agentFlow';
+import { changeStep } from '@/lib/changeStep';
+import { extractComponentId } from '@/lib/componentId';
+import { JobTasks } from './JobTasks';
 import { isPipelineComponentType, openRecipeEditor, stepOfAsset } from '@/lib/recipeEditor';
 import { usePipelineEditable } from '@/lib/usePipelineEditable';
 
@@ -436,6 +440,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [savingFor, setSavingFor] = useState<string | null>(null);
   const isSaving = savingFor === editKey;
   const [materializeResult, setMaterializeResult] = useState<{ of: string | null; success: boolean; message: string } | null>(null);
+  const [startingJob, setStartingJob] = useState(false);
   const [saveResult, setSaveResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showMaterializeMenu, setShowMaterializeMenu] = useState(false);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
@@ -664,6 +669,16 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
     };
 
     const live = !!(currentProject as any)?.is_dagster_plus;
+    // A task of a job writes it, so that job is what there is to run and to change.
+    const ofJob = !live && sourceComponent && extractComponentId(sourceComponent.component_type) === 'task_graph_job' ? String(sourceComponent.attributes?.job_name ?? '') : '';
+    const runJob = async () => {
+      if (!currentProject) return;
+      setStartingJob(true);
+      try {
+        const r = await pipelinesApi.launch(currentProject.id, ofJob);
+        if (r.success) notify.success(`${readable(ofJob)} is starting. You can follow it in Runs.`); else notify.error(`${readable(ofJob)} didn't start.`);
+      } catch (e) { notify.problem(e, { title: `${readable(ofJob)} didn't start` }); } finally { setStartingJob(false); }
+    };
     const filledElsewhere = live && (node.data as any).is_materializable === false;
     const handleMaterialize = async () => {
       if (!currentProject) return;
@@ -833,7 +848,13 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             <div className="flex flex-wrap items-center gap-2">
               {/* Split button: the big part runs it (the obvious click used to only open a menu, so nothing ran);
                   the arrow holds Launchpad, View Data and the rest. Partitioned assets open the backfill picker. */}
-              <DropdownMenu.Root open={showMaterializeMenu} onOpenChange={setShowMaterializeMenu}>
+              {ofJob && (
+                <button type="button" disabled={startingJob} onClick={() => void runJob()} title={`Runs every task of ${readable(ofJob)}`}
+                  className="flex items-center space-x-1 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700 disabled:bg-gray-400">
+                  <Play className="h-4 w-4" /><span>{startingJob ? 'Starting…' : 'Run its job'}</span>
+                </button>
+              )}
+              {!ofJob && <DropdownMenu.Root open={showMaterializeMenu} onOpenChange={setShowMaterializeMenu}>
                 <div className="flex items-stretch">
                   <button
                     onClick={isPartitioned && !live ? handleOpenBackfill : handleMaterialize}
@@ -909,7 +930,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
-              </DropdownMenu.Root>
+              </DropdownMenu.Root>}
               {pipelineComponentId && (
                 <button
                   onClick={() => openRecipeEditor(pipelineComponentId, stepOfAsset(assetKeyForPipeline, pipelineComponent?.attributes))}
@@ -1020,7 +1041,13 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {/* Simple mode: what this step reads or does comes first. The full view keeps its "Generated By Component" card. */}
-          {!advanced && sourceComponent && onConfigureComponent && onSaveComponent && (
+          {ofJob && sourceComponent && (
+            <section aria-label="The job that writes it" className="space-y-2">
+              <p className="text-sm text-gray-700">Written by the job <strong className="font-medium">{readable(ofJob)}</strong>.</p>
+              <JobTasks steps={sourceComponent.attributes?.steps} tallest={240} onChange={currentProject ? (steps) => { void changeStep(currentProject.id, sourceComponent.id, { steps }); } : undefined} />
+            </section>
+          )}
+          {!advanced && !ofJob && sourceComponent && onConfigureComponent && onSaveComponent && (
             <StepSettings
               key={sourceComponent.id}
               component={sourceComponent}

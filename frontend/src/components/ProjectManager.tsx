@@ -3,7 +3,7 @@ import { requestTemplate } from '@/lib/templates';
 import { useEscape } from '@/hooks/useEscape';
 import { requestAddData, requestGenieAsk, projectNameFromAsk, unusedName, type WelcomeAction } from './WelcomeScreen';
 import { OfflineCatalogNotice } from './OfflineCatalogNotice';
-import { sayAbout, useProjectStore } from '@/hooks/useProject';
+import { readSteps, sayAbout, useProjectStore } from '@/hooks/useProject';
 import { openRecipeEditor } from '@/lib/recipeEditor';
 import { codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
 import { PartitionBackfill } from './PartitionBackfill';
@@ -1625,9 +1625,7 @@ export function ProjectManager() {
           // The backend has created (or added to) the project; discover its assets, then open it in the graph.
           await loadProjects();
           await loadProject(projectId, { open: true });
-          projectsApi.regenerateAssets(projectId, true)
-            .then(() => loadProject(projectId))
-            .catch((e: any) => notify.problem(e, { title: 'Imported, but its assets could not be loaded yet' }));
+          readSteps(projectId).catch((e: any) => notify.problem(e, { title: 'Imported, but its steps could not be read yet' }));
         }}
       />
 

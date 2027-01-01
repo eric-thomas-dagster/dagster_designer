@@ -158,6 +158,20 @@ export function sayAbout(projectId: string, what: Partial<Pick<ProjectStore, 'as
   if (useProjectStore.getState().currentProject?.id === projectId) useProjectStore.setState(what);
 }
 
+/** Reads the steps of a project from Dagster and shows them, saying so meanwhile. For one that came from elsewhere. */
+export async function readSteps(projectId: string): Promise<void> {
+  sayAbout(projectId, { assetGenerationStatus: 'generating', assetGenerationError: null });
+  try {
+    await projectsApi.regenerateAssets(projectId, true);
+    await useProjectStore.getState().loadProject(projectId);
+    sayAbout(projectId, { assetGenerationStatus: 'success' });
+    setTimeout(() => { if (useProjectStore.getState().assetGenerationStatus === 'success') sayAbout(projectId, { assetGenerationStatus: 'idle' }); }, 3000);
+  } catch (e: any) {
+    sayAbout(projectId, { assetGenerationStatus: 'error', assetGenerationError: e?.response?.data?.detail || e?.message || 'Unknown error' });
+    throw e;
+  }
+}
+
 const _plusRefreshes = new Set<string>();
 /** Projects whose install or first read is being watched already. */
 const _watched = new Set<string>();

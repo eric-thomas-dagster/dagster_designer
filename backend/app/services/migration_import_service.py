@@ -83,11 +83,31 @@ _SNAPLOGIC_SHAPE = (
     "ones are." + _CONNECTIONS
 )
 
+# A DAG makes tables and files, or only runs tasks. Both have components Designer can draw and open.
+_AIRFLOW_SHAPE = (
+    "The person will look at the result as a picture and change it in forms, which only works for components. So where the skill allows a "
+    "component or hand-written code, take the component, and leave its examples of hand-written `@dg.op`, `@dg.asset` and `graph_asset` for "
+    "what no component can do. A task that makes a table or a file is a component of its own, named after what it makes: `sql_asset` for "
+    "SQL, the copy or load component the skill names, `dynamic_fanout_asset` for a mapped task, `python_callable_asset` for a Python "
+    "function, with the function unchanged in a module of the package. A DAG, or a part of one, that saves nothing is one `task_graph_job` "
+    "component with a step for each task. When one of its steps does write a table or a file, name it in that step's `outlets` and set "
+    "`outlets_as_assets: true` on the job if its schema has that field. "
+    "Every component of a DAG that makes tables or files has the DAG's name as `group_name`. What runs it: "
+    "without partitions, an `asset_job` component named after the DAG and a `cron_schedule` component with that `existing_job_name`; when the "
+    "skill says to partition (a task uses the run's date or the data interval, `catchup`, `depends_on_past`), the same `partition_*` settings "
+    "on each of its components and on one `cron_schedule` component, which has the `asset_keys` and the DAG's name as `job_name` and makes the job "
+    "itself. A DAG that waits for another one (`ExternalTaskSensor`, a dataset or asset schedule, `TriggerDagRunOperator`) has to wait here too: "
+    "its tables depend on the other's, and an `asset_to_job_trigger_sensor` component starts its job when those are made, in place of its "
+    "schedule. Never turn a wait into a later time. Don't work around a fault you find in a library component: use it as it is and say so at "
+    "the top of the summary. For each piece you write by hand anyway, the summary says what it is and which component came closest." + _CONNECTIONS
+)
+
 SOURCES: dict[str, Source] = {s.id: s for s in (
     Source(
         id="airflow", label="Apache Airflow", skill="migrating-airflow-to-dagster-slim", input_kind="folder", extensions=(),
         expects="The DAGs folder (the repo's dags/ directory, or the files from MWAA, Cloud Composer or Astronomer). Airflow 2.2+ and 3.x.",
         notes="Read the DAG files as text; never import or run them.",
+        components=_LIBRARY, shape=_AIRFLOW_SHAPE,
         aliases=("mwaa", "composer", "astronomer"),
     ),
     Source(
