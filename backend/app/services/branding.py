@@ -211,7 +211,7 @@ def links_in_use(attributes: dict[str, Any]) -> dict[str, str]:
 
 
 def _same(old: bytes, new: bytes) -> bool:
-    """Whether two copies of a file are the same. Google numbers a deck's pictures differently each time it makes a PowerPoint file."""
+    """Whether two copies of a file are the same. Google numbers a deck's pictures and themes differently each time it makes a PowerPoint file."""
     if old == new:
         return True
     if not (old.startswith(b"PK") and new.startswith(b"PK")):
@@ -219,8 +219,8 @@ def _same(old: bytes, new: bytes) -> bool:
 
     def parts(data: bytes) -> list[str]:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            crc = {i.filename.rsplit("/", 1)[-1]: str(i.CRC) for i in z.infolist() if "/media/" in i.filename}
-            links = [re.sub(r"media/([^\"/]+)", lambda m: crc.get(m[1], m[1]), z.read(i).decode("utf-8", "replace")) for i in z.infolist() if i.filename.endswith(".rels")]
+            crc = {i.filename.rsplit("/", 1)[-1]: str(i.CRC) for i in z.infolist() if not i.filename.endswith(".rels")}
+            links = [re.sub(r'(?<=Target=")[^"]*?([^"/]+)(?=")', lambda m: crc.get(m[1], m[0]), z.read(i).decode("utf-8", "replace")) for i in z.infolist() if i.filename.endswith(".rels")]
             return sorted([str(i.CRC) for i in z.infolist() if not i.filename.endswith(".rels")] + ["".join(sorted(re.findall(r"<Relationship [^>]*>", t))) for t in links])
     try:
         return parts(old) == parts(new)
