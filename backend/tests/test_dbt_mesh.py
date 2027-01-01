@@ -94,3 +94,21 @@ def test_dbt_projects_that_come_in_together_know_each_other(tmp_path, two):
     shop, marketing = (project_service._enriched_dbt_attributes(n, tmp_path, list(two)) for n in ("shop", "marketing"))
     assert marketing["upstream_projects"] == [{"name": "shop", "project_dir": "{{ project_root }}/shop"}] and "upstream_projects" not in shop
     assert key(shop["translation"]["key"], "model", "shop", "best") == key(marketing["translation"]["key"], "model", "shop", "best") == "shop/models/best"
+
+
+def test_the_installers_example_does_not_stay(tmp_path, monkeypatch):
+    """It is for a dbt project that doesn't exist, so with it here nothing loads. One that was here before is somebody's own."""
+    import subprocess
+
+    from app.services import project_service as module
+    example = tmp_path / "src" / "p" / "defs" / "enriched_dbt_project"
+
+    def install(cmd, **_):
+        example.mkdir(parents=True, exist_ok=True)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(module.subprocess, "run", install)
+    project_service._install_enriched_dbt_project_component(tmp_path)
+    assert not example.exists()
+    example.mkdir()
+    project_service._install_enriched_dbt_project_component(tmp_path)
+    assert example.exists()

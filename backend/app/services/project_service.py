@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import uuid
+import shutil
 import subprocess
 import toml
 import sys
