@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import { useLiveAgent } from '@/lib/liveAgent';
+import { NewOnPlus } from '@/lib/livePlace';
 import { useProjectStore } from '@/hooks/useProject';
 import { ADDING_HINT } from '@/lib/addStep';
-import { FILES, FILES_LIBRARY, libraryProblem, limitOf, lookupsIn, prefixOf, runsOf, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
+import { FILES, FILES_LIBRARY, libraryProblem, limitOf, lookupsIn, prefixOf, RUNS, runsOf, saveTool, toolFor, toolSettings, usesTool, withLimit, withLookup, type Lookup } from '@/lib/agentLookups';
 import { readable } from '@/lib/agentFlow';
 import { friendlyError } from '@/lib/friendlyError';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
@@ -59,10 +60,13 @@ export function AgentLookups({ attributes, onChange, title = 'What can it look t
   const [adding, setAdding] = useState<'any' | 'tables' | null>(null);
   const { data: registered, isError, refetch } = useAgentTools(project);
   const live = useLiveAgent();
+  const isNew = useContext(NewOnPlus);
   if (!project) return null;
-  const lookups = live ? [] : [...lookupsIn(project.components), runsOf(project), FILES];
+  // For a new one on Dagster+ these go in the same pull request, so there is nothing to set up yet.
+  const lookups = live ? (isNew ? [RUNS, FILES].filter((l) => !registered?.servers.some((s) => s.name === toolSettings([], l).mcp_server_resource_key)) : []) : [...lookupsIn(project.components), runsOf(project), FILES];
 
   const toggle = (lookup: Lookup, on: boolean) => {
+    if (on && live) return onChange(withLookup(attributes, toolSettings([], lookup).mcp_server_resource_key, true));
     if (on) return void setUp(lookup, (tool) => onChange(withLookup(attributes, tool, true)));
     setProblem(null);
     onChange(withLookup(attributes, toolSettings(project.components, lookup).mcp_server_resource_key, false));

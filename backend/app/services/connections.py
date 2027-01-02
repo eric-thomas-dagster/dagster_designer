@@ -432,6 +432,12 @@ def _token(project: Any, env: _Env, service: Service, connection: str | None) ->
     return name, env.need(name)
 
 
+def key_here(project: Any, service: Service) -> str | None:
+    """The name of a key for this service that is filled in on this computer."""
+    env = _Env(project_service._get_project_dir(project))
+    return next((n for n in service.env if env.get(n)), None)
+
+
 def key_name(project: Any, env: _Env, service: Service) -> str | None:
     """What the variable with a service's key is called in this project."""
     try:

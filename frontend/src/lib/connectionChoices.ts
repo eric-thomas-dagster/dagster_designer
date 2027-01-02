@@ -48,6 +48,13 @@ export const DATABASES = [
   'StarburstResource', 'TeradataResource', 'TimescaleDBResource', 'TrinoResource',
 ];
 
+const letters = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** The same for a connection that is live, which only says what it is for: "Slack" fits a SlackResource. */
+export function liveFits(c: { service: string }, wanted: string[] | undefined, service?: string): boolean {
+  const is = letters(c.service);
+  return !!is && (service ? is === letters(service) : !wanted || wanted.some((w) => letters(w).replace(/resource$/, '').startsWith(is)));
+}
+
 /** Every named connection in the project. Steps that only use one have a `resource_key` too, and aren't listed. */
 export function connectionsIn(
   components: Array<{ component_type?: string; attributes?: Record<string, unknown> }>, wanted?: string[],

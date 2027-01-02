@@ -8,7 +8,8 @@ import { channelsFrom, fromSlack, isChannelId, replyWith, REPLIES_LIBRARY, saveA
 import { postedStep, sendsOf, teamsChannelFrom, teamsLink, type EmailOut, type Sends, type TeamsOut } from '@/lib/agentSends';
 import { EVENTS, fromTeams, teamsAnswer, type EventField, type EventIn } from '@/lib/agentTriggers';
 import type { SavedStep } from '@/lib/addStep';
-import { connectionsIn, fits } from '@/lib/connectionChoices';
+import { connectionsIn, fits, liveFits } from '@/lib/connectionChoices';
+import { useLiveAgent } from '@/lib/liveAgent';
 import { useUpgradeLibrary } from '@/lib/libraryVersion';
 import { ConnectionField } from './ConnectionField';
 import { LookupPicker } from './LookupPicker';
@@ -24,7 +25,11 @@ const LABEL = 'block text-xs font-medium text-gray-700';
 
 /** The project's only Slack connection, so nobody has to pick it. */
 export function useSlackConnection(): string {
-  const components = useProjectStore((s) => s.currentProject?.components);
+  const project = useProjectStore((s) => s.currentProject), place = useLiveAgent();
+  const components = project?.components, live = !!project?.is_dagster_plus && !!place;
+  const { data: there } = useQuery({ queryKey: ['live-connections', project?.id], queryFn: () => connectionsApi.live(project!.id), enabled: live, staleTime: 5 * 60_000, retry: false });
+  const online = live ? (there?.connections ?? []).filter((c) => c.code_location === place && !c.for_agents && liveFits(c, SLACK)) : [];
+  if (online.length === 1) return online[0].name;
   const all = connectionsIn((components ?? []) as any[], SLACK).filter((c) => /slack/i.test(c.type));
   return all.length === 1 ? all[0].key : '';
 }

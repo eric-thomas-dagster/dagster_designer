@@ -616,11 +616,18 @@ function App() {
       setActiveMainTab('primitives');
       return;
     }
-    if (category === 'freshness_policy' && !isCloudProject) { openLateRule(assetKey ? [assetKey] : []); return; }
+    if (category === 'freshness_policy') { openLateRule(assetKey ? [assetKey] : [], undefined, (currentProject?.graph?.nodes as any[] | undefined)?.find((n) => n.data?.asset_key === assetKey)?.data?.code_location); return; }
     openAllOptions(category, assetKey);
   };
-  const [lateForm, setLateForm] = useState<{ first: string[]; rule?: LateRule } | null>(null);
-  const openLateRule = (first: string[], rule?: LateRule) => { setPipelineForm(null); setLateForm({ first, rule }); setScheduleTab('freshness_policy'); setActiveMainTab('primitives'); };
+  const [lateForm, setLateForm] = useState<{ first: string[]; rule?: LateRule; place?: string } | null>(null);
+  const openLateRule = (first: string[], rule?: LateRule, place?: string) => { setPipelineForm(null); setLateForm({ first, rule, place }); setScheduleTab('freshness_policy'); setActiveMainTab('primitives'); };
+  const newPrimitive = useRef(openNewPrimitive);
+  newPrimitive.current = openNewPrimitive;
+  useEffect(() => {
+    const add = (e: Event) => newPrimitive.current('freshness_policy', (e as CustomEvent<string | undefined>).detail);
+    window.addEventListener('designer:new-late-rule', add);
+    return () => window.removeEventListener('designer:new-late-rule', add);
+  }, []);
   const openAllOptions = (category: string, assetKey?: string) => {
     if (isCloudProject) { setAddComponentProducesFilter([category]); setAddComponentOpen(true); return; }
     if (assetKey) setTemplateBuilderAssetKey(assetKey);
@@ -1596,8 +1603,7 @@ function App() {
     { value: 'home', label: 'Today', icon: Sun },
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'catalog', label: 'Catalog', icon: Table2 },
-    // Everything on it adds to the project, which a Dagster+ one doesn't allow.
-    ...(isCloudProject ? [] : [{ value: 'templates', label: 'Templates', icon: LayoutTemplate }]),
+    { value: 'templates', label: 'Templates', icon: LayoutTemplate },
     { value: 'ingestions', label: 'Ingestions', icon: Download },
     { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'activate', label: 'Activate', icon: Send },
@@ -2332,7 +2338,7 @@ function App() {
           {/* Automation (Primitives) Tab Content */}
           <Tabs.Content value="primitives" className="flex-1 overflow-hidden">
             {lateForm ? (
-              <LateRuleForm key={lateForm.first.join()} first={lateForm.first} rule={lateForm.rule} onDone={() => { setScheduleTab('freshness_policy'); setLateForm(null); }} />
+              <LateRuleForm key={lateForm.first.join()} first={lateForm.first} rule={lateForm.rule} place={lateForm.place} onDone={() => { setScheduleTab('freshness_policy'); setLateForm(null); }} />
             ) : pipelineForm ? (
               <PipelineForm key={`${pipelineForm.job}:${pipelineForm.category}`} job={pipelineForm.job} startWith={pipelineForm.startWith} steps={pipelineForm.steps}
                 onDone={() => { setScheduleTab(pipelineForm.category as typeof scheduleTab); setPipelineForm(null); }}
@@ -2359,7 +2365,7 @@ function App() {
               <PrimitivesManager
                 onNewPrimitive={(category) => openNewPrimitive(category)}
                 onChangePipeline={(job) => setPipelineForm({ category: 'job', job })}
-                onChangeRule={(r) => openLateRule([r.asset_key], r.rule)}
+                onChangeRule={(r) => openLateRule([r.asset_key], r.rule, isCloudProject ? r.code_location : undefined)}
                 startOn={scheduleTab}
                 onOpenFile={handleOpenFile}
                 openPrimitive={primitiveToOpen}

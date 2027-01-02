@@ -49,8 +49,11 @@ interface CheckKindDef {
   default_params?: Record<string, any>;
 }
 
+/** Opens the form for a late-data rule, for the table or file in `detail` if there is one. */
+const NEW_LATE_RULE = 'designer:new-late-rule';
+
 /** The ones the library has no step for, so they can't go to Dagster+. */
-const NOT_LIVE = new Set<CheckKind>(['freshness', 'distribution_drift', 'quantile_check', 'schema_change', 'referential_integrity', 'zero_count', 'any']);
+const NOT_LIVE = new Set<CheckKind>(['distribution_drift', 'schema_change', 'referential_integrity', 'any']);
 
 const CHECK_KINDS: CheckKindDef[] = [
   // Core presets — dedicated forms
@@ -463,6 +466,12 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                             key={k.id}
                             type="button"
                             onClick={() => {
+                              // On Dagster+ this is a late-data rule, which has its own form.
+                              if (live && k.id === 'freshness') {
+                                onOpenChange(false);
+                                window.dispatchEvent(new CustomEvent(NEW_LATE_RULE, { detail: targetAsset || initialTargetAsset }));
+                                return;
+                              }
                               setCheckKind(k.id);
                               setAsked({});
                               if (k.id === 'any') {

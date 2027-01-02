@@ -73,6 +73,53 @@ export function reallyDropped(dropped: string[] | undefined, pick: GeniePickLike
  * cares about (installed-components/primitives/definitions/resources),
  * and showing its own success/error UI from the returned result.
  */
+function buildAddItem(pick: GeniePickLike, snapshotGraphNodes?: any[]): { item?: BatchInstallItem; warning?: string; error?: string } {
+  // pick.component_type is actually the manifest component_id (e.g. "agentic_pipeline"). The AI's proposed attrs go
+  // in as `attributes` so the planned config is written, not discarded.
+  //
+  // Guard against re-adding something already there: confirmed live as the root cause of a duplicate-asset-key
+  // breakage -- a plan applied once (partially), then "Add to graph" again on the same conversation, made a second
+  // component ("incoming_support_tickets_2") whose `asset_name` was still the original name, and the whole project
+  // failed to load. Checked against a snapshot taken before any pick started.
+  if (snapshotGraphNodes?.some((n: any) => (n.data?.asset_key || n.id) === pick.asset_name)) {
+    return { warning: `${pick.asset_name}: already exists in the project -- skipped re-adding it.` };
+  }
+  try {
+    // Built inside try: a malformed pick (config null from a planner edge case) must fail just that pick.
+    const attributes: Record<string, any> = { ...pick.config };
+    // An agentic_pipeline-family pick's config already names its asset (asset_name_prefix) and source; adding
+    // asset_name/upstream_asset_keys on top only produced schema-invalid fields and a "dropped field(s)" warning.
+    // A check-only pick (target_asset_key: "a check on an EXISTING asset") must not also get asset_name /
+    // upstream_asset_keys: components like data_contract treat the two shapes as mutually exclusive.
+    const isCheckOnly = pick.config?.target_asset_key != null;
+    if (!AGENTIC_PIPELINE_FAMILY.has(pick.component_type) && !isCheckOnly) {
+      attributes.asset_name = pick.config?.asset_name || pick.asset_name;
+      // A config that already names its own input (pandas_pipeline's `steps:`, a `source:` block, or its own
+      // upstream key) must not also get upstream_asset_keys: pandas_pipeline treats the two as mutually exclusive.
+      const c = pick.config ?? {};
+      const ownsInput = c.steps != null || c.source != null || c.upstream_asset_key != null || c.upstream_asset_keys != null;
+      if (pick.upstream_asset_names?.length > 0 && !ownsInput) {
+        // upstream_asset_keys is schema'd as an array -- never joined into a string.
+        attributes.upstream_asset_keys = pick.upstream_asset_names;
+      }
+    }
+    return { item: { component_id: pick.component_type, instance_name: pick.asset_name, attributes } };
+  } catch (e) {
+    return { error: `${pick.asset_name}: ${(e instanceof Error ? e.message : String(e))}` };
+  }
+}
+
+/** The new steps of a plan, for a place where nothing is installed yet. A plan that also changes what is there can't be made from here. */
+export function newItems(picks: GeniePickLike[]): BatchInstallItem[] {
+  const other = picks.find((p) => (p.action || 'add') !== 'add');
+  if (other) throw new Error(`This plan also changes "${other.asset_name}", which is there already. Ask for new steps only, or change that one from the map.`);
+  return picks.map((pick) => {
+    const { item, error } = buildAddItem(pick);
+    if (!item) throw new Error(error);
+    return item;
+  });
+}
+
 export async function applyGeniePicks(
   projectId: string,
   picks: GeniePickLike[],
@@ -141,41 +188,6 @@ export async function applyGeniePicks(
   }
 
   /** The install request for an "add" pick, or a skip (already in the graph) / error. */
-  function buildAddItem(pick: GeniePickLike): { item?: BatchInstallItem; warning?: string; error?: string } {
-    // pick.component_type is actually the manifest component_id (e.g. "agentic_pipeline"). The AI's proposed attrs go
-    // in as `attributes` so the planned config is written, not discarded.
-    //
-    // Guard against re-adding something already there: confirmed live as the root cause of a duplicate-asset-key
-    // breakage -- a plan applied once (partially), then "Add to graph" again on the same conversation, made a second
-    // component ("incoming_support_tickets_2") whose `asset_name` was still the original name, and the whole project
-    // failed to load. Checked against a snapshot taken before any pick started.
-    if (snapshotGraphNodes?.some((n: any) => (n.data?.asset_key || n.id) === pick.asset_name)) {
-      return { warning: `${pick.asset_name}: already exists in the project -- skipped re-adding it.` };
-    }
-    try {
-      // Built inside try: a malformed pick (config null from a planner edge case) must fail just that pick.
-      const attributes: Record<string, any> = { ...pick.config };
-      // An agentic_pipeline-family pick's config already names its asset (asset_name_prefix) and source; adding
-      // asset_name/upstream_asset_keys on top only produced schema-invalid fields and a "dropped field(s)" warning.
-      // A check-only pick (target_asset_key: "a check on an EXISTING asset") must not also get asset_name /
-      // upstream_asset_keys: components like data_contract treat the two shapes as mutually exclusive.
-      const isCheckOnly = pick.config?.target_asset_key != null;
-      if (!AGENTIC_PIPELINE_FAMILY.has(pick.component_type) && !isCheckOnly) {
-        attributes.asset_name = pick.config?.asset_name || pick.asset_name;
-        // A config that already names its own input (pandas_pipeline's `steps:`, a `source:` block, or its own
-        // upstream key) must not also get upstream_asset_keys: pandas_pipeline treats the two as mutually exclusive.
-        const c = pick.config ?? {};
-        const ownsInput = c.steps != null || c.source != null || c.upstream_asset_key != null || c.upstream_asset_keys != null;
-        if (pick.upstream_asset_names?.length > 0 && !ownsInput) {
-          // upstream_asset_keys is schema'd as an array -- never joined into a string.
-          attributes.upstream_asset_keys = pick.upstream_asset_names;
-        }
-      }
-      return { item: { component_id: pick.component_type, instance_name: pick.asset_name, attributes } };
-    } catch (e) {
-      return { error: `${pick.asset_name}: ${reason(e)}` };
-    }
-  }
 
   // Edits and removes first, one at a time (each is its own small request).
   const results: PromiseSettledResult<Awaited<ReturnType<typeof processPick>>>[] = [];
@@ -206,7 +218,7 @@ export async function applyGeniePicks(
   // full project loads plus a CLI run and a dependency install per pick, minutes on a slow machine.
   const addItems: BatchInstallItem[] = [];
   for (const pick of addPicks) {
-    const { item, warning, error } = buildAddItem(pick);
+    const { item, warning, error } = buildAddItem(pick, snapshotGraphNodes);
     if (item) addItems.push(item);
     else if (error) { failed++; errors.push(error); }
     else { installed++; if (warning) warnings.push(warning); }

@@ -7,7 +7,7 @@ import { authoredApi, designerLocApi, draftsApi } from '@/services/api';
 export const draftPieces = (items: BatchInstallItem[], on: boolean) => items.map((i) => {
   const attributes = { ...(i.attributes as Record<string, unknown>) };
   if (!on && attributes.default_status) attributes.default_status = String(attributes.default_status) === 'RUNNING' ? 'STOPPED' : 'stopped';
-  return { component_id: i.component_id, name: i.instance_name ?? i.component_id, attributes };
+  return { component_id: i.component_id, name: i.instance_name ?? i.component_id, attributes, ...(i.needs_version && { needs_version: i.needs_version }) };
 });
 
 /** Writes these into the sandbox on this computer, getting the parts of the library they need first. */

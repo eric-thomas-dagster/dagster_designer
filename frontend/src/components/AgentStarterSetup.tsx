@@ -26,11 +26,17 @@ import { useFirstModel } from './KnowledgeFields';
 import { useClaudeModel } from '@/hooks/useClaudeHere';
 import { asksClaudeCode, CLAUDE_MODEL_SINCE } from '@/lib/claudeCodeModel';
 import { TaskSetup } from './TaskSetup';
-import { projectsApi } from '@/services/api';
+import { connectionsApi, projectsApi } from '@/services/api';
+import { LiveAgent } from '@/lib/liveAgent';
+import { liveAgentItems } from '@/lib/liveAgentItems';
+import { saveLivePipeline } from '@/lib/livePipeline';
+import { NewOnPlus, type LivePlace } from '@/lib/livePlace';
+import { inPlace } from '@/lib/pipelines';
+import { LivePlaceField } from './LivePlaceField';
 import { notify } from './Notifications';
 
 /** A ready-made agent, open for changes before it's added. */
-export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }: { starter: AgentStarter; onBack: () => void; onDone: () => void; /** Opens as a drawing. */ onCanvas?: boolean }) {
+export function AgentStarterSetup({ starter, onBack, onDone, at, onCanvas = false }: { starter: AgentStarter; onBack: () => void; /** Where it goes, in a project on Dagster+. */ at: LivePlace; onDone: (where?: 'sandbox' | 'draft') => void; /** Opens as a drawing. */ onCanvas?: boolean }) {
   const { currentProject, loadProject } = useProjectStore();
   const components = currentProject?.components ?? [];
   const taken = useMemo(() => {
@@ -43,6 +49,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
   const [name, setName] = useState(() => readable(freeName(starter.name, taken)));
   const claude = useClaudeModel(currentProject?.id);
   const first = useFirstModel(components, claude.ready);
+  const usualModel = first;
   const begin = (): Record<string, any> => {
     const start = startFrom(starter, first);
     if (start.source?.kind === 'slack') start.source = { ...start.source, connection: slack };
@@ -65,7 +72,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
 
   const id = toId(name);
   const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
-  const problem = !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings);
+  const problem = at.unpicked ? at.unpicked : !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings);
 
   // A chat bot's own form is what asks for things there.
   const shows = !!problem && !starter.chat && agentProblems(settings, !watches).some((p) => p.text === problem);
@@ -75,6 +82,15 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
     setSaving(true);
     let madeTool: string | null = null;
     try {
+      if (at.live) {
+        const there = (await connectionsApi.live(currentProject.id)).connections.filter((c) => c.code_location === at.place).map((c) => c.name);
+        const items = liveAgentItems({ project: inPlace(currentProject, at.place), id, settings, model: usualModel, there, pulls: starter.pulls, schedule: starter.schedule });
+        const where = await saveLivePipeline({ projectId: currentProject.id, deployment: currentProject.dagster_plus_deployment, place: at.place, title: readable(id), items, on: true, say: setProgress });
+        notify.success(where === 'draft' ? `Saved "${readable(id)}" as a draft. Open its pull request when it looks right.` : `Added "${readable(id)}" to your sandbox.`);
+        if (where === 'sandbox') void loadProject(currentProject.id);
+        onDone(where);
+        return;
+      }
       const runs = toolSettings(components, RUNS).mcp_server_resource_key;
       const looksAtRuns = stepsOf(settings).some((s) => [s, ...(s.specialists ?? [])].some((c) => usesTool(c, runs)));
       const about = runsOf(currentProject);
@@ -152,7 +168,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
 
   const addButton = (
     <button type="button" onClick={add} disabled={!!problem || saving} title={problem ?? undefined} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
-      {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> Add</>}
+      {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> {at.byPullRequest ? 'Save as a draft' : 'Add'}</>}
     </button>
   );
   const editor = (
@@ -165,7 +181,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
       )} />
   );
   return (
-    <>
+    <LiveAgent.Provider value={at.live ? at.place : null}><NewOnPlus.Provider value={at.live}>
       <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
         <BackButton to="All agents" onClick={onBack} />
         <div>
@@ -175,6 +191,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         <label className="block text-xs font-semibold text-gray-700">Name
           <input value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-blue-500" />
         </label>
+        <LivePlaceField at={at} />
         {starter.id === 'claude_task' && stepsOf(settings)[0] && canChangeDoer(stepsOf(settings)[0]) && <TaskSetup step={stepsOf(settings)[0]} set={(change) => setSettings((now) => changeFlowStep(now, stepsOf(now)[0].id, change))} />}
         {watches && <FlowOutput attributes={settings} onChange={setSettings} framed />}
         {starter.chat && !onCanvas ? (
@@ -191,6 +208,6 @@ export function AgentStarterSetup({ starter, onBack, onDone, onCanvas = false }:
         <span role="status" className="mr-auto text-xs text-gray-500">{saving ? progress ?? ADDING_HINT : problem}{shows && !saving && <> <button type="button" onClick={() => showAgentProblem(problem!)} className="text-primary hover:underline">Show me</button></>}</span>
         {addButton}
       </div>
-    </>
+    </NewOnPlus.Provider></LiveAgent.Provider>
   );
 }

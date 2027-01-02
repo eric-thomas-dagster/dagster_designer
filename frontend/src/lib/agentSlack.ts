@@ -6,6 +6,7 @@
  */
 import { projectsApi } from '../services/api';
 import { addStep, type SavedStep } from './addStep';
+import type { BatchInstallItem } from './installViaCli';
 import { asksProblem, ASKS_LIBRARY, asksWhere, asking, gateOf, planGate, settleAsks, shownAsks, withoutAsks } from './agentAsks';
 import { explicit, INPUT, pointed, stepsOf, type Step } from './agentFlow';
 import { extractComponentId } from './componentId';
@@ -274,6 +275,32 @@ export function touchesSlack(components: Component[], view: Settings, before?: S
 export const slackLibrary = (view: Settings) =>
   [asking(view) ? ASKS_LIBRARY : '0', view.source?.replies || view.source?.settings?.follow_up_own_messages || view.slack_reply?.answers || (!fromTeams(view) && (view.sends?.teams?.app || view.sends?.email?.login)) ? REPLIES_LIBRARY : '0', view.sends ? SLACK_LIBRARY : '0', fromSlack(view) ? SLACK_LIBRARY : '0', view.slack_reply && !fromSlack(view) ? SLACK_CHANNEL_LIBRARY : '0', eventOf(view)?.since ?? '0'].reduce((a, b) => (isOlder(a, b) ? b : a));
 
+interface Part { type?: string; now: Settings | null; was?: { id: string; component_type?: string; attributes?: Settings } }
+/** The agent and everything that goes along with it, in the order they are written. */
+function partsOf(components: Component[], id: string, view: Settings, had: Pieces = {}, before?: Settings): Part[] {
+  const plan = planSlack(components, view, had);
+  return [
+    { type: fromTeams(view) ? 'teams_chat_tools' : 'slack_chat_tools', now: plan.tools, was: had.tools },
+    { type: 'agentic_pipeline', now: { ...plan.agent, name: id }, was: before && { id, attributes: before } },
+    { type: 'slack_reply', now: plan.reply, was: had.reply },
+    { type: 'agent_result_to_dataframe', now: plan.sends.table, was: had.sends?.table },
+    { type: plan.sends.teamsType, now: plan.sends.teamsPost, was: had.sends?.teamsPost },
+    { type: 'smtp_send_asset', now: plan.sends.email, was: had.sends?.email },
+    { type: 'slack_agent_request_sensor', now: plan.sensor, was: had.sensor },
+    { type: 'teams_reply', now: plan.teamsReply, was: had.teamsReply },
+    { type: asksWhere(view)?.chat, now: plan.gate, was: had.gate },
+    { type: eventOf(view)?.component, now: plan.trigger, was: had.trigger },
+  ] as Part[];
+}
+
+/** A new agent as steps to add all at once. */
+export const agentItems = (components: Component[], id: string, view: Settings): BatchInstallItem[] =>
+  partsOf(components, id, view).flatMap(({ type, now }) => {
+    if (!now || !type) return [];
+    const { name, ...attributes } = now;
+    return [{ component_id: type, instance_name: String(name), attributes }];
+  });
+
 /**
  * Saves an agent together with what connects it to Slack. `before` is how it is saved now, for one that was there already.
  * They name each other's results, so the project only loads once all of them are written: the last one checks them together.
@@ -281,28 +308,16 @@ export const slackLibrary = (view: Settings) =>
  */
 export async function saveAgentWithSlack(projectId: string, components: Component[], id: string, view: Settings, before?: Settings): Promise<SavedStep> {
   const had = before ? slackPieces(components, before) : {};
-  const plan = planSlack(components, view, had);
+  const parts = partsOf(components, id, view, had, before);
   const put = (type: string, settings: Settings, isEditing: boolean, refresh = false) => addStep(projectId, type, settings, isEditing, { refresh });
   const drop = (name: string) => projectsApi.deleteComponentInstance(projectId, name, { refresh: false, cascade: false });
   const undo: (() => Promise<unknown>)[] = [];
   try {
     /** A piece that became another kind is a new one, and the old one goes. */
-    const piece = (type: string | undefined, now: Settings | null, was?: Component) => {
-      const old = was && extractComponentId(was.component_type);
+    const pieces = parts.flatMap(({ type, now, was }): { type: string; now: Settings | null; was?: Part['was'] }[] => {
+      const old = was && (was.component_type ? extractComponentId(was.component_type) : type);
       return !was || old === type ? [{ type: type!, now, was }] : [{ type: old!, now: null, was }, ...(now ? [{ type: type!, now, was: undefined }] : [])];
-    };
-    const pieces: { type: string; now: Settings | null; was?: { id: string; attributes?: Settings } }[] = [
-      ...piece(fromTeams(view) ? 'teams_chat_tools' : 'slack_chat_tools', plan.tools, had.tools),
-      { type: 'agentic_pipeline', now: { ...plan.agent, name: id }, was: before && { id, attributes: before } },
-      { type: 'slack_reply', now: plan.reply, was: had.reply },
-      { type: 'agent_result_to_dataframe', now: plan.sends.table, was: had.sends?.table },
-      ...piece(plan.sends.teamsType, plan.sends.teamsPost, had.sends?.teamsPost),
-      { type: 'smtp_send_asset', now: plan.sends.email, was: had.sends?.email },
-      { type: 'slack_agent_request_sensor', now: plan.sensor, was: had.sensor },
-      { type: 'teams_reply', now: plan.teamsReply, was: had.teamsReply },
-      ...piece(asksWhere(view)?.chat, plan.gate, had.gate),
-      ...piece(eventOf(view)?.component, plan.trigger, had.trigger),
-    ];
+    });
     for (const { type, now, was } of pieces) {
       if (now || !was) continue;
       await drop(was.id);

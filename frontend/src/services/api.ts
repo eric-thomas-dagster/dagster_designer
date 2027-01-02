@@ -1120,6 +1120,9 @@ export const projectsApi = {
   /** When these tables and files count as late. null takes the rule off. */
   setLateRule: async (projectId: string, assets: string[], rule: LateRule | null): Promise<void> => { await api.put(`/projects/${projectId}/late-rule`, { assets, rule }, { timeout: 180_000 }); },
 
+  /** The same for a project on Dagster+, as a draft. `off`: what loses its rule in the same change. */
+  draftLateRule: async (projectId: string, code_location: string, assets: string[], rule: LateRule | null, off: string[] = []): Promise<Draft> => (await api.post(`/projects/${projectId}/late-rule/draft`, { code_location, assets, rule, off }, { timeout: 90_000 })).data,
+
   listMonitors: async (
     projectId: string,
   ): Promise<{
@@ -3921,7 +3924,7 @@ export const draftsApi = {
       component_id?: string | null;
       title?: string;
       /** Library components that go together, in one pull request. */
-      pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown> }>;
+      pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown>; /** The oldest library that knows these settings. */ needs_version?: string }>;
     },
   ): Promise<Draft> => {
     const r = await api.post(`/projects/${projectId}/drafts`, body);

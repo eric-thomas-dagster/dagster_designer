@@ -1,5 +1,5 @@
 // How each late-data rule is doing now: late, about to be, or fine.
-import type { PrimitiveItem } from '@/services/api';
+import type { LateRule, PrimitiveItem } from '@/services/api';
 import { cronTimes } from './cronTimes';
 import { describeWhen, whenOf } from './quickSchedule';
 
@@ -46,6 +46,14 @@ export function stateWords({ state, due }: Judged, now: number): string {
   if (state === 'unknown') return 'Not known yet';
   if (state === 'late') return due ? `Late by ${howLong(now - due)}` : 'Late';
   return due ? `Due in ${howLong(due - now)}` : state === 'danger' ? 'Getting late' : 'On time';
+}
+
+/** A rule read from Dagster+ as the form has it. None for one the form can't show, like a deadline once a month. */
+export function asRule(policy: Record<string, any> | undefined | null): LateRule | undefined {
+  const p = policy ?? {};
+  if (p.type === 'time_window' && p.fail_window_seconds) return { hours: p.fail_window_seconds / 3600 };
+  const at = p.type === 'cron' && p.lower_bound_delta_seconds === DAY && /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5)$/.exec(p.deadline_cron ?? '');
+  return at ? { by: `${at[2].padStart(2, '0')}:${at[1].padStart(2, '0')}`, weekdays: at[3] === '1-5', timezone: p.timezone ?? 'UTC' } : undefined;
 }
 
 /** The rule itself, in words. */

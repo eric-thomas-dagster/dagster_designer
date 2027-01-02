@@ -197,6 +197,11 @@ async def values_to_pick(project_id: str, what: str, connection: str, inside: st
     project = _project(project_id)
     if what not in connections.KINDS:
         raise HTTPException(status_code=400, detail=f"There is no list of {what}.")
+    if getattr(project, "is_dagster_plus", False) and (service := connections.SERVICES.get(what)):
+        # A live connection's key stays on Dagster+. One with the same name on this computer does as well.
+        connection = connections.key_here(project, service) or ""
+        if not connection:
+            return {"values": [], "found": 0, "error": "This connection’s key is only on Dagster+, so the list can’t be shown here."}
     try:
         found = await connections.look_up(project, what, connection=connection, inside=inside, search=search)
     except connections.LookupProblem as e:

@@ -1,3 +1,4 @@
+import { useLivePlace } from '@/lib/livePlace';
 import { useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useProjectStore } from '@/hooks/useProject';
@@ -40,14 +41,16 @@ const exampleOf = (f: TemplateField) => (f.example === undefined ? undefined : `
 
 /** A template that comes with a form of its own. What a question looks like comes from the setting it is for. */
 export function PipelineSetup({ template: given, onBack, onShowOnMap }: { template: PipelineTemplate; onBack: () => void; onShowOnMap: () => void }) {
-  const project = useProjectStore((s) => s.currentProject)!;
+  const at = useLivePlace();
+  const project = at.seen!;
   const components = project.components;
   // As it was when the form opened: adding its steps changes the project under it.
   const [template] = useState(() => forProject(given, project));
   const taken = useMemo(() => takenNames(project), [project]);
   const [name, setName] = useState(() => freeName(template.name, new Set([...taken].flatMap((t) => t.split('_').map((_, i, words) => words.slice(0, i + 1).join('_'))))));
   const [answers, setAnswers] = useState(() => firstAnswers(template, name));
-  const byClaude = claudeCan(template), claude = useClaudeHere();
+  // Dagster+ has no Claude Code of its own.
+  const byClaude = claudeCan(template) && !at.byPullRequest, claude = useClaudeHere();
   const [ownModel, setModel] = useState<ModelChoice | null>(null);
   const model = useMemo(() => ownModel ?? firstModel(components, byClaude && claude.ready), [ownModel, components, byClaude, claude.ready]);
   const [starts, setStarts] = useState<'me' | 'schedule' | 'file'>(template.watch?.folder ? 'file' : 'me');
@@ -92,7 +95,7 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
   const watchesOnline = !!library?.latest && !isOlder(library.latest, WATCH_SINCE);
   const bucketsWork = !template.own && (!perFile || watchesOnline) && !!library?.latest && !isOlder(library.latest, BUCKET_SINCE);
   // A project that keeps files in cloud storage goes on doing that.
-  const [keep, setKeep] = useState(() => { const before = storageOf(components); return { online: !!before, address: before?.address ?? '', connection: before?.connection ?? '' }; });
+  const [keep, setKeep] = useState(() => { const before = storageOf(components); return { online: !!before || at.live, address: before?.address ?? '', connection: before?.connection ?? '' }; });
   const [carry, setCarry] = useState(true);
   const makesFiles = keepsFiles(own), readsOnline = readsBucket(template, answers);
   const online = bucketsWork && makesFiles && keep.online;
@@ -106,6 +109,8 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
     return made && !f.type ? lookupFor(setting, schemas[made.component_id], made.attributes) : null;
   };
   const notThere = template.form.flatMap((p) => p.fields).find((f) => isShown(f.when, answers) && ['file', 'folder'].includes(shapeOf(f, template, schemas).type) && isBucket(answers[f.id]) && !canBeInBucket(template, f, watchesOnline));
+  /** A file on this computer, for something that runs on Dagster+. */
+  const unreachable = at.byPullRequest && template.form.flatMap((p) => p.fields).find((f) => isShown(f.when, answers) && isInput(f) && ['file', 'folder'].includes(shapeOf(f, template, schemas).type) && isLocalPath(answers[f.id]));
   const watchedAnswer = String(answers[/\{\{(\w+)/.exec(template.watch?.file ?? template.watch?.folder ?? '')?.[1] ?? ''] ?? '');
   const canWatch = !!template.watch && isShown(template.watch.when, answers) && (!watchedAnswer.includes('://') || (watchesOnline && isBucket(watchedAnswer)));
   const watching = perFile || (starts === 'file' && canWatch);
@@ -115,6 +120,7 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
     : whatIsMissing(template, answers)
       ?? (template.form.flatMap((p) => p.fields).some((f) => isShown(f.when, answers) && isFromProject(answers[f.id]) && !projectAsset(answers[f.id])) ? 'Choose a table of this project.' : null)
       ?? (notThere ? `${notThere.label.replace(/[?:]$/, '')}: this one has to be on this computer or in the project.` : null)
+      ?? (unreachable ? `${unreachable.label.replace(/[?:]$/, '')}: Dagster+ can’t reach files on this computer. Give an address in cloud storage, such as s3://my-bucket/orders.csv.` : null)
       ?? (online && !isBucket(keep.address) ? 'Give the address of a folder in cloud storage, such as s3://my-bucket/reports.' : null)
       ?? (watching && !watchedPlace(template, answers) ? 'Choose a folder, or another way to start it.' : null)
       ?? (usesAi(template) && !modelIsReady(model) ? 'Choose an AI model.'
@@ -123,7 +129,7 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
   // Dagster+ can't reach these. What starts it by changing stays where it is.
   const local = !online ? [] : template.form.flatMap((p) => p.fields).filter((f) => isShown(f.when, answers) && isInput(f) && !/credential|key/.test(f.setting ?? '') && ['file', 'folder'].includes(shapeOf(f, template, schemas).type)
     && isLocalPath(answers[f.id]) && !(watching && answers[f.id] === watchedAnswer));
-  const recipes = opensRecipe(template) && columns.length > 0 ? steps.filter((s) => s.component_id === 'pandas_pipeline') : [];
+  const recipes = !at.live && opensRecipe(template) && columns.length > 0 ? steps.filter((s) => s.component_id === 'pandas_pipeline') : [];
   const next = recipes.length ? {
     label: 'Add and open the steps',
     open: () => {
@@ -135,7 +141,7 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
   const set = (field: string, value: unknown) => setAnswers((a) => ({ ...a, [field]: value }));
 
   return (
-    <TemplateFrame after={local.length && carry ? async () => { await projectsApi.fixAllForPlus(project.id, items.map((i) => i.instance_name)); await useProjectStore.getState().loadProject(project.id); } : undefined} aside={email && <EmailPreview projectId={project.id} settings={email} />} title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
+    <TemplateFrame at={at} after={local.length && carry ? async () => { await projectsApi.fixAllForPlus(project.id, items.map((i) => i.instance_name)); await useProjectStore.getState().loadProject(project.id); } : undefined} aside={email && <EmailPreview projectId={project.id} settings={email} />} title={template.title} description={template.description} steps={template.shows} items={items} show={resultOf(own, id)} runFirst={made?.ready ? used.filter((a) => !made.assets[a]?.at) : []} missing={missing} startsItself={watching} next={next} onBack={onBack} onShowOnMap={onShowOnMap} runLabel="Run it now" doneTitle="Here is the result">
       {template.form.map((part) => {
         const fields = part.fields.filter((f) => isShown(f.when, answers) && (f.type !== 'one_way' || waysOf(f, answers).length > 0));
         return fields.length > 0 && (
@@ -153,7 +159,7 @@ export function PipelineSetup({ template: given, onBack, onShowOnMap }: { templa
       {usesAi(template) && <Part title="AI model"><ModelFields value={model} onChange={(m) => { setModel(m); if (m.provider !== model.provider) setBackup(''); }} claude={byClaude} />{canBackUp && <BackupAI projectId={project.id} model={modelName(model.provider, model.model)} value={backup ? [backup] : []} onChange={([b = '']) => setBackup(b)} claude={byClaude} />}</Part>}
       {bucketsWork && (makesFiles || readsOnline) && (
         <Part title="Where to keep files">
-          {makesFiles && (
+          {makesFiles && !at.byPullRequest && (
             <div className="flex flex-wrap gap-2">
               <Choice on={!online} onPick={() => setKeep({ ...keep, online: false })}>On this computer</Choice>
               <Choice on={online} onPick={() => setKeep({ ...keep, online: true })}>In cloud storage</Choice>

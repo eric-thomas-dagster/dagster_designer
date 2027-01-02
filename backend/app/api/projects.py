@@ -4286,6 +4286,31 @@ class LateRuleRequest(BaseModel):
     rule: LateRule | None = None
 
 
+class LiveLateRuleRequest(BaseModel):
+    """`assets` get the rule, or lose it when there is none. `off` lose theirs."""
+    code_location: str
+    assets: list[str] = Field(min_length=1)
+    rule: LateRule | None = None
+    off: list[str] = []
+
+
+@router.post("/{project_id}/late-rule/draft")
+async def draft_late_rule(project_id: str, request: LiveLateRuleRequest) -> dict[str, Any]:
+    """The same for a project on Dagster+, as a pull request that is only opened when the person says so."""
+    from ..services import late_rules, plus_change
+    from ..services.dagster_plus_client import DagsterPlusError
+    rule = request.rule
+    if rule and (rule.hours is None) == (rule.by is None):
+        raise HTTPException(status_code=400, detail="Say either how old it may get, or by when it has to be updated.")
+    project = project_service.get_project(project_id)
+    if not project or not project.is_dagster_plus:
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        return (await late_rules.draft(project, request.code_location, request.assets, rule, request.off)).model_dump()
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
 @router.put("/{project_id}/late-rule")
 async def set_late_rule(project_id: str, request: LateRuleRequest) -> dict[str, Any]:
     """Say when these tables and files count as late. If the project doesn't load that way, everything is put back."""

@@ -1,3 +1,4 @@
+import { useLivePlace } from '@/lib/livePlace';
 import { useMemo, useState } from 'react';
 import { useProjectStore } from '@/hooks/useProject';
 import { useClaudeHere } from '@/hooks/useClaudeHere';
@@ -19,6 +20,7 @@ const IDEAS = ['The funniest moments', 'Useful tips that stand on their own', 'S
 /** A template opened to be filled in. Adds all its steps in one go. */
 export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Template; onBack: () => void; onShowOnMap: () => void }) {
   const project = useProjectStore((s) => s.currentProject)!;
+  const at = useLivePlace();
   const components = project.components;
   const taken = useMemo(() => takenNames(project), [project]);
   const free = (wanted: string) => freeName(wanted, new Set([...taken].flatMap((t) => [t, t.replace(/_[^_]+$/, '')])));
@@ -60,7 +62,7 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
     </div>
   );
   return (
-    <TemplateFrame title={template.title} description={template.description} steps={template.steps ?? []} items={items} show={items[items.length - 1]?.instance_name ?? ''} missing={missing} onBack={onBack} onShowOnMap={onShowOnMap}
+    <TemplateFrame at={at} title={template.title} description={template.description} steps={template.steps ?? []} items={items} show={items[items.length - 1]?.instance_name ?? ''} missing={missing} onBack={onBack} onShowOnMap={onShowOnMap}
       runLabel={isShorts ? 'Make the shorts now' : 'Make the video now'} doneTitle={isShorts ? 'Your shorts are ready' : 'Your video is ready'}>
       {isShorts
         ? <ShortsFields form={shorts} set={(c) => setShorts((f) => ({ ...f, ...c }))} />
