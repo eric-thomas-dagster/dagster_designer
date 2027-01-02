@@ -6,7 +6,7 @@ import { PageHeader } from './PageHeader';
 import { SortableTh } from './SortableTh';
 import { KpiCard } from './KpiCard';
 import { useProjectStore } from '@/hooks/useProject';
-import { assetsApi, projectsApi, partitionsApi, type IngestionEvent, type BackfillRequest } from '@/services/api';
+import { assetsApi, communityTemplatesApi, projectsApi, partitionsApi, type IngestionEvent, type BackfillRequest } from '@/services/api';
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { notify } from './Notifications';
 import { AddDataDialog } from './AddDataDialog';
@@ -17,6 +17,7 @@ import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { PartitionBackfill } from './PartitionBackfill';
 import type { ComponentInstance, GraphNode } from '@/types';
 import { describeWhen, whenOf } from '@/lib/quickSchedule';
+import { bringsDataIn, categoriesOf, isFed } from '@/lib/sources';
 import { runLive } from '@/lib/liveRun';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
@@ -88,32 +89,6 @@ function isConfigured(attrs: Record<string, any>): boolean {
     return true;
   });
   return anyReal;
-}
-
-// Rough heuristic to detect ingestion components in a project. We match on
-// component_type substrings that the manifest categorizes as ingestion|source
-// PLUS common built-in ingestion shapes (synthetic_data_generator, dbt seeds,
-// csv_file, etc.). Anything downstream of a transformation is skipped.
-const INGESTION_TYPE_PATTERNS = [
-  /synthetic_data_generator/i,
-  /ingest/i,
-  /_reader\b/i,
-  /file_reader/i,
-  /csv_file/i,
-  /parquet_file/i,
-  /json_file/i,
-  /_from_sql/i,
-  /database_query/i,
-  /_query_reader/i,
-  /rest_api/i,
-  /webhook_/i,
-  /salesforce|hubspot|servicenow|workday|adobe|google_analytics|shopify|stripe|zendesk|jira|slack|marketo|mailchimp/i,
-  /\bs3_?(reader|source|table|extract)/i,
-];
-
-function isIngestionType(componentType: string): boolean {
-  const snake = toSnakeCase(componentType);
-  return INGESTION_TYPE_PATTERNS.some((rx) => rx.test(componentType) || rx.test(snake));
 }
 
 // For cloud-hydrated / manually-tagged assets that have no real local
@@ -358,6 +333,8 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
     return map;
   }, [events]);
 
+  const { data: manifest } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
+  const categories = useMemo(() => categoriesOf(manifest?.components), [manifest]);
   const ingestions = useMemo(() => {
     if (!currentProject) return [];
     const seen = new Set<string>();
@@ -367,7 +344,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
     // projects only ever have one code location, so there's nothing to
     // tag these with.
     for (const c of currentProject.components) {
-      if (!isIngestionType(c.component_type)) continue;
+      if (!bringsDataIn(c.component_type, categories, isFed(c, currentProject.graph))) continue;
       const assetKey = (c.attributes?.asset_name as string) || c.id;
       if (seen.has(assetKey)) continue;
       seen.add(assetKey);
@@ -383,7 +360,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       for (const n of currentProject.graph.nodes) {
         if (n.node_kind !== 'asset') continue;
         const data = n.data as any;
-        if (!isIngestionType((data.component_type as string) || '')) continue;
+        if (!bringsDataIn((data.component_type as string) || '', categories)) continue;
         const assetKey = (data.asset_key as string) || n.id;
         if (seen.has(assetKey)) continue;
         seen.add(assetKey);
@@ -454,7 +431,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
         latestStatus: lastRun?.status ?? null,
       };
     });
-  }, [currentProject, schemas, eventsByAssetKey, partitionByAssetKey, scheduleByAssetKey, sensorByAssetKey, jobByAssetKey, isCloud, manualTagSet]);
+  }, [currentProject, schemas, eventsByAssetKey, partitionByAssetKey, scheduleByAssetKey, sensorByAssetKey, jobByAssetKey, isCloud, manualTagSet, categories]);
 
   const kpis = useMemo(() => {
     const total = ingestions.length;
