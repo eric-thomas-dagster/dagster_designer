@@ -451,12 +451,12 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
       )}
 
       {/* Add-monitor wizard */}
-      <AddMonitorDialog
-        open={showAddMonitor}
+      {showAddMonitor && <AddMonitorDialog
+        open
         onOpenChange={setShowAddMonitor}
         projectId={currentProject.id}
         onSaved={refresh}
-      />
+      />}
 
       {showWatch && <WatchDatabaseDialog projectId={currentProject.id} onClose={() => setShowWatch(false)} onSaved={refresh} />}
 

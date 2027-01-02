@@ -97,7 +97,14 @@ function TextField({ label, value, onChange, placeholder, help, mono }: {
   );
 }
 
-export function PublishMonitorSiteDialog({ open, onOpenChange, projectId, onCreated }: Props) {
+/** Built when it is first opened: two pages carry this dialog, and its form took longer to make than the page. What was typed stays after closing. */
+export function PublishMonitorSiteDialog(props: Props) {
+  const [opened, setOpened] = useState(props.open);
+  if (props.open && !opened) setOpened(true);
+  return opened ? <SiteDialog {...props} /> : null;
+}
+
+function SiteDialog({ open, onOpenChange, projectId, onCreated }: Props) {
   const { currentProject, loadProject } = useProjectStore();
   const isCloud = !!(currentProject as any)?.is_dagster_plus;
   const [options, setOptions] = useState<MonitorSiteOptions | null>(null);

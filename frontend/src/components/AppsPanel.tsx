@@ -5,6 +5,7 @@ import { shareAppApi, type ProjectApp } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { ago } from '@/lib/catalog';
 import { readable } from '@/lib/shareApp';
+import { stepTitle } from '@/lib/stepTitle';
 import { PageHeader } from './PageHeader';
 import { ShareAppDialog } from './ShareAppDialog';
 
@@ -40,22 +41,22 @@ export function AppsPanel({ onOpenAsset }: { onOpenAsset?: (assetKey: string) =>
       <Plus className="h-4 w-4 text-gray-500" />
       <select aria-label="New app from a table" value="" onChange={(e) => setTable(e.target.value)} className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm">
         <option value="">New app from…</option>
-        {tables.map((t) => <option key={t} value={t}>{t}</option>)}
+        {tables.map((t) => <option key={t} value={t}>{stepTitle(t)}</option>)}
       </select>
     </label>
   );
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-gray-50">
       <PageHeader title="Apps" about="Pages this project puts online for people to use: report apps, dashboards and chats.">{apps.length > 0 && pick}</PageHeader>
       <div className="flex-1 overflow-y-auto px-8 pb-6">
         {isLoading && <p className="flex items-center gap-2 text-sm text-gray-600"><Loader2 className="h-4 w-4 animate-spin" /> Looking for apps…</p>}
         {error && <p role="alert" className="text-sm text-red-700">The apps couldn't be read. Try again in a moment.</p>}
         {data && !apps.length && (
-          <div className="mx-auto mt-16 max-w-md text-center">
+          <div className="rounded-lg border border-gray-200 bg-white px-6 py-12 text-center">
             <Globe className="mx-auto h-8 w-8 text-gray-400" />
             <h2 className="mt-3 text-base font-semibold text-gray-900">No apps yet</h2>
-            <p className="mb-4 mt-1 text-sm text-gray-600">
+            <p className="mx-auto mb-4 mt-1 max-w-md text-sm text-gray-600">
               {onPlus ? 'Pages that this deployment puts online show up here.' : 'Turn a table into a page where colleagues choose what they need and download the rows.'}
             </p>
             {pick || (!onPlus && <p className="text-sm text-gray-500">Bring in a table first.</p>)}

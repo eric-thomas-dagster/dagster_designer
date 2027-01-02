@@ -3296,6 +3296,10 @@ export const assetsApi = {
     return response.data;
   },
 
+  /** The first rows of a file that isn't a step yet, and how it has to be read: {delimiter: ';'} for one saved by a German Excel. */
+  peekFile: async (projectId: string, path: string, delimiter?: string, encoding?: string): Promise<{ columns: string[]; rows: Record<string, any>[]; error?: string; read_as?: { delimiter?: string; encoding?: string } }> =>
+    (await api.get(`/assets/${projectId}/sample-rows`, { params: { path, limit: '5', find_out: 'true', ...(delimiter ? { delimiter } : {}), ...(encoding ? { encoding } : {}) } })).data,
+
   createTransformerAsset: async (projectId: string, request: CreateTransformerRequest): Promise<Project> => {
     const response = await api.post<Project>(
       `/assets/${projectId}/create-transformer`,
@@ -3307,7 +3311,7 @@ export const assetsApi = {
   /** Save a Transform-editor recipe as a new polars_pipeline asset (`upstream_asset_key` + `operations`). */
   createPipelineAsset: async (
     projectId: string,
-    request: { sourceAssetKey: string; newAssetName: string; operations: Array<Record<string, any>>; engine?: 'polars' | 'warehouse' },
+    request: { sourceAssetKey: string; newAssetName: string; operations: Array<Record<string, any>>; engine?: 'polars' | 'warehouse'; check_later?: boolean },
   ): Promise<Project> => {
     const response = await api.post<Project>(`/assets/${projectId}/create-pipeline`, request, { timeout: 15 * 60 * 1000 });
     return response.data;

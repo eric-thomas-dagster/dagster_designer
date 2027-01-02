@@ -47,6 +47,7 @@ import ReactFlow, {
   getNodesBounds,
   getViewportForBounds,
 } from 'reactflow';
+import { ScrollIsPan } from './ScrollIsPan';
 import { KeepSelectedInView } from '@/lib/keepInView';
 import { MapOverview } from './MapOverview';
 import 'reactflow/dist/style.css';
@@ -135,7 +136,7 @@ const GroupNode = memo(({ data }: NodeProps) => {
           <div className="flex items-center gap-1.5 min-w-0">
             <Layers className="w-4 h-4 text-indigo-600 flex-shrink-0" />
             <div className="min-w-0">
-              <div className="font-semibold text-sm text-indigo-900 truncate">{data?.label || 'ungrouped'}</div>
+              <div className="font-semibold text-sm text-indigo-900 truncate" title={data?.label || undefined}>{data?.label ? groupTitle(data.label) : 'Not in a group'}</div>
               {/* Matches Dagster's own asset-group header: shown only when
                   the group's assets span more than one code location
                   (single-repo groups/projects have nothing worth
@@ -3770,7 +3771,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
         // stopPropagation() inside the synthetic handler is always too
         // late. Disabling the feature outright is the actual fix.
         zoomOnDoubleClick={false}
-      >
+      ><ScrollIsPan />
         {/* Group bounding boxes:
              - Fully-expanded (collapseToGroups=false): draw boxes for
                every visible group (matches how the un-collapsed view
