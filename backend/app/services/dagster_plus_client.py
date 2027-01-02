@@ -9,14 +9,16 @@ header. This module gives us a single place to build the URL, attach
 the header, and issue queries -- all of the read-only surfaces
 (assets, checks, runs, lineage) call into it.
 
-We keep it minimal on purpose: no schema-derived typing, no caching
-layer yet. A follow-up can add cache + retries once we know which
-queries are hot.
+Questions about the whole deployment take Dagster+ 3 to 10 seconds, and
+several pages ask the same ones. Those that only say what is deployed
+(_DEPLOYED) are asked once a minute at most; see `query`.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+import time
 from typing import Any
 
 import httpx
@@ -60,6 +62,21 @@ def _graphql_url(org: str, deployment: str, region: str | None = None) -> str:
     return f"https://{o}.{host_suffix}/{d}/graphql"
 
 
+# These only say what is deployed, which changes when somebody deploys. Nothing about runs, or whether a schedule is on.
+_DEPLOYED = {"DagsterPlusAssetsThere", "DagsterPlusConnections", "DesignerAssetNodes", "DesignerPrimitives", "JobNames", "CodeLocations"}
+_KEPT_FOR = 60.0
+_kept: dict[tuple, tuple[float, str]] = {}  # the answer as text, so that whoever gets it can change theirs
+_asking: dict[tuple, asyncio.Task] = {}
+
+
+def forget(org: str | None, deployment: str | None) -> None:
+    """Ask again what is deployed there: the person wants to see it as it is now, or Designer changed something."""
+    for key in [k for k in _kept if k[:2] == (org or "", deployment or "")]:
+        del _kept[key]
+    for key in [k for k in _asking if k[:2] == (org or "", deployment or "")]:
+        del _asking[key]
+
+
 async def query(
     org: str,
     deployment: str,
@@ -70,7 +87,39 @@ async def query(
     region: str | None = None,
 ) -> dict[str, Any]:
     """Run a GraphQL query against the deployment. Returns the top-level
-    `data` object or raises DagsterPlusError with a helpful message."""
+    `data` object or raises DagsterPlusError with a helpful message.
+    What is deployed (_DEPLOYED) is kept for a minute, and asked once when several pages want it at the same time."""
+    name = re.match(r"\s*query\s+(\w+)", gql)
+    if not name or name[1] not in _DEPLOYED:
+        try:
+            return await _query(org, deployment, token, gql, variables, timeout, region)
+        finally:
+            if _changes(gql):
+                forget(org, deployment)
+    key = (org or "", deployment or "", region, token, gql, json.dumps(variables or {}, sort_keys=True))
+    at, text = _kept.get(key, (0.0, ""))
+    if text and time.monotonic() - at < _KEPT_FOR:
+        return json.loads(text)
+    asking = _asking.get(key)
+    if asking is None or asking.done() or asking.get_loop() is not asyncio.get_running_loop():
+        async def ask() -> str:
+            said = json.dumps(await _query(org, deployment, token, gql, variables, max(timeout, 60.0), region))
+            if _asking.get(key) is asyncio.current_task():  # Not when something changed while it was asked.
+                for old in [k for k, (then, _) in _kept.items() if time.monotonic() - then > _KEPT_FOR]:
+                    del _kept[old]
+                _kept[key] = (time.monotonic(), said)
+            return said
+
+        asking = _asking[key] = asyncio.create_task(ask())
+        asking.add_done_callback(lambda t: (t.cancelled() or t.exception(), _asking.pop(key) if _asking.get(key) is t else None))
+    return json.loads(await asyncio.shield(asking))
+
+
+def _changes(gql: str) -> bool:
+    return bool(re.search(r"\bmutation\b", re.sub(r"#.*", "", gql)))
+
+
+async def _query(org: str, deployment: str, token: str, gql: str, variables: dict | None, timeout: float, region: str | None) -> dict[str, Any]:
     if not org or not token:
         raise DagsterPlusError("You aren't signed in to Dagster+ here. Sign in under Settings, then refresh." if org else "This project doesn't say which Dagster+ organization it belongs to.")
     url = _graphql_url(org, deployment, region)
@@ -80,7 +129,7 @@ async def query(
     headers = {"Dagster-Cloud-Api-Token": token, "content-type": "application/json"}
     body = {"query": gql, "variables": variables or {}}
     # A read can be asked again after a hiccup. A change can't: it may have gone through.
-    again = not re.search(r"\bmutation\b", re.sub(r"#.*", "", gql))
+    again = not _changes(gql)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
         try:
             try:
@@ -386,11 +435,12 @@ query DagsterPlusAutomations {
 }
 """
 
-# Asked for when the Agents page opens, so that the map isn't slower for it.
-# First which assets belong to agents, then only those: everything about every asset takes twice as long.
-AGENT_TAGS_QUERY = """
-query DagsterPlusAgentTags {
-  assetNodes { assetKey { path } kinds tags { key } }
+# Which assets belong to agents and knowledge bases, and which can ask one. Then more is asked about only those: everything about
+# every asset takes twice as long. One question for all these pages, so that it is asked once.
+ASSETS_THERE_QUERY = """
+query DagsterPlusAssetsThere {
+  assetNodes { assetKey { path } isMaterializable kinds tags { key value } dependencyKeys { path } repository { name location { name } }
+    partitionDefinition { dimensionTypes { name dynamicPartitionsDefinitionName } } }
 }
 """
 
@@ -1008,28 +1058,3 @@ mutation DagsterPlusLaunchPartitionRun($executionParams: ExecutionParams!) {
 """
 
 
-# allTopLevelResourceDetails gives module-level resources/IO managers per
-# repository -- resourceType is the real Python class path (e.g.
-# "dagster_snowflake_pandas.snowflake_pandas_type_handler.SnowflakePandasIOManager"),
-# which is how the caller tells IO managers apart from plain resources
-# (name-based heuristics like local's "if 'io_manager' in name" don't hold
-# for arbitrary resource names).
-RESOURCES_QUERY = """
-query DagsterPlusResources {
-  repositoriesOrError {
-    __typename
-    ... on RepositoryConnection {
-      nodes {
-        name
-        location { name }
-        allTopLevelResourceDetails {
-          name
-          description
-          resourceType
-        }
-      }
-    }
-    ... on PythonError { message }
-  }
-}
-"""

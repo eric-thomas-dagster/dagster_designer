@@ -185,7 +185,7 @@ def test_only_the_assets_of_agents_are_looked_up(monkeypatch):
     async def query(org, deployment, token, q, variables=None, region=None):
         asked.append(variables)
         nodes = [{"assetKey": {"path": ["plain"]}, "tags": [{"key": "x"}]}, _node("triage_a", {"step": "a", "reads": "source"})]
-        return {"assetNodes": nodes if q == dagster_plus_client.AGENT_TAGS_QUERY else nodes[1:]}
+        return {"assetNodes": nodes if q == dagster_plus_client.ASSETS_THERE_QUERY else nodes[1:]}
     monkeypatch.setattr(dagster_plus_client, "query", query)
     monkeypatch.setattr(agents.project_service, "get_project", lambda pid: SimpleNamespace(
         is_dagster_plus=True, dagster_plus_org="o", dagster_plus_deployment="d", dagster_plus_region="us", dagster_plus_token="t"))

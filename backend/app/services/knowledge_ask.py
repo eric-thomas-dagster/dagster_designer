@@ -6,13 +6,12 @@ import re
 from typing import Any
 
 from . import plus_change
+from .dagster_plus_client import ASSETS_THERE_QUERY
 from .plus_knowledge import _rows
 from .plus_ratings import _ADD, TOOL_TAG
 
 COMPONENT, TOOL = "mcp_tool_call", "search_knowledge"
 LONGEST = 300
-_FIND = """query KnowledgeAskers { assetNodes { assetKey { path } tags { key value } dependencyKeys { path } repository { name location { name } }
-  partitionDefinition { dimensionTypes { name dynamicPartitionsDefinitionName } } } }"""
 _ANSWER = """
 query KnowledgeAnswer($id: ID!, $keys: [AssetKeyInput!], $question: [String!]) {
   runOrError(runId: $id) { ... on Run { status } }
@@ -33,7 +32,7 @@ def of(nodes: list[dict[str, Any]], knowledge: str, location: str) -> dict[str, 
 
 
 async def asker(project: Any, location: str, knowledge: str) -> dict[str, Any] | None:
-    return of((await plus_change._ask(project, _FIND)).get("assetNodes") or [], knowledge, location)
+    return of((await plus_change._ask(project, ASSETS_THERE_QUERY)).get("assetNodes") or [], knowledge, location)
 
 
 def together(files: dict[str, str], knowledge: str) -> tuple[dict[str, str], dict[str, tuple[str, dict[str, Any]]], list[str]]:

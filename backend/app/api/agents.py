@@ -104,7 +104,7 @@ async def stop_try(job_id: str) -> dict[str, Any]:
 async def deployed(project_id: str) -> dict[str, Any]:
     """The agents in a Dagster+ deployment, with enough of their steps to draw them."""
     from ..services import live_resources
-    from ..services.dagster_plus_client import AGENT_TAGS_QUERY, AGENTS_QUERY, DagsterPlusError, query
+    from ..services.dagster_plus_client import ASSETS_THERE_QUERY, AGENTS_QUERY, DagsterPlusError, query
     from ..services.dagster_plus_token import project_token
     project = project_service.get_project(project_id)
     if not project or not project.is_dagster_plus:
@@ -112,8 +112,8 @@ async def deployed(project_id: str) -> dict[str, Any]:
     where = (project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project))
     try:
         found, resources = await asyncio.gather(
-            query(*where, AGENT_TAGS_QUERY, region=project.dagster_plus_region),
-            query(*where, live_resources.RESOURCES_QUERY, region=project.dagster_plus_region), return_exceptions=True)
+            query(*where, ASSETS_THERE_QUERY, region=project.dagster_plus_region),
+            query(*where, live_resources.CONNECTIONS_QUERY, region=project.dagster_plus_region), return_exceptions=True)
         if isinstance(found, BaseException):
             raise found
         keys = [{"path": n["assetKey"]["path"]} for n in found.get("assetNodes") or [] if agent_steps.is_agent(n)]

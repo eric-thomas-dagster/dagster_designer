@@ -1330,7 +1330,7 @@ def _automation_links(raw_assets: list[dict], repos: list[dict]) -> tuple[list[d
 async def _load_cloud_graph(project: Project) -> None:
     """Read the deployment and save what it holds. Assets, checks, and schedules with sensors are three queries at the same
     time; one query for all of it takes about twice as long."""
-    from ..services.dagster_plus_client import query, ASSETS_QUERY, CHECKS_BY_ASSET_QUERY, AUTOMATIONS_QUERY
+    from ..services.dagster_plus_client import query, forget, ASSETS_QUERY, CHECKS_BY_ASSET_QUERY, AUTOMATIONS_QUERY
     from ..services import live_resources
     from ..models.graph import GraphNode, GraphEdge, PipelineGraph
 
@@ -1338,6 +1338,8 @@ async def _load_cloud_graph(project: Project) -> None:
     dep = project.dagster_plus_deployment or ""
     tok = project_dagster_plus_token(project)
     reg = project.dagster_plus_region
+
+    forget(org, dep)
 
     async def _or_none(gql: str, what: str) -> dict | None:
         try:
@@ -1351,7 +1353,7 @@ async def _load_cloud_graph(project: Project) -> None:
         query(org, dep, tok, ASSETS_QUERY, timeout=90.0, region=reg),
         query(org, dep, tok, CHECKS_BY_ASSET_QUERY, timeout=90.0, region=reg),
         _or_none(AUTOMATIONS_QUERY, "schedules and sensors"),
-        _or_none(live_resources.RESOURCES_QUERY, "resources"),
+        _or_none(live_resources.CONNECTIONS_QUERY, "resources"),
     )
     raw_assets = assets_data.get("assetNodes") or []
     checks_of = {tuple((n.get("assetKey") or {}).get("path") or []): n.get("assetChecksOrError") for n in checks_data.get("assetNodes") or []}
@@ -5032,6 +5034,8 @@ async def get_partitions_summary(project_id: str):
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    if project.is_dagster_plus:  # Nothing of it is on this computer. Each asset's own page asks Dagster+.
+        return PartitionSummaryResponse(assets={})
     project_dir = project_service._get_project_dir(project)
     if not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
