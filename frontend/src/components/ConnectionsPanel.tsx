@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Copy, Loader2, Pencil, Plug, Trash2 } from 'lucide-react';
 import { connectionsApi, projectsApi, type Connection } from '@/services/api';
+import { NameList } from './NameList';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectTitle } from '@/lib/connectionTypes';
 import type { ComponentInstance } from '@/types';
@@ -83,7 +84,7 @@ function ConnectionCard({ projectId, connection, onEdit, onChanged, onUse, onWat
           <div className="text-sm font-semibold text-gray-900">{connection.service}</div>
           <div className="truncate text-xs text-gray-500">{connection.connection}</div>
           <p className="mt-1 text-xs text-gray-600">
-            {connection.used_by.length ? `Used by ${connection.used_by.join(', ')}` : 'Not used by any step yet'}
+            {connection.used_by.length ? <NameList before="Used by" keys={connection.used_by} /> : 'Not used by any step yet'}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">

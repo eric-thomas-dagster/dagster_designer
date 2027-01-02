@@ -11,6 +11,7 @@ import ReactFlow, {
   type NodeProps,
   Position,
 } from 'reactflow';
+import { ScrollIsPan } from './ScrollIsPan';
 import 'reactflow/dist/style.css';
 import { projectsApi } from '@/services/api';
 import { classifyStatus, type StatusBucket } from '@/lib/status';
@@ -139,7 +140,7 @@ export function DbtLineageView({ models, around, onAssetClick, onModelClick, sel
           proOptions={{ hideAttribution: true }}
           // A source that isn't read in full has no details to open.
           onNodeClick={(_, node) => { if (node.data.model) onModelClick?.(node.id); else if (node.data.assetKey) onAssetClick?.(node.data.assetKey); }}
-        >
+        ><ScrollIsPan />
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
           <Controls showInteractive={false} />
           {nodes.length > 25 && <MiniMap pannable zoomable nodeColor={(n) => KIND[n.data?.kind]?.mini ?? '#818cf8'} />}

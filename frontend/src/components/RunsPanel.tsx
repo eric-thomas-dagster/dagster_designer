@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import ReactFlow, { Background, BackgroundVariant, Controls, MiniMap, Handle, Position, type NodeProps } from 'reactflow';
+import { ScrollIsPan } from './ScrollIsPan';
 import 'reactflow/dist/style.css';
 import {
   Play, RefreshCw, Loader2, ChevronRight, ChevronLeft, ExternalLink,
@@ -243,7 +244,7 @@ export function RunsPanel({ initialRunId, initialTag }: { initialRunId?: string;
               <input
                 value={jobFilter}
                 onChange={(e) => setJobFilter(e.target.value)}
-                placeholder={simple ? 'Runs of one schedule or group…' : jobNameOptions.length > 0 ? `Filter by job (${jobNameOptions.length} known)` : 'Filter by job name…'}
+                placeholder={simple ? 'Schedule or group…' : jobNameOptions.length > 0 ? `Filter by job (${jobNameOptions.length} known)` : 'Filter by job name…'}
                 list="runs-job-name-options"
                 className="w-full pl-7 pr-2 py-1 text-xs border border-gray-300 rounded"
               />
@@ -1236,7 +1237,7 @@ function StepLineage({ steps, edges, onOpenStepLogs, onOpenFullLogs, selectedSte
         nodesDraggable={false}
         nodesConnectable={false}
         proOptions={{ hideAttribution: true }}
-      >
+      ><ScrollIsPan />
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeColor={(n) => {

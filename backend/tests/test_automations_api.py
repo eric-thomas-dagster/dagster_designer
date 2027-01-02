@@ -97,7 +97,7 @@ def test_dagster_only_loads_the_project_again_when_its_files_changed(monkeypatch
     reloads = []
 
     async def ask(project, query, variables=None): return ANSWER if query is automations._LIST else {"workspaceOrError": {"locationEntries": [entry]}}
-    async def up(project): return {}
+    async def up(project, **_): return {}
     async def reload(project): reloads.append(1)
     monkeypatch.setattr(automations, "_ask", ask)
     monkeypatch.setattr(projects, "_ensure_dev_server", up)
