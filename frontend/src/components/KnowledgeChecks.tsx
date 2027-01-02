@@ -35,7 +35,7 @@ export function KnowledgeChecks({ projectId, asset, location, asks, load, onSave
   const [all, setAll] = useState(false);
   const key = ['knowledge-checks', projectId, location, asset];
   const { data, error } = useQuery({
-    queryKey: key, queryFn: () => agentsApi.knowledgeChecks(projectId, asset, location), staleTime: 15_000, retry: false,
+    queryKey: key, queryFn: ({ signal }) => agentsApi.knowledgeChecks(projectId, asset, location, signal), staleTime: 15_000, retry: false,
     // Dagster takes a moment to know one that was just added.
     refetchInterval: (q) => (q.state.data && (!q.state.data.ready || q.state.data.running || (!!asks && !q.state.data.asset)) ? 3_000 : false),
   });

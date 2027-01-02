@@ -295,7 +295,8 @@ async def _cloud_ingestion_events(project, limit: int, asset_keys: list[str]) ->
             failed = m.get("__typename") == "FailedToMaterializeEvent"
             if not ts_millis or (failed and m.get("materializationFailureType") != "FAILED"):
                 continue  # The others weren't tried: something before them failed.
-            metadata = normalize_metadata_entries(m.get("metadataEntries"))
+            # A whole report can be in there, and some assets have one in every run. No page shows those from here.
+            metadata = [e for e in normalize_metadata_entries(m.get("metadataEntries")) if len(str(e.get("value"))) <= 20_000]
             events.append({
                 "ts": datetime.fromtimestamp(int(ts_millis) / 1000, tz=timezone.utc).isoformat(),
                 "type": "materialize",

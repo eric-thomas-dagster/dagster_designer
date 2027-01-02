@@ -5,12 +5,12 @@ import json
 from typing import Any, Awaitable, Callable
 
 from . import plus_change
+from .dagster_plus_client import ASSETS_THERE_QUERY
 from .plus_knowledge import _rows, _says
 
 COMPONENT, KIND = "knowledge_base_eval", "KnowledgeBaseEvalComponent"
 _OF = "dagster-community/knowledge-base-name"
 RUNS = 20
-_FIND = "query KnowledgeChecks { assetNodes { assetKey { path } kinds tags { key value } dependencyKeys { path } repository { name location { name } } } }"
 _HOW = """
 query KnowledgeCheckRuns($keys: [AssetKeyInput!]!, $check: [AssetKeyInput!], $limit: Int) {
   assetNodes(assetKeys: $check) { assetMaterializations(limit: $limit) { timestamp runId metadataEntries { label ... on JsonMetadataEntry { jsonString } } } }
@@ -56,7 +56,7 @@ def _words(value: Any) -> list[str]:
 
 async def read(ask: Ask, knowledge: str, location: str | None = None) -> dict[str, Any]:
     """{ready, asset, running, failed, built, runs (newest first, only the newest with its results)}. `asset`: None when nothing checks it."""
-    nodes = await ask(_FIND, {})
+    nodes = await ask(ASSETS_THERE_QUERY, {})
     if nodes is None:
         return {"ready": False, "asset": None, "runs": []}
     node = of(nodes.get("assetNodes") or [], knowledge, location)
@@ -77,7 +77,7 @@ async def read(ask: Ask, knowledge: str, location: str | None = None) -> dict[st
 async def run(project: Any, location: str, knowledge: str) -> str:
     """Runs the checks of a deployed knowledge base."""
     from .plus_live import _launch
-    node = of((await plus_change._ask(project, _FIND)).get("assetNodes") or [], knowledge, location)
+    node = of((await plus_change._ask(project, ASSETS_THERE_QUERY)).get("assetNodes") or [], knowledge, location)
     if node is None or not node.get("repository"):
         raise plus_change.ChangeError(f"Nothing checks {knowledge} on Dagster+ yet.")
     return await _launch(project, project.dagster_plus_deployment, {

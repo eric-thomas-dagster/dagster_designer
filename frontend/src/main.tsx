@@ -43,6 +43,7 @@ const queryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: false,
       retry: 1,
+      gcTime: 30 * 60_000,  // A page opened again shows what it had while it asks anew. Dagster+ can take ten seconds.
     },
   },
 });

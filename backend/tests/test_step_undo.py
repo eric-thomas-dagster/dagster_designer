@@ -123,6 +123,19 @@ async def test_a_slow_read_of_the_project_keeps_what_was_saved_meanwhile(make, m
 
 
 @pytest.mark.asyncio
+async def test_a_check_removed_during_a_slow_read_stays_removed(make):
+    defs = make({"orders": {}})
+    (defs / "monitors" / "kept").mkdir(parents=True)
+    (defs / "monitors" / "kept" / "defs.yaml").write_text("type: x", encoding="utf-8")
+    project = service.get_project("p1")
+    at = defs.relative_to(service._get_project_dir(project)).as_posix()
+    read = [n.model_copy(deep=True) for n in project.graph.nodes]
+    read[0].data["checks"] = [{"name": "kept", "source": f"{at}/monitors/kept/defs.yaml:4"}, {"name": "gone", "source": f"{at}/monitors/gone/defs.yaml:4"}, {"name": "own", "source": "src/x/checks.py:9"}]
+    _, nodes, _ = api._with_newer_changes(project, read, [])
+    assert [c["name"] for c in nodes[0].data["checks"]] == ["kept", "own"]
+
+
+@pytest.mark.asyncio
 async def test_a_schedule_stops_naming_a_deleted_step_in_the_record_too(make):
     """The files are written again from the record, so a name left there came back and stopped the project from loading."""
     make({"orders": {}, "report": {"asset_name": "report"}, "daily": {"asset_keys": ["orders", "report"]}})

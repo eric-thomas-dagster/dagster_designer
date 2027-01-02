@@ -39,7 +39,7 @@ def _there(monkeypatch, status="SUCCESS", said=None, nodes=None):
 
     async def ask(project, gql, deployment=None, variables=None, timeout=30):
         asked.append((gql, variables))
-        if gql is k._FIND:
+        if gql is k.ASSETS_THERE_QUERY:
             return {"assetNodes": nodes if nodes is not None else [_node()]}
         if gql is plus_live._WHY:
             return {"logsForRun": {"events": [{"__typename": "ExecutionStepFailureEvent", "stepKey": "x", "error": {"message": "wrapped", "cause": {"message": "No key"}}}]}}

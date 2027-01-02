@@ -131,7 +131,7 @@ def is_agent(node: dict[str, Any]) -> bool:
 def deployed_agents(nodes: list[dict[str, Any]], resources: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The agents behind the assets of a Dagster+ deployment. Library 0.10.297 and later describe the whole agent on its assets
     (`agent_outline`); before that each asset only tells its own step and what that reads, so steps that save nothing are missing.
-    `resources`: the deployment's answer to RESOURCES_QUERY, to also say what each agent `uses`."""
+    `resources`: the deployment's answer to CONNECTIONS_QUERY, to also say what each agent `uses`."""
     from . import live_resources
     used, callable_, reach = live_resources.used_by_asset(nodes, resources or {}), live_resources.tools(resources or {}), live_resources.reaches(resources or {})
     found: dict[tuple[str, str], dict[str, Any]] = {}

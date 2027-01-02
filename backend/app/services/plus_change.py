@@ -287,6 +287,7 @@ async def send(home: RepoMapping, files: dict[str, str | None], title: str, body
 
 
 _next_wake: dict[tuple[str, str], float] = {}
+UNDERWAY = ("waiting", "building", "starting")
 
 
 async def _wake(project: Any, deployment: str, location: str, commit: str) -> None:
@@ -307,7 +308,7 @@ async def _wake(project: Any, deployment: str, location: str, commit: str) -> No
 
 
 async def progress(project: Any, location: str, repo: str, number: int) -> dict[str, Any]:
-    """How a pull request is doing. state: waiting, building, ready, failed, merged or closed."""
+    """How a pull request is doing. state: waiting, building, starting, ready, failed, merged or closed."""
     async with GitHub(repo) as gh:
         pull = await gh.call("GET", f"/pulls/{number}")
         if pull is None:
@@ -331,6 +332,8 @@ async def progress(project: Any, location: str, repo: str, number: int) -> dict[
         if now["problem"]:
             return {**out, "state": "failed", "deployment": name, "reason": now["problem"], "details": where}
         await _wake(project, name, location, commit)
+        # It is built, and only has no server yet. GitHub gives up waiting for that after an hour; the copy can still start.
+        return {**out, "state": "starting", "deployment": name, "open": where}
     if runs is None:
         return {**out, "state": "building", "details": f"{pull['html_url']}/checks"}
     if not runs:
@@ -342,14 +345,14 @@ async def progress(project: Any, location: str, repo: str, number: int) -> dict[
 _watched: set[asyncio.Task] = set()
 
 
-def see_through(project: Any, location: str, pull_request: str, minutes: int = 30) -> None:
+def see_through(project: Any, location: str, pull_request: str, minutes: int = 120) -> None:
     """Look after a new pull request's copy until it runs, whether or not anybody has its page open."""
     async def watch() -> None:
         repo, number = pull_request.removeprefix("https://github.com/").split("/pull/")
         until = time.monotonic() + minutes * 60
         while time.monotonic() < until:
             try:
-                if (await progress(project, location, repo, int(number)))["state"] not in ("waiting", "building"):
+                if (await progress(project, location, repo, int(number)))["state"] not in UNDERWAY:
                     return
             except Exception as e:  # A connection that drops for a moment.
                 logger.info("Could not look at %s: %s", pull_request, e)
@@ -364,6 +367,6 @@ async def follow(project: Any, location: str, repo: str, number: int, minutes: i
     until = time.monotonic() + minutes * 60
     while True:
         now = await progress(project, location, repo, number)
-        if now["state"] not in ("waiting", "building") or time.monotonic() > until:
+        if now["state"] not in UNDERWAY or time.monotonic() > until:
             return now
         await asyncio.sleep(10)

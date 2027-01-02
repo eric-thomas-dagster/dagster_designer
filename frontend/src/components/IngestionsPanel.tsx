@@ -60,7 +60,14 @@ function toSnakeCase(s: string): string {
   return s.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
 }
 
-function classifyType(componentType: string, label: string): SourceKind {
+export function classifyType(componentType: string, label: string, live?: { kinds?: string[]; description?: string }): SourceKind {
+  // One on Dagster+ has no component to go by. Its kinds name what it reads and, often, the warehouse it writes to.
+  if (live) {
+    const kinds = (live.kinds ?? []).join(' ').toLowerCase();
+    if (/rest|graphql|webhook|\bapi\b/.test(kinds)) return 'apis';
+    if (/^(csv|excel|json|parquet|xml) data from/i.test(live.description ?? '')) return 'files';
+    label = `${label} ${kinds}`;
+  }
   const blob = (toSnakeCase(componentType) + ' ' + componentType + ' ' + label).toLowerCase();
   if (/csv|excel|xlsx|json|parquet|xml|tsv|feather|orc|avro|txt|file|upload|\bs3\b|gcs|azure_blob|adls|minio|ftp|sftp/.test(blob)) return 'files';
   if (/postgres|mysql|mariadb|sqlserver|mssql|oracle|snowflake|bigquery|redshift|clickhouse|duckdb|databricks|athena|presto|trino|singlestore|db2|firebolt|sqlite/.test(blob)) return 'databases';
@@ -395,9 +402,11 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       });
     }
 
+    const liveData = new Map(currentProject.graph.nodes.map((n) => [(n.data as any)?.asset_key as string, n.data as any]));
     const filledElsewhere = new Set(currentProject.graph.nodes.filter((n) => (n.data as any)?.is_materializable === false).map((n) => (n.data as any).asset_key));
     return candidates.map(({ component: c, assetKey, readOnly, manuallyTagged, codeLocation }) => {
-      const kind = classifyType(c.component_type, c.label || c.id);
+      const live = isCloud ? liveData.get(assetKey) : undefined;
+      const kind = classifyType(c.component_type, c.label || c.id, live);
       const configured = readOnly ? true : isConfigured(c.attributes || {});
       const schema = schemas[assetKey];
       const history = eventsByAssetKey.get(assetKey) ?? [];
@@ -1110,6 +1119,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
               <p className="text-sm text-gray-600">Nothing matches your search.</p>
             </div>
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
@@ -1274,10 +1284,10 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                             <Play className="w-3 h-3" />
                             {runningId === component.id ? 'Running…' : 'Run'}
                           </button>
-                          {partition && (
+                          {partition && !readOnly && (
                             <button
                               onClick={() => setBackfillAssetKey(assetKey)}
-                              disabled={!configured || readOnly}
+                              disabled={!configured}
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs text-indigo-700 border border-indigo-200 bg-indigo-50 rounded hover:bg-indigo-100 disabled:opacity-40 disabled:cursor-not-allowed"
                               title="Backfill specific partitions — e.g. re-run just 2026-07-04, or every partition after a schema change"
                             >
@@ -1303,6 +1313,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       </div>

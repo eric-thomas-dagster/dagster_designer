@@ -225,7 +225,7 @@ export function AlertsPanel() {
             className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent"
           >
             <Plus className="w-4 h-4" />
-            New policy
+            New alert
           </button>
         </div>
         {loading && cloudPolicies.length === 0 ? (
@@ -235,7 +235,11 @@ export function AlertsPanel() {
         ) : error ? (
           <div className="flex-1 flex items-center justify-center text-red-600 text-sm p-6 text-center">{error}</div>
         ) : cloudPolicies.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center text-gray-500 text-sm">No alert policies configured.</div>
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-600">
+            <Bell className="h-8 w-8 text-gray-300" aria-hidden />
+            <p className="max-w-md">Nobody is told yet when a run fails, data is late, or a check doesn’t pass. Add an alert to get an email or a Slack message.</p>
+            <button type="button" onClick={() => setWizardMode({ mode: 'create' })} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-800 hover:bg-gray-50"><Plus className="h-4 w-4" aria-hidden />Add an alert</button>
+          </div>
         ) : (
           <div className="flex-1 overflow-y-auto divide-y divide-gray-200">
             {cloudPolicies.map((p) => {
@@ -316,7 +320,7 @@ export function AlertsPanel() {
           <div className="fixed inset-0 bg-black/40 z-[110] flex items-center justify-center p-4" {...pressOutside(() => void closeCloudEditor())}>
             <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
               <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-                <h3 className="text-base font-semibold text-gray-900">{cloudEditorFor.isNew ? 'New alert policy' : 'Edit alert policy'}</h3>
+                <h3 className="text-base font-semibold text-gray-900">{cloudEditorFor.isNew ? 'New alert' : 'Edit alert'}</h3>
                 <button onClick={() => void closeCloudEditor()} aria-label="Close" className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
               </div>
               <div className="px-6 py-4 flex-1 overflow-y-auto">
@@ -379,9 +383,8 @@ export function AlertsPanel() {
           on the left and action buttons on the right. */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-2 flex items-center justify-between gap-4">
         <div className="text-xs text-gray-500 min-w-0 truncate">
-          {localState?.path && <>YAML: <span className="font-mono">{localState.path}</span></>}
-          {localState?.policies?.length !== undefined && (
-            <span className="ml-2">· {localState.policies.length} {localState.policies.length === 1 ? 'policy' : 'policies'}</span>
+          {!!localState?.policies?.length && (
+            <span title={localState.path ? `Kept in ${localState.path}` : undefined}>{localState.policies.length} {localState.policies.length === 1 ? 'alert' : 'alerts'} for Dagster+</span>
           )}
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
@@ -389,7 +392,7 @@ export function AlertsPanel() {
             onClick={() => setSyncOpen(true)}
             disabled={!localState || localState.policies.length === 0}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-700 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Push local alerts to Dagster+ (destructive) or pull from Dagster+ into the local YAML"
+            title={localState?.policies.length ? 'Send these alerts to Dagster+, replacing the ones there, or bring those here' : 'Nothing to send yet'}
           >
             <Upload className="w-4 h-4" />
             Sync with Dagster+
@@ -399,7 +402,7 @@ export function AlertsPanel() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent"
           >
             <Plus className="w-4 h-4" />
-            Create alert policy
+            New alert for Dagster+
           </button>
         </div>
       </div>
@@ -410,8 +413,8 @@ export function AlertsPanel() {
       <div className="flex-1 overflow-y-auto p-6 bg-gray-50">
         <div className="mb-6"><LocalAlerts /></div>
         <Notice icon={Info} className="mb-3">
-          <strong>The policies below only run on Dagster+.</strong> Keep them here and use Sync to send them there. On this computer,
-          use the alerts above.
+          <strong>The alerts below only work on Dagster+.</strong> Write them here, then press Sync to send them there. On this computer,
+          use the ones above.
         </Notice>
 
         {loading && <div className="text-center py-12 text-gray-500"><Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />Loading alerts…</div>}
@@ -419,11 +422,11 @@ export function AlertsPanel() {
         {!loading && !error && localState && localState.policies.length === 0 && (
           <div className="text-center py-16">
             <Bell className="w-12 h-12 mx-auto mb-4 text-gray-300" />
-            <p className="text-base font-medium text-gray-700">No alert policies yet</p>
+            <p className="text-base font-medium text-gray-700">No alerts for Dagster+ yet</p>
             <p className="text-sm text-gray-500 mt-1 mb-6">
               {isCloudProject
-                ? 'This Dagster+ deployment has no alert policies configured. Open the local project to author them and push with Sync.'
-                : 'Create your first policy to get notified when assets fail, runs error out, agents go down, etc.'}
+                ? 'Nothing is set up in this deployment.'
+                : 'Be told when a run fails, data is late, or a check doesn’t pass.'}
             </p>
             {!isCloudProject && (
               <button
@@ -431,7 +434,7 @@ export function AlertsPanel() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md"
               >
                 <Plus className="w-4 h-4" />
-                Create alert policy
+                New alert for Dagster+
               </button>
             )}
           </div>
@@ -624,7 +627,7 @@ function AlertWizard({ initial, onClose, onSave, isCloud }: {
       <div className="bg-white rounded-lg shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col">
         <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
           <div>
-            <div className="text-xs text-gray-500">{initial ? 'Edit alert policy' : 'Alert policies / Create alert policy'}</div>
+            <div className="text-xs text-gray-500">{initial ? 'Edit alert policy' : 'Alert policies / New alert for Dagster+'}</div>
             <h2 className="text-base font-semibold text-gray-900">{initial ? `Edit "${initial.name}"` : 'Create a new alert policy'}</h2>
           </div>
           <button onClick={() => void close()} aria-label="Close" className="p-1 text-gray-400 hover:text-gray-700 rounded"><X className="w-5 h-5" /></button>

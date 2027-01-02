@@ -168,7 +168,7 @@ class Run(BaseModel):
     steps_succeeded: int | None = None
     steps_failed: int | None = None
     materializations: int | None = None
-    # What the run was asked to make: the first few asset keys, and how many in all. Local projects only.
+    # What the run was asked to make: the first few asset keys, and how many in all.
     assets: list[str] = []
     asset_count: int = 0
     partition: str | None = None  # the day (or other part) it was for
@@ -233,6 +233,7 @@ def _normalize_runs(payload: dict[str, Any]) -> tuple[list[Run], str | None]:
     runs: list[Run] = []
     for r in results:
         stats = r.get("stats") or {}
+        asked = ["/".join(k.get("path") or []) for k in r.get("assetSelection") or []]
         runs.append(Run(
             run_id=r.get("runId") or "",
             # pipelineName is universal; we surface it as job_name too so
@@ -245,6 +246,7 @@ def _normalize_runs(payload: dict[str, Any]) -> tuple[list[Run], str | None]:
             steps_succeeded=stats.get("stepsSucceeded"),
             steps_failed=stats.get("stepsFailed"),
             materializations=stats.get("materializations"),
+            assets=asked[:5], asset_count=len(asked),
             partition=next((t.get("value") for t in r.get("tags") or [] if t.get("key") == "dagster/partition"), None),
         ))
     next_cursor = runs[-1].run_id if runs else None

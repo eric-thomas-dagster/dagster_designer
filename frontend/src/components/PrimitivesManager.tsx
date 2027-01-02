@@ -1,3 +1,4 @@
+import { LastRun, useLastRuns } from './LastRun';
 import { useState, useEffect } from 'react';
 import { freshnessWord } from '@/lib/status';
 import { AutomationTimeline } from './AutomationTimeline';
@@ -135,6 +136,8 @@ export function PrimitivesManager({
   const [assetFilter, setAssetFilter] = useState<string>('');
   const [groupByLocationPref, setGroupByLocationPref] = useGroupByCodeLocation();
   const queryClient = useQueryClient();
+
+  const lastRuns = useLastRuns(currentProject?.id, shownTab === 'job');
 
   // Fetch all primitives (template-created only)
   const { data: manifest } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
@@ -309,7 +312,8 @@ export function PrimitivesManager({
 
   const startJob = async (job: string, location?: string, config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
     const result = await pipelinesApi.launch(currentProject!.id, job, config, tags, location, undefined, partition);
-    notify.success(`${pipelineName(job)} is starting. You can follow it in Runs.`);
+    notify.success(`${pipelineName(job)} is starting.`);
+    lastRuns.started(job);
     void watchLaunch(currentProject!.id, result.launch_id, pipelineName(job));
   };
 
@@ -494,14 +498,20 @@ export function PrimitivesManager({
     // An older project can have hundreds of jobs, and drawing each of them takes long.
     const found = matching(primitives, asked);
     const shown = found.slice(0, most);
+    const names = category === 'job' ? getRawMergedPrimitives('job').map((p) => p.name) : [];
+    const twice = new Set(names.filter((n, i) => names.indexOf(n) !== i));
 
     const renderRow = (primitive: PrimitiveItem & { isManaged: boolean }) => {
       const automation = automations?.find((a) => a.kind === category && a.name === primitive.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive)));
       const does = whatItDoes(currentProject!, category, primitive, known(primitive));
       const said = category === 'sensor' && automation && !pieceOf(currentProject!, category, primitive.name) ? sayAutomation(automation) : null;
       const rowKey = `${category}::${primitiveCodeLocation(primitive) ?? ''}::${primitive.name}`;
-      const starts = oneList && category === 'job' ? startsOf(currentProject!, primitive.name, known(primitive)) : [];
-      const ran = automation ? [automation] : starts.flatMap((s) => automations?.find((a) => a.kind === s.kind && a.name === s.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive))) ?? []);
+      const starters = category === 'job' ? startsOf(currentProject!, primitive.name, known(primitive)) : [];
+      const starts = oneList ? starters : [];
+      const inDagster = (all: typeof starters) => all.flatMap((s) => automations?.find((a) => a.kind === s.kind && a.name === s.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive))) ?? []);
+      const ran = automation ? [automation] : inDagster(starts);
+      // A time that is switched off must not read as if it will run then. The short list has its switch for that.
+      const found = inDagster(starters), isOff = !oneList && found.length > 0 && found.length === starters.length && found.every((a) => !a.on);
       // A job that saves no data has tasks to show, not steps of the project.
       const tasksPiece = isCloud || category !== 'job' ? undefined : taskJob(currentProject!, primitive.name);
       const hasTasks = category === 'job' && !does && (!!tasksPiece || (jobAssetKeys(primitive).length === 0 && !approvalPart(primitive.name)));
@@ -512,15 +522,17 @@ export function PrimitivesManager({
       // The job a schedule makes for its own steps is that schedule, to the person who made it.
       const itsSchedule = category === 'job' && !primitive.component_type && piece?.attributes?.schedule_name
         ? getRawMergedPrimitives('schedule').find((s) => s.name === piece.attributes!.schedule_name && s.component_type) : undefined;
+      const removing = !isCloud && deleteMutation.isPending && deleteMutation.variables?.name === primitive.name && deleteMutation.variables.category === category;
       return (
           <div
             key={`${primitiveCodeLocation(primitive) ?? ''}::${(primitive as any).asset ?? primitive.asset_key ?? ''}::${primitive.name}`}
-            className="px-8 py-4 hover:bg-gray-50 transition-colors"
+            className={`px-8 py-4 hover:bg-gray-50 transition-colors ${removing ? 'pointer-events-none opacity-60' : ''}`}
           >
             <div className="flex items-start justify-between">
               <div className="flex-1">
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-semibold text-gray-900" title={primitive.name}>{simple ? nameOf(category, primitive.name) : primitive.name}</h3>
+                  {removing && <span role="status" className="inline-flex items-center gap-1 text-xs text-gray-600"><Loader2 className="h-3 w-3 animate-spin" aria-hidden />Removing…</span>}
                   {!primitive.isManaged && !itsSchedule && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600">
                       Discovered
@@ -547,7 +559,7 @@ export function PrimitivesManager({
                     </span>
                   )}
                   {said && <span className="text-xs text-gray-500">{[said.title, said.detail].filter(Boolean).join(', ')}</span>}
-                  {category !== 'schedule' && !said && !starts.length && does && does.starts.length > 0 && <span className="text-xs text-gray-500">{does.starts.map((s) => (s.title === 'When a file arrives' ? `${s.title} ${s.detail}` : s.title)).join(', ')}</span>}
+                  {category !== 'schedule' && !said && !starts.length && does && does.starts.length > 0 && <span className="text-xs text-gray-500">{does.starts.map((s) => (s.title === 'When a file arrives' ? `${s.title} ${s.detail}` : s.title)).join(', ')}{isOff && <span className="ml-1.5 rounded bg-gray-100 px-1.5 py-0.5 font-medium text-gray-700">Off</span>}</span>}
                   {nextOf(automation) && <span className="text-xs text-gray-500">Next: {nextOf(automation)}</span>}
                   {category === 'schedule' && primitive.job_name && (
                     <span className="text-xs text-gray-500">
@@ -558,6 +570,10 @@ export function PrimitivesManager({
                     <span className="text-xs text-gray-500">
                       {jobAssetKeys(primitive).length} {jobAssetKeys(primitive).length === 1 ? 'step' : 'steps'}
                     </span>
+                  )}
+                  {/* Runs only know the pipeline's name, and two code locations can have one called the same. */}
+                  {category === 'job' && !twice.has(primitive.name) && (
+                    <LastRun run={lastRuns.last.get(primitive.name)} starting={lastRuns.isStarting(primitive.name)} />
                   )}
                   {tasksPiece && (
                     <span className="text-xs text-gray-500">

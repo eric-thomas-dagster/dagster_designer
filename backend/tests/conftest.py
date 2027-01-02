@@ -23,6 +23,14 @@ def _no_setting_is_too_new(monkeypatch):
     monkeypatch.setattr(setting_versions, "_kept", {"at": float("inf"), "history": {}})
 
 
+@pytest.fixture(autouse=True)
+def _nothing_kept_of_dagster_plus():
+    from app.services import dagster_plus_client
+
+    dagster_plus_client._kept.clear()
+    dagster_plus_client._asking.clear()
+
+
 @pytest.fixture
 def links(tmp_path_factory):
     """For tests that make links: Windows only lets administrators and developer mode do that."""

@@ -5,11 +5,11 @@ import time
 from typing import Any
 
 from . import plus_change
+from .dagster_plus_client import ASSETS_THERE_QUERY
 
 _KIND, _BASE, _STAGE = "context-engineering", "dagster-community/knowledge-base", "dagster-community/knowledge-base-stage"
 _SAID = "context_receipts/"
 _MOST = 500
-_WHICH = "query DesignerKnowledge { assetNodes { assetKey { path } isMaterializable kinds tags { key } } }"
 # The ratings are long and each event has the last ones, so only the newest events are asked for those.
 _USED = """
 query DesignerKnowledgeUse($keys: [AssetKeyInput!], $limit: Int) {
@@ -109,11 +109,11 @@ def of(node: dict[str, Any], days: int, now: float) -> dict[str, Any]:
 
 async def use(project: Any, days: int = 30) -> dict[str, Any]:
     """{knowledge, sensors}. `sensors`: by code location, the one that says all this: {name, on}, or nothing where there is none."""
-    found = await plus_change._ask(project, _WHICH)
+    found = await plus_change._ask(project, ASSETS_THERE_QUERY)
     keys = [{"path": n["assetKey"]["path"]} for n in found.get("assetNodes") or [] if is_knowledge(n)]
     nodes = (await plus_change._ask(project, _USED, None, {"keys": keys, "limit": _MOST})).get("assetNodes") or [] if keys else []
     from . import knowledge_ask
-    askers = (await plus_change._ask(project, knowledge_ask._FIND)).get("assetNodes") or [] if keys else []
+    askers = found.get("assetNodes") or []
     sensors: dict[str, Any] = {}
     for n in nodes:
         repo = n.get("repository") or {}

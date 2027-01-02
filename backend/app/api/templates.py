@@ -726,14 +726,15 @@ async def _list_cloud_resources(project) -> dict:
     writing Python source Dagster+ has no equivalent for), but listing
     EXISTING ones works from real data instead of the empty result a pure
     cloud connection always got before (no local resources.py to parse)."""
-    from app.services.dagster_plus_client import query as dagster_plus_query, RESOURCES_QUERY, DagsterPlusError
+    from app.services.dagster_plus_client import query as dagster_plus_query, DagsterPlusError
+    from app.services.live_resources import CONNECTIONS_QUERY
 
     try:
         data = await dagster_plus_query(
             project.dagster_plus_org or "",
             project.dagster_plus_deployment or "",
             project_dagster_plus_token(project),
-            RESOURCES_QUERY,
+            CONNECTIONS_QUERY,
             region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:

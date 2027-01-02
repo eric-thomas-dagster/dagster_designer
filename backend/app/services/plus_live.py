@@ -310,7 +310,8 @@ async def check(project: Any, code_location: str, pull_request: int) -> dict[str
     say = {"ready": "It loads. Run it there with try_change, or the user can at 'open'. Merging the pull request makes it live.",
            "failed": "It doesn't run. Fix it with suggest_change and this pull_request number, then check again. The live one isn't affected.",
            "waiting": "GitHub hasn't started building it. The repository may have no workflow that deploys pull requests to Dagster+.",
-           "building": "Still building. Check again in a few minutes.", "merged": "It was merged, so the live one is being updated.", "closed": "It was closed without merging."}
+           "building": "Still building. Check again in a few minutes.",
+           "starting": "It is built, and Dagster+ hasn't started it yet. Designer keeps asking it to. Check again in a few minutes.", "merged": "It was merged, so the live one is being updated.", "closed": "It was closed without merging."}
     return {**now, "means": say[now["state"]]}
 
 

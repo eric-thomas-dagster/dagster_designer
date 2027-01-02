@@ -2573,7 +2573,7 @@ export interface Run {
   steps_succeeded: number | null;
   steps_failed: number | null;
   materializations: number | null;
-  /** The first few assets the run was asked to make, and how many in all (local projects). */
+  /** The first few assets the run was asked to make, and how many in all. */
   assets?: string[];
   asset_count?: number;
 }
@@ -4014,7 +4014,7 @@ export const draftsApi = {
 export const SANDBOX_LOCATION_NAME = '__sandbox__';
 
 export interface DraftProgress {
-  state: 'waiting' | 'building' | 'ready' | 'failed' | 'merged' | 'closed';
+  state: 'waiting' | 'building' | 'starting' | 'ready' | 'failed' | 'merged' | 'closed';
   open?: string;
   reason?: string;
   details?: string;
@@ -4914,7 +4914,7 @@ export const agentsApi = {
   asking: async (projectId: string, component: string): Promise<AgentAsking> => (await api.get(`/agents/${projectId}/asking/${encodeURIComponent(component)}`)).data,
   /** Lets the others ask it, for what `about` says. Null: no longer. */
   setAsking: async (projectId: string, component: string, body: { about: string | null; name: string }): Promise<AgentAsking> => (await api.put(`/agents/${projectId}/asking/${encodeURIComponent(component)}`, body, { timeout: 180_000 })).data,
-  knowledgeChecks: async (projectId: string, asset: string, code_location?: string): Promise<KnowledgeCheckState> => (await api.get(`/agents/${projectId}/knowledge-checks`, { params: { asset, code_location } })).data,
+  knowledgeChecks: async (projectId: string, asset: string, code_location?: string, signal?: AbortSignal): Promise<KnowledgeCheckState> => (await api.get(`/agents/${projectId}/knowledge-checks`, { params: { asset, code_location }, signal })).data,
   suggestKnowledgeChecks: async (projectId: string, asset: string): Promise<GoldenQuestion[]> => (await api.post(`/agents/${projectId}/knowledge-checks/suggest`, null, { params: { asset }, timeout: 180_000 })).data.questions,
   deployedKnowledgeAsks: async (projectId: string, code_location: string, asset: string): Promise<KnowledgeAsks | null> => (await api.get(`/agents/${projectId}/deployed/knowledge-checks`, { params: { code_location, asset }, timeout: 90_000 })).data.asks,
   /** Drafts these questions for a deployed knowledge base. Sends nothing. */
@@ -4931,8 +4931,8 @@ export const agentsApi = {
     (await api.post(`/agents/${projectId}/change/plan`, body, { timeout: 90_000 })).data,
   draftChange: async (projectId: string, body: { code_location: string; agent: string; changes: AgentChange[]; title: string }): Promise<Draft> => (await api.post(`/agents/${projectId}/change/draft`, body, { timeout: 90_000 })).data,
   deployed: async (projectId: string): Promise<{ agents: DeployedAgent[] }> => (await api.get(`/agents/${projectId}/deployed`)).data,
-  deployedLastRun: async (projectId: string, assets: string[]): Promise<AgentLastRun | null> =>
-    (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`)).data.last,
+  deployedLastRun: async (projectId: string, assets: string[], signal?: AbortSignal): Promise<AgentLastRun | null> =>
+    (await api.get(`/agents/${projectId}/deployed/last-run?${new URLSearchParams(assets.map((a) => ['asset', a]))}`, { signal })).data.last,
   /** The agent's settings as its repository has them, with its instructions. */
   deployedSettings: async (projectId: string, code_location: string, agent: string): Promise<Record<string, any>> => (await api.get(`/agents/${projectId}/deployed/settings`, { params: { code_location, agent } })).data.attributes,
   /** Keeps a live agent that was edited as a whole as a draft, with only the lines that change. */

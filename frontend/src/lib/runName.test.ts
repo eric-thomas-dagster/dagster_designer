@@ -18,8 +18,9 @@ describe('runName', () => {
     expect(runName({ job_name: 'inbox_approval_resume_job' })).toBe('Inbox, after your answer');
     expect(runName({ job_name: 'shop_inbox_pending_approvals_job' })).toBe('Shop inbox: is anything waiting for you?');
   });
-  it('keeps a real job name, and never shows the generated one', () => {
-    expect(runName({ job_name: 'nightly', assets: ['a'], asset_count: 1 })).toBe('nightly');
+  it('calls a job what its own page calls it, and never shows the generated one', () => {
+    expect(runName({ job_name: 'nightly', assets: ['a'], asset_count: 1 })).toBe('Nightly');
+    expect(runName({ job_name: 'daily_sales_refresh_job' })).toBe('Daily sales refresh');
     expect(runName({ job_name: '__ASSET_JOB' })).toBe('Selected steps');
     expect(runName({})).toBe('Run');
   });

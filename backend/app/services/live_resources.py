@@ -6,11 +6,15 @@ import json
 import re
 from typing import Any
 
-RESOURCES_QUERY = """
-query DagsterPlusResources {
-  repositoriesOrError { ... on RepositoryConnection { nodes {
-    allTopLevelResourceDetails { name resourceType configuredValues { key value } assetKeysUsing { path } nestedResources { name } }
-  } } }
+CONNECTIONS_QUERY = """
+query DagsterPlusConnections {
+  repositoriesOrError { __typename
+    ... on RepositoryConnection { nodes { location { name }
+      allTopLevelResourceDetails { name resourceType description configuredValues { key value type } nestedResources { name }
+        assetKeysUsing { path } jobsOpsUsing { jobName } schedulesUsing sensorsUsing }
+    } }
+    ... on PythonError { message }
+  }
 }
 """
 
@@ -83,19 +87,6 @@ def used_by_asset(assets: list[dict[str, Any]], data: dict[str, Any]) -> dict[st
         own = {r["resourceKey"] for r in asset.get("requiredResources") or []} | found.get(key, set())
         out[key] = sorted((own or _described(asset, resources)) - {"io_manager"})
     return out
-
-
-CONNECTIONS_QUERY = """
-query DagsterPlusConnections {
-  repositoriesOrError { __typename
-    ... on RepositoryConnection { nodes { location { name }
-      allTopLevelResourceDetails { name resourceType description configuredValues { key value type } nestedResources { name }
-        assetKeysUsing { path } jobsOpsUsing { jobName } schedulesUsing sensorsUsing }
-    } }
-    ... on PythonError { message }
-  }
-}
-"""
 
 
 def _squashed(text: str) -> str:

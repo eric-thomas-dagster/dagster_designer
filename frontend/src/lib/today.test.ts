@@ -11,7 +11,7 @@ const past = (run_id: string, hoursAgo: number, steps: string[], ok = true) => (
 it('tells each thing that ran once, without the runs that only look after approvals', () => {
   const { days, items } = happened([run('inbox_pending_approvals_job', 'SUCCESS', 0), run('inbox_approval_resume_job', 'SUCCESS', 1), run('sales_job', 'FAILURE', 2), run('sales_job', 'SUCCESS', 3), run('__ASSET_JOB', 'SUCCESS', 30, ['old'])], [], undefined, NOW);
   expect(days).toBe(1);
-  expect(items).toEqual([expect.objectContaining({ name: 'sales_job', times: 2, failed: 1, lastFailed: true, runId: 'sales_job2' })]);
+  expect(items).toEqual([expect.objectContaining({ name: 'Sales', times: 2, failed: 1, lastFailed: true, runId: 'sales_job2' })]);
 });
 
 it('counts an agent that carried on after a yes as one time, and links the run that finished it', () => {
@@ -28,7 +28,7 @@ it('puts what runs now first, and doesn’t call it finished', () => {
 });
 
 it('looks back a week when nothing ran in a day', () => {
-  expect(happened([run('sales_job', 'SUCCESS', 50)], [], undefined, NOW)).toMatchObject({ days: 7, items: [{ name: 'sales_job' }] });
+  expect(happened([run('sales_job', 'SUCCESS', 50)], [], undefined, NOW)).toMatchObject({ days: 7, items: [{ name: 'Sales' }] });
   expect(happened([], [], undefined, NOW).items).toEqual([]);
 });
 

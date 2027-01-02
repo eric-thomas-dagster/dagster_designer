@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useProjectStore } from '@/hooks/useProject';
 import api, { assetsApi, partitionsApi, projectsApi } from '@/services/api';
-import { IngestionsPanel } from './IngestionsPanel';
+import { classifyType, IngestionsPanel } from './IngestionsPanel';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -25,4 +25,12 @@ it('a source that was just run says so, without leaving the page', async () => {
   expect(run).toHaveBeenCalledWith('p', ['suppliers']);
   expect(screen.queryByText('never run')).toBeNull();
   expect(history).toHaveBeenCalledTimes(2);
+});
+
+it('says what one on Dagster+ reads, from what Dagster knows about it', () => {
+  const live = (label: string, kinds: string[], description = '') => classifyType('dagster_plus.cloud_source_ingest', label, { kinds, description });
+  expect(live('pulse_pypi', ['postgres', 'python', 'rest_api'])).toBe('apis');
+  expect(live('raw_games', ['snowflake'])).toBe('databases');
+  expect(live('raw_orders', ['python'], 'CSV data from https://example.com/orders.csv')).toBe('files');
+  expect(live('raw_tickets', ['python'])).toBe('other');
 });
