@@ -358,7 +358,7 @@ export function BrandingPage() {
   };
   const brand = data?.brandings.find((b) => b.step === which) ?? data?.brandings[0];
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-gray-50">
       <PageHeader title="Branding" about="Your colors, logo, font and templates, set once for every email, page, chart and slide.">
         {data && data.brandings.length > 1 && <select aria-label="Branding" value={brand?.step} onChange={(e) => setWhich(e.target.value)} className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm">{data.brandings.map((b) => <option key={b.step} value={b.step}>{b.settings.company_name || b.key}</option>)}</select>}
       </PageHeader>

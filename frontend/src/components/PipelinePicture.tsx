@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, type Node, type NodeProps } from 'reactflow';
+import { ScrollIsPan } from './ScrollIsPan';
 import 'reactflow/dist/style.css';
 import { Plus, X, Zap } from 'lucide-react';
 import { BOX, drawPipeline, type PictureBox, type Project, type Shown } from '@/lib/pipelines';
@@ -84,7 +85,7 @@ export function BoxesAndLines({ boxes, lines, frames = [], onPick, picked, talle
         <ReactFlowProvider>
           <ReactFlow key={`${Math.round(room)}:${boxes.map((b) => b.id).join('|')}`} nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.06, maxZoom: 1, minZoom: 0.5 }}
             minZoom={0.2} maxZoom={1.5} nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} elementsSelectable={false} deleteKeyCode={null}
-            zoomOnScroll={false} zoomOnDoubleClick={false} preventScrolling={false} proOptions={{ hideAttribution: true }}>
+            zoomOnScroll={false} zoomOnDoubleClick={false} preventScrolling={false} proOptions={{ hideAttribution: true }}><ScrollIsPan />
             <Background gap={16} size={1} color="#e5e7eb" />
             {cut && <Controls position="top-right" showInteractive={false} />}
           </ReactFlow>

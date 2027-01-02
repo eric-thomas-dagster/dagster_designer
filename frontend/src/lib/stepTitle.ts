@@ -34,8 +34,8 @@ export const groupTitle = (name: string, simple = resolveSimpleMode()): string =
 /** The small labels on a box, without the ones that only repeat how a step is built. */
 export function shownKinds(kinds: string[] | null | undefined, simple = false): string[] {
   const words: Record<string, string> = { llm: 'AI', approve: 'approval' };
-  // In Simple mode also not what a step is written in: "python" on every box says nothing to somebody who doesn't write it.
-  const inner = new Set(['llm_call', 'tool_use_loop', 'mcp_call', ...(simple ? ['python', 'pandas', 'polars', 'dataframe'] : [])]);
+  // In Simple mode also not what a step is written in or made with: "python" on every box says nothing to somebody who doesn't write it.
+  const inner = new Set(['llm_call', 'tool_use_loop', 'mcp_call', ...(simple ? ['python', 'pandas', 'polars', 'dataframe', 'dagster_component', 'dagster component', 'dagster-component'] : [])]);
   return [...new Set((kinds || []).filter((k) => !inner.has(k)).map((k) => words[k] || k.replace(/_/g, ' ')))];
 }
 

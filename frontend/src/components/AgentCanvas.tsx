@@ -4,6 +4,7 @@ import {
   Background, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals,
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from 'reactflow';
+import { ScrollIsPan } from './ScrollIsPan';
 import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useLiveAgent } from '@/lib/liveAgent';
@@ -148,7 +149,7 @@ export function AgentDrawing({ attributes: saved, picked, onPick, tried, small =
           {/* A new width is a new drawing: it fits itself once. */}
           <ReactFlow key={`${Math.round(room)}:${nodes.length}`} nodes={boxes} edges={shown} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodeMouseEnter={(_, n) => setAt(n.id)} onNodeMouseLeave={() => setAt(null)} defaultViewport={{ x: MARGIN - Math.min(...nodes.map((n) => n.position.x)) * zoom, y: MARGIN - Math.min(...nodes.map((n) => n.position.y)) * zoom, zoom }}
             minZoom={0.3} maxZoom={1.5} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} zoomOnScroll={false} zoomOnDoubleClick={false} preventScrolling={false}
-            onNodeClick={onPick && ((_, n) => { if (n.id !== REPLY) onPick(n.id); })} />
+            onNodeClick={onPick && ((_, n) => { if (n.id !== REPLY) onPick(n.id); })}><ScrollIsPan /></ReactFlow>
         </ReactFlowProvider>
       )}
     </div>
@@ -498,7 +499,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
               if (!mainLines(now).some((l) => l.from === c.source && l.to === c.target)) setNote(`"${readable(c.target)}" reads that now. It gets no line of its own, because the other lines already lead there.`);
             }}
             connectionRadius={70} connectionLineStyle={{ stroke: VIOLET, strokeWidth: 2 }}
-          >
+          ><ScrollIsPan />
             <Background gap={20} /><Controls showInteractive={false} fitViewOptions={{ padding: 0.1, maxZoom: 1 }} />
           </ReactFlow>
           {said && (

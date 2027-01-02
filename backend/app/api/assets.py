@@ -1158,7 +1158,7 @@ async def media_probe(project_id: str, path: str):
 
 
 @router.get("/{project_id}/sample-rows")
-async def get_sample_rows(project_id: str, path: str, limit: int = 8):
+def get_sample_rows(project_id: str, path: str, limit: int = 8, find_out: bool = False, delimiter: str | None = None, encoding: str | None = None):
     """Read up to `limit` rows straight from a raw CSV/JSON/Parquet file,
     with no Dagster involved at all -- same "no materialization needed"
     reasoning as sample-files, but for tabular sources (e.g.
@@ -1166,11 +1166,22 @@ async def get_sample_rows(project_id: str, path: str, limit: int = 8):
     wizard's config step preview. Supports the same ${VAR}/env var
     substitution dataframe_from_csv's own `file_path` field does, since
     this reads the exact same attribute value.
+
+    With `find_out`, also how the file has to be read (`read_as`), for a step that isn't made yet, and what is wrong in plain words.
+    Not async: pandas would keep everybody else waiting.
     """
     import pandas as pd
+    from ..services import file_peek
+    read_as: dict[str, str] = {}
     try:
         resolved = _as_the_step_sees_it(project_id, path)
         ext = Path(resolved).suffix.lower()
+        if find_out and "://" not in resolved:
+            if said := file_peek.problem(Path(resolved)):
+                return {"columns": [], "rows": [], "error": said}
+            if ext in ("", ".csv", ".txt"):
+                read_as = file_peek.read_as(Path(resolved))
+                read_as = {k: v for k, v in read_as.items() if not {"delimiter": delimiter, "encoding": encoding}[k]}
         if ext in (".xlsx", ".xls", ".json", ".jsonl", ".ndjson") and "://" not in resolved:
             from .results import read_table
             table = read_table(Path(resolved), limit)
@@ -1180,8 +1191,9 @@ async def get_sample_rows(project_id: str, path: str, limit: int = 8):
         elif ext == ".parquet":
             df = pd.read_parquet(resolved).head(limit)
         else:
-            df = pd.read_csv(resolved, sep="\t" if ext == ".tsv" else ",", nrows=limit, dtype=str)  # as written: 00123 stays
-        return {"columns": list(df.columns), "rows": json.loads(df.to_json(orient="records"))}
+            df = pd.read_csv(resolved, sep="\t" if ext == ".tsv" else delimiter or read_as.get("delimiter", ","),
+                             encoding=encoding or read_as.get("encoding", "utf-8"), nrows=limit, dtype=str)  # as written: 00123 stays
+        return {"columns": [str(c) for c in df.columns], "rows": json.loads(df.to_json(orient="records")), **({"read_as": read_as} if find_out else {})}
     except Exception as e:
         return {"columns": [], "rows": [], "error": str(e)}
 
@@ -2815,6 +2827,8 @@ class CreatePipelineRequest(BaseModel):
     operations: list[dict]
     # 'warehouse' when the editor wrote SQL ops for a warehouse upstream (see GET warehouse-target); else polars.
     engine: str | None = None
+    # Only write it and put its box on the map; the caller has the project read again afterwards.
+    check_later: bool = False
 
 
 class UpdatePipelineRecipeRequest(BaseModel):
@@ -2838,6 +2852,26 @@ print(json.dumps(sorted(ops) if ops else None))
 """
 
 
+def _ops_written_in(python: Path, engine: str) -> list[str] | None:
+    """The ops of the installed library, read from its file: importing it to ask takes seconds on every save. None when the library
+    isn't a plain install or its list isn't a plain one; then it is asked."""
+    import ast
+    venv = python.parent.parent
+    for lib in (venv / "Lib" / "site-packages", *venv.glob("lib/python*/site-packages")):
+        file = lib / "dagster_community_components" / "assets" / "transforms" / f"{engine}_pipeline" / "component.py"
+        if not file.is_file():
+            continue
+        text = file.read_text(encoding="utf-8")
+        at = text.find("\n_VALID_OPS = {")
+        if at < 0 or text.count("_VALID_OPS =") != 1 or "_VALID_OPS |=" in text or "_VALID_OPS.update" in text:
+            return None
+        try:
+            return sorted(ast.literal_eval(text[text.index("{", at):text.index("}", at) + 1]))
+        except (ValueError, SyntaxError):
+            return None
+    return None
+
+
 class OpsNotInLibrary(Exception):
     def __init__(self, missing: list[str], engine: str):
         self.missing, self.engine = missing, engine
@@ -2856,11 +2890,14 @@ def _check_ops_in_library(project, engine: str, operations: list) -> None:
         return
     project_dir = project_service._get_project_dir(project)
     try:
-        out = subprocess.run(
-            [str(project_service._get_project_python_path(project)), "-c", _LIBRARY_OPS_PROBE, engine, str(project_dir)],
-            cwd=str(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-        )
-        known = json.loads(out.stdout.strip().splitlines()[-1]) if out.stdout.strip() else None
+        python = Path(project_service._get_project_python_path(project))
+        known = _ops_written_in(python, engine)
+        if known is None:
+            out = subprocess.run(
+                [str(python), "-c", _LIBRARY_OPS_PROBE, engine, str(project_dir)],
+                cwd=str(project_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+            )
+            known = json.loads(out.stdout.strip().splitlines()[-1]) if out.stdout.strip() else None
     except Exception as e:  # noqa: BLE001
         print(f"[pipeline] library op check skipped: {e}")
         return
@@ -3258,6 +3295,19 @@ async def update_pipeline_recipe(project_id: str, component_id: str, request: Up
     return updated_project or project
 
 
+def _put_on_the_map(project, name: str, component_type: str, attributes: dict, reads: str) -> None:
+    """The new step's box and line, before the project has been read again (which loads all of it). Reading it replaces them."""
+    from ..models.graph import GraphEdge, GraphNode
+    source = next((n.id for n in project.graph.nodes if n.node_kind == "asset" and ((n.data or {}).get("asset_key") or n.id) == reads), None)
+    project.graph.nodes.append(GraphNode(id=name, type="asset", node_kind="asset", position={"x": 0, "y": 0}, data={
+        "label": name, "asset_key": name, "name": name, "provisional": True, "description": attributes.get("description") or "",
+        "group_name": attributes.get("group_name") or "default", "owners": [], "kinds": [], "tags": [], "checks": [], "deps": [reads],
+        "is_executable": True, "component_id": name, "component_type": component_type, "component_attributes": attributes,
+    }))
+    if source:
+        project.graph.edges.append(GraphEdge(id=f"{source}_to_{name}", source=source, target=name))
+
+
 @router.post("/{project_id}/create-pipeline", dependencies=[Depends(local_only)])
 async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest):
     """Save a recipe as a new asset from Eric's component library.
@@ -3357,8 +3407,12 @@ async def create_pipeline_asset(project_id: str, request: CreatePipelineRequest)
 
     asset_introspection_service.clear_cache(project.id)
     try:
-        asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=False)
-        if any(n.id == component_id or n.data.get('asset_key') == component_id for n in asset_nodes):
+        asset_nodes, asset_edges = [], []
+        if not request.check_later:
+            asset_nodes, asset_edges = await asset_introspection_service.get_assets_for_project_async(project, recalculate_layout=False)
+        if request.check_later:
+            _put_on_the_map(project, component_id, component_type, attributes, request.sourceAssetKey)
+        elif any(n.id == component_id or n.data.get('asset_key') == component_id for n in asset_nodes):
             project.graph.nodes = [n for n in project.graph.nodes if n.node_kind != "asset"] + asset_nodes
             project.graph.edges = list({e.id: e for e in asset_edges}.values())
         else:

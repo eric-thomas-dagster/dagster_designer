@@ -1780,13 +1780,14 @@ function App() {
                 <Search className="h-4 w-4 flex-shrink-0" />
                 {!navCollapsed && <><span className="flex-1 text-left">Search</span><kbd className="font-sans text-xs opacity-70">{keyParts('mod+k', IS_MAC).join(IS_MAC ? '' : '+')}</kbd></>}
               </button>
-              <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto [color-scheme:dark]" aria-label="Main navigation">
+              {/* The entries move closer together on a low screen: on a laptop the last one, Runs, was hidden under the edge. */}
+              <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 pt-2 pb-1 overflow-y-auto [color-scheme:dark]" aria-label="Main navigation">
                 {navGroups.map((group, gi) => (
-                  <div key={group.id} role="presentation" className={`flex flex-col gap-0.5 ${gi > 0 && simpleMode ? (navCollapsed ? 'mt-1 pt-1 border-t border-current/10' : 'mt-3') : ''}`}>
+                  <div key={group.id} role="presentation" className={`flex flex-col gap-0.5 ${gi > 0 && simpleMode ? (navCollapsed ? 'mt-1 pt-1 border-t border-current/10' : 'mt-[clamp(4px,calc((100dvh-720px)/15),12px)]') : ''}`}>
                   {group.heading && !navCollapsed && (
                     <div
                       role="presentation"
-                      className={`px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider select-none ${isTauri ? 'text-gray-400 dark:text-white/40' : 'text-white/40'}`}
+                      className={`px-3 pb-1 leading-[14px] text-[10px] font-semibold uppercase tracking-wider select-none ${isTauri ? 'text-gray-400 dark:text-white/40' : 'text-white/40'}`}
                     >
                       {group.heading}
                     </div>
@@ -1799,7 +1800,7 @@ function App() {
                       value={value}
                       onMouseEnter={onHover}
                       onClick={() => handleNavClick(value)}
-                      className={`group flex items-center ${navCollapsed ? 'justify-center px-2' : 'gap-3 px-3'} py-2 rounded-md text-sm font-medium transition-colors focus:outline-none ${
+                      className={`group flex items-center ${navCollapsed ? 'justify-center px-2' : 'gap-3 px-3'} py-[clamp(2px,calc((100dvh-560px)/58),8px)] rounded-md text-sm font-medium transition-colors focus:outline-none ${
                         isTauri
                           ? 'text-gray-600 hover:text-gray-900 hover:bg-black/5 aria-selected:bg-indigo-50 aria-selected:text-indigo-900 dark:text-white/70 dark:hover:text-white dark:hover:bg-white/5 dark:aria-selected:bg-[hsl(var(--selected))] dark:aria-selected:text-white'
                           : 'text-white/70 hover:text-white hover:bg-white/5 aria-selected:bg-[hsl(var(--selected))] aria-selected:text-white'
@@ -2932,7 +2933,7 @@ function App() {
 
       {/* "New asset check" — routed here instead of TemplateBuilder's own
           asset-check generator (see openNewPrimitive above). */}
-      {currentProject && (
+      {currentProject && addMonitorOpen && (
         <AddMonitorDialog
           open={addMonitorOpen}
           onOpenChange={(o) => { setAddMonitorOpen(o); if (!o) setAddMonitorInitialAsset(undefined); }}

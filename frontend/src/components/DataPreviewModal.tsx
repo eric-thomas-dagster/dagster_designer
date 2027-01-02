@@ -316,6 +316,15 @@ export function DataPreviewModal({
   const asDbt = existingPipeline ? existingPipeline.dbt ?? null : saveWhere === 'dbt' ? dbtHome : null;
   /** A dbt model that doesn't exist yet: it still needs a name. */
   const newDbt = !!asDbt && !asDbt.model;
+  // A name to start with, so a cleaned-up table is one click away. Typing over it is as easy as typing in an empty box.
+  React.useEffect(() => {
+    if (!fromAsset) return;
+    const taken = new Set((useProjectStore.getState().currentProject?.graph?.nodes ?? []).map((n) => String(n.data?.asset_key ?? n.id).split('/').pop()));
+    const first = `${assetKey.split('/').pop()!.replace(/[^A-Za-z0-9]+/g, '_').toLowerCase()}_cleaned`;
+    let name = first;
+    for (let i = 2; taken.has(name); i++) name = `${first}_${i}`;
+    setNewAssetName((now) => now || name);
+  }, [fromAsset, assetKey]);
 
   /** The first rows after some of the saved steps. */
   const previewOps = (operations: PipelineOp[], limit: number) => (existingPipeline!.dbt
@@ -1693,7 +1702,7 @@ export function DataPreviewModal({
     }
 
     if (!newAssetName.trim()) {
-      notify.error('Please enter a name for the new asset');
+      notify.error('Give the new step a name first.');
       return;
     }
 
@@ -1723,10 +1732,14 @@ export function DataPreviewModal({
         try {
           const updatedProject = await assetsApi.createPipelineAsset(projectId, {
             sourceAssetKey: assetKey, newAssetName: newAssetName.trim(), operations: conversion.operations,
-            engine: useWarehouse ? 'warehouse' : 'polars',
+            engine: useWarehouse ? 'warehouse' : 'polars', check_later: true,
           });
           if (onTransformerCreated && updatedProject) onTransformerCreated(updatedProject);
-          notify.success(`Created ${newAssetName.trim()}`);
+          // The box is on the map. Reading the project, which says what it makes, takes seconds and nobody has to wait for it.
+          const called = stepTitle(newAssetName.trim());
+          void projectsApi.regenerateAssets(projectId, false).then((p) => onTransformerCreated?.(p))
+            .catch((e) => notify.problem(e, { title: `${called} is saved, but the project doesn’t load` }));
+          notify.success(`Added ${stepTitle(newAssetName.trim())}`);
           const createdAssetKey = newAssetName.trim().replace(/-/g, '_').replace(/ /g, '_').toLowerCase();
           if (onHandoffToAutoML || onHandoffToJoin) setJustSavedAssetKey(createdAssetKey);
           else handleClose();
@@ -1825,7 +1838,7 @@ export function DataPreviewModal({
         onTransformerCreated(updatedProject);
       }
 
-      notify.success(`Successfully created new asset: ${newAssetName}`);
+      notify.success(`Added ${stepTitle(newAssetName)}`);
       // The backend derives the real Dagster asset key the same way
       // SqlTransformConfigStep does client-side (component_id =
       // newAssetName.replace('-','_').replace(' ','_').lower()) --
@@ -4265,10 +4278,10 @@ export function DataPreviewModal({
                         {saving ? (
                           <span className="flex items-center justify-center">
                             <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                            {existingComponentId || existingPipeline ? 'Saving...' : 'Creating...'}
+                            {existingComponentId || existingPipeline ? 'Saving…' : 'Adding it…'}
                           </span>
                         ) : (
-                          asDbt?.sent_to ? 'Send as a pull request' : existingComponentId || (existingPipeline && !newDbt) ? 'Save Changes' : asDbt ? 'Save the dbt model' : 'Create New Asset'
+                          asDbt?.sent_to ? 'Send as a pull request' : existingComponentId || (existingPipeline && !newDbt) ? 'Save changes' : asDbt ? 'Save the dbt model' : 'Save the step'
                         )}
                       </button>
                     </div>

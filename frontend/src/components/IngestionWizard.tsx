@@ -13,6 +13,7 @@ import { keyLabel } from '@/lib/savedKeys';
 import { CreateEnvVarForm, EnvVarPicker, useProjectEnvVars } from './ingestion-wizard/EnvVarPicker';
 import { FieldShell, SchemaField } from './ingestion-wizard/SchemaField';
 import { Collapsible, Row, WizardShell } from './ingestion-wizard/WizardShell';
+import { FilePeek, type ReadAs } from './ingestion-wizard/FilePeek';
 import { PathPickerButton } from './PathPickerButton';
 import { ATHENA_DESTINATIONS, FILE_TYPES, BUCKET_DESTINATIONS, DEFAULT_DESTINATION_RULE, DESTINATION_ENUM, DESTINATION_LABELS } from '@/lib/ingestionDestinations';
 import { packagesPending } from '@/lib/installViaCli';
@@ -86,6 +87,20 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       const rename = /(^|_)(file_)?path$/.test(name) && untouched;
       return { ...s, values: { ...s.values, [name]: value }, ...(rename ? { assetName: assetNameFromPath(value) || given } : {}) };
     });
+  // How a file has to be read, as found by looking at it. What somebody chose stays; what the file before needed goes.
+  const [found, setFound] = useState<ReadAs>({});
+  const ownSetting = (k: keyof ReadAs) => (state.values[k] && state.values[k] !== found[k] ? String(state.values[k]) : undefined);
+  const setReadAs = (next: ReadAs) => {
+    setState((s) => {
+      const values = { ...s.values };
+      for (const k of ['delimiter', 'encoding'] as const) {
+        if (values[k] && values[k] !== found[k]) continue;
+        if (next[k]) values[k] = next[k]; else delete values[k];
+      }
+      return { ...s, values };
+    });
+    setFound(next);
+  };
   const setDest = (patch: Partial<WizardState['destination']>) => setState((s) => ({ ...s, destination: { ...s.destination, ...patch } }));
 
   // Credentials the source needs start on the recommended choice, a variable with a suggested name.
@@ -219,6 +234,10 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       )}
       {/* The file names the data, so it comes first. */}
       {renderFields(connectRequired.filter(isWhatItReads))}
+      {componentId === 'file_ingestion' && !deployed && !isCloud && typeof state.values.file_path === 'string' && (
+        <FilePeek projectId={projectId} path={state.values.file_path} onReadAs={setReadAs}
+          delimiter={ownSetting('delimiter')} encoding={ownSetting('encoding')} />
+      )}
       <FieldShell label="Name" required description="What to call this data. You'll see it on the canvas and use it in later steps. Lowercase letters, numbers and underscores.">
         <input
           className={inputClass}

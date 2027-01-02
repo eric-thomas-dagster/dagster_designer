@@ -119,7 +119,7 @@ async def _ready(project, as_loaded: bool = False) -> None:
     from ..api.projects import _ensure_dev_server, _reload_dev_server_locations
     from .project_service import project_service
     if not project.is_dagster_plus:
-        if await _ensure_dev_server(project) is None:
+        if await _ensure_dev_server(project, backfills=False) is None:
             raise Unavailable("Dagster couldn't be started on this computer. Check that the project loads with check_project.")
         if as_loaded:
             return

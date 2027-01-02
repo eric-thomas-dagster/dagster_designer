@@ -543,8 +543,13 @@ query RunTagValues($tagKeys: [String!]!) {
 
 
 async def _run_local_query(port: int, query: str, variables: dict | None = None) -> dict[str, Any]:
+    """Raises httpx.ConnectError when nothing listens there. Windows takes two seconds to say so by itself, and opening a
+    project asks several things before its Dagster is up, so the port is tried first."""
+    from .dagster_webserver import _port_accepting
     url = LOCAL_GRAPHQL_URL_TEMPLATE.format(port=port)
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    if not port or not await asyncio.to_thread(_port_accepting, port):
+        raise httpx.ConnectError(f"Nothing is listening on port {port}")
+    async with httpx.AsyncClient(timeout=10.0, verify=False) as client:  # http on this computer: certificates took longer to load than the answer
         r = await client.post(
             url,
             json={"query": query, "variables": variables or {}},

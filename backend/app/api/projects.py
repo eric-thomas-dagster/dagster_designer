@@ -1193,7 +1193,8 @@ async def _run_dagster_graphql(project: Project, query_str: str, variables: dict
     from .runs import _run_local_query
     from .dagster_webserver import resolve_local_graphql_port
     try:
-        return await _run_local_query(resolve_local_graphql_port(project.id), query_str, variables)
+        port = await asyncio.to_thread(resolve_local_graphql_port, project.id)  # may look through every program that runs
+        return await _run_local_query(port, query_str, variables)
     except Exception:
         # `dg dev` not running or unreachable -- caller falls back to
         # jsonl-based history for local.
@@ -5396,10 +5397,11 @@ async def _expand_partition_range(project_id: str, asset_keys: list[str], start:
 _dagster_backfills: dict[str, dict] = {}
 
 
-async def _ensure_dev_server(project: Project, timeout_s: float = 90.0) -> dict | None:
+async def _ensure_dev_server(project: Project, timeout_s: float = 90.0, backfills: bool = True) -> dict | None:
     """The project's daemon-health result, starting its dev server first if it isn't running (a real Dagster
     backfill needs the webserver + daemon; without one the backfill used to silently degrade to a slow,
-    sequential `dg launch` per partition). None if it can't be brought up in time."""
+    sequential `dg launch` per partition). None if it can't be brought up in time.
+    Without `backfills` it's enough that Dagster answers: the part that runs backfills reports itself seconds later."""
     from ..services import dagster_backfill as dbf
 
     health = await _run_dagster_graphql(project, dbf.DAEMON_HEALTH_QUERY, {})
@@ -5417,7 +5419,7 @@ async def _ensure_dev_server(project: Project, timeout_s: float = 90.0) -> dict 
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         health = await _run_dagster_graphql(project, dbf.DAEMON_HEALTH_QUERY, {})
-        if health is not None and dbf.backfill_daemon_healthy(health):
+        if health is not None and (not backfills or dbf.backfill_daemon_healthy(health)):
             return health
         await asyncio.sleep(2.0)
     return health
@@ -5942,7 +5944,8 @@ def _find_remote_git_dbt_projects(project_root: Path) -> list[DbtProjectSummary]
         return out
     for p in find_files(project_root, 'defs.yaml', SKIP_DIRS | {'target', 'dbt_packages'}):
         try:
-            parsed = _yaml.safe_load(p.read_text()) or {}
+            text = p.read_text(encoding="utf-8")
+            parsed = (_yaml.safe_load(text) or {}) if 'DbtProjectComponent' in text else None
         except Exception:
             continue
         if not isinstance(parsed, dict):
