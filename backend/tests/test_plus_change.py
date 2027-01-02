@@ -227,3 +227,9 @@ def test_reading_a_file_from_github(monkeypatch):
 
     gh.call = call
     assert asyncio.run(gh.read("a", "main")) == "Crème"
+
+
+def test_settings_that_need_a_newer_library_ask_for_it(hub):
+    steps = {"new": ("maker", {"rows": 1})}
+    files = asyncio.run(plus_change.files_for_steps(hub, HOME, "main", steps, since=["0.10.99", "0.10.344"]))
+    assert '"dagster-community-components>=0.10.344",' in files["pyproject.toml"]

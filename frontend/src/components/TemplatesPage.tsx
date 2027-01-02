@@ -28,7 +28,9 @@ export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () =
   const agents = useAgentTemplates();
   const pipelines = usePipelineTemplates();
   const { data: own } = useQuery({ queryKey: ['own-templates'], queryFn: ownTemplatesApi.all, retry: false });
-  const all = useMemo(() => templatesWith(agents, own?.length ? [...own, ...pipelines] : pipelines), [agents, own, pipelines]);
+  const live = !!project?.is_dagster_plus;
+  // These work with files on this computer, which Dagster+ can't reach.
+  const all = useMemo(() => templatesWith(agents, own?.length ? [...own, ...pipelines] : pipelines).filter((t) => !live || t.kind === 'agent' || !!t.pipeline), [agents, own, pipelines, live]);
   const categories = useMemo(() => (own?.length ? [YOURS, ...categoriesOf(all).filter((c) => c !== YOURS)] : categoriesOf(all)), [all, own]);
   const [making, setMaking] = useState(false);
   useEffect(() => {
@@ -49,10 +51,10 @@ export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () =
         <div className="relative">
           <div className="float-right ml-4 flex gap-2">
             <OpenFile />
-            <button type="button" onClick={() => setMaking(true)} className={QUIET}><Bookmark className="h-4 w-4" /> Make one from my steps</button>
+            {!live && <button type="button" onClick={() => setMaking(true)} className={QUIET}><Bookmark className="h-4 w-4" /> Make one from my steps</button>}
           </div>
           <h2 className="text-lg font-semibold text-gray-900">Templates</h2>
-          <p className="mt-1 text-sm text-gray-500">Whole pipelines to start from. Fill in a few things, then change any step you like. {all.length} so far.</p>
+          <p className="mt-1 text-sm text-gray-500">Whole pipelines to start from. Fill in a few things, {live ? 'and it goes to Dagster+ as a pull request' : 'then change any step you like'}. {all.length} so far.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative w-72 max-w-full">
@@ -64,7 +66,7 @@ export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () =
           ))}
         </div>
         {found.length === 0 && <p role="status" className="text-sm text-gray-500">No template for that yet. Try another word, or describe it in the box at the top and AI will build it.</p>}
-        {!category && <AiStepCards query={query} onOpenAgents={onOpenAgents} />}
+        {!category && !live && <AiStepCards query={query} onOpenAgents={onOpenAgents} />}
         {categories.filter((c) => found.some((t) => t.category === c)).map((c) => {
           const Icon = ICONS[c] ?? Sparkles;
           return (
@@ -76,7 +78,7 @@ export function TemplatesPage({ onShowOnMap, onOpenAgents }: { onShowOnMap: () =
                     <span className="text-sm font-medium text-gray-900">{t.title}</span>
                     <span className="mt-0.5 text-xs text-gray-500">{t.description}</span>
                     {t.steps && <Steps steps={t.steps} />}
-                    <span className="mt-auto pt-3 text-xs text-gray-500">Needs: {needsOf(t, claude.ready)}</span>
+                    <span className="mt-auto pt-3 text-xs text-gray-500">Needs: {needsOf(t, claude.ready && !live)}</span>
                   </button>
                 ))}
               </div>

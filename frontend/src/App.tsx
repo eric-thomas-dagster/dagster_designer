@@ -1596,8 +1596,7 @@ function App() {
     { value: 'home', label: 'Today', icon: Sun },
     { value: 'assets', label: 'Assets', icon: Network },
     { value: 'catalog', label: 'Catalog', icon: Table2 },
-    // Everything on it adds to the project, which a Dagster+ one doesn't allow.
-    ...(isCloudProject ? [] : [{ value: 'templates', label: 'Templates', icon: LayoutTemplate }]),
+    { value: 'templates', label: 'Templates', icon: LayoutTemplate },
     { value: 'ingestions', label: 'Ingestions', icon: Download },
     { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'activate', label: 'Activate', icon: Send },

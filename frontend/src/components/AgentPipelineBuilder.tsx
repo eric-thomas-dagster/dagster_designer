@@ -6,7 +6,7 @@ import { notify } from './Notifications';
 import { onAiProvidersChanged } from './SettingsDialog';
 import { API_BASE, assetsApi, aiApi, type AiProvidersStatus } from '@/services/api';
 import { pickFile } from '@/services/tauri';
-import { applyGeniePicks, resolveComponentIdFromCurrentProject, type GeniePickLike } from '@/lib/applyGeniePicks';
+import { applyGeniePicks, newItems, resolveComponentIdFromCurrentProject, type GeniePickLike } from '@/lib/applyGeniePicks';
 import { parseUpstreamAssetKeys } from '@/lib/upstreamAssetKeys';
 import { availableModels as filterModels } from '@/lib/aiModels';
 import { parseStepMetadataFields, formatCost, formatLatency } from '@/lib/stepMetadata';
@@ -17,6 +17,9 @@ import { PlanSteps } from './PlanSteps';
 import { useAgentTemplates } from '@/hooks/useAgentTemplates';
 import { EMPTY_AGENT, ONE_AGENT, type AgentStarter } from '@/lib/agentStarters';
 import { useLeaveForm } from '@/lib/drawingPage';
+import { readable } from '@/lib/agentFlow';
+import { saveLivePipeline } from '@/lib/livePipeline';
+import { openDrafts, useLivePlace } from '@/lib/livePlace';
 import { AgentStarterSetup } from './AgentStarterSetup';
 import { AiProgramButtons } from './AiProgramButtons';
 import { setupText } from '@/lib/aiPrograms';
@@ -515,10 +518,20 @@ export function AgentPipelineBuilder({
     if (picked) setReply((prev) => (prev.trim() ? `${prev.trim()} ${picked}` : picked));
   };
 
+  const at = useLivePlace();
+  const done = (where?: 'sandbox' | 'draft') => { onClose(); if (where === 'draft') openDrafts(); else onAdded?.(); };
   const apply = async () => {
     if (!latestPlan || !currentProject || applying || latestPlan.picks.length === 0) return;
     setApplying(true);
     try {
+      if (at.live) {
+        const items = newItems(latestPlan.picks);
+        const where = await saveLivePipeline({ projectId: currentProject.id, deployment: currentProject.dagster_plus_deployment, place: at.place, title: readable(items[items.length - 1].instance_name), items, on: true, say: () => undefined });
+        notify.success(where === 'draft' ? 'Saved as a draft. Open its pull request when it looks right.' : 'Added to your sandbox.');
+        if (where === 'sandbox') void useProjectStore.getState().loadProject(currentProject.id);
+        done(where);
+        return;
+      }
       const { installed, failed, warnings, errors, rolledBack } = await applyGeniePicks(
         currentProject.id,
         latestPlan.picks,
@@ -596,7 +609,7 @@ export function AgentPipelineBuilder({
             />
           )}
 
-        {starter ? <AgentStarterSetup starter={starter} onCanvas={onCanvas} onBack={startWith ? onClose : () => setStarter(null)} onDone={() => { onClose(); onAdded?.(); }} /> : turns.length === 0 ? (
+        {starter ? <AgentStarterSetup starter={starter} at={at} onCanvas={onCanvas} onBack={startWith ? onClose : () => setStarter(null)} onDone={done} /> : turns.length === 0 ? (
           <div className="px-6 py-4 flex-1 overflow-y-auto space-y-4">
             {startWith === undefined && <section aria-label="Ready-made agents">
               <h3 className="text-sm font-semibold text-gray-900">Start from one of these</h3>
@@ -939,7 +952,7 @@ export function AgentPipelineBuilder({
               </>
             ) : (
               <>
-                <Check className="w-4 h-4" /> Add to my project
+                <Check className="w-4 h-4" /> {at.byPullRequest ? 'Save as a draft' : 'Add to my project'}
               </>
             )}
           </button>

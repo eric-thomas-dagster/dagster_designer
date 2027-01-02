@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Background, BaseEdge, Controls, EdgeLabelRenderer, getBezierPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals,
@@ -7,12 +7,13 @@ import {
 import 'reactflow/dist/style.css';
 import { AlertCircle, Database, LayoutGrid, Loader2, LogIn, MessageSquare, Play, Plug, Plus, Repeat, Trash2, Undo2, Wrench, X, Zap } from 'lucide-react';
 import { useLiveAgent } from '@/lib/liveAgent';
+import { NewOnPlus } from '@/lib/livePlace';
 import { useChannelNames } from '@/hooks/useChannelNames';
 import { useProjectStore } from '@/hooks/useProject';
 import { addSpecialist, canUseTools, giveSpecialist, giveTool, insertStep, isSaved, joinSteps, partSteps, saveResult, takeTool, topToBottom, usesOn, plainName, drawnLast, type StepTool } from '@/lib/agentCanvas';
 import { useStepKey } from '../hooks/useStepKey';
 import { branchesOf, branchName, flowProblem, INPUT, linesOf, mainLines, readable, readsFrom, removeFlowStep, settleBranches, stepAdvice, loopOf, STEP_KINDS, stepLabel, stepsOf, type Step } from '@/lib/agentFlow';
-import { lookupsIn, prefixOf, RUNS } from '@/lib/agentLookups';
+import { lookupsIn, prefixOf, RUNS, toolSettings } from '@/lib/agentLookups';
 import { EVENTS, eventOf, fromTeams } from '@/lib/agentTriggers';
 import { fromSlack, openSlack, readsSlack, replyWith, settleReply, slackProblem, withoutOutputs } from '@/lib/agentSlack';
 import { layoutLeftToRight, nearestClearSpot } from '@/lib/graphLayout';
@@ -182,7 +183,8 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
   const project = useProjectStore((s) => s.currentProject);
   const components = useMemo(() => project?.components ?? [], [project?.components]);
   const { data: registered } = useAgentTools(project);
-  const live = useLiveAgent();
+  const live = useLiveAgent(), isNew = useContext(NewOnPlus);
+  const fixed = !isNew && live;
   const { busy, problem: toolProblem, setProblem: setToolProblem, setUp } = useLookupTool();
   const flow = useReactFlow();
   const slack = useSlackConnection();
@@ -309,6 +311,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
       setPicked(step.id);
       setWho(specialist);
       if (piece.kind === 'tool') return change(giveSpecialist(latest.current, step.id, specialist, piece.name, prefixOf(components, { server_resource_key: piece.name })));
+      if (live) return change(giveSpecialist(latest.current, step.id, specialist, toolSettings([], piece.lookup).mcp_server_resource_key));
       return void setUp(piece.lookup, (tool) => change(giveSpecialist(latest.current, step.id, specialist, tool)));
     }
     if (!canUseTools(step)) {
@@ -317,6 +320,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
     }
     setPicked(step.id);
     if (piece.kind === 'tool') return change(giveTool(latest.current, step.id, piece.name, prefixOf(components, { server_resource_key: piece.name })));
+    if (live) return change(giveTool(latest.current, step.id, toolSettings([], piece.lookup).mcp_server_resource_key));
     void setUp(piece.lookup, (tool) => change(giveTool(latest.current, step.id, tool)));
   };
   /** What a click on the list goes with: what's picked on the canvas. */
@@ -453,7 +457,7 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
   const step = steps.find((s) => s.id === picked);
   const stepKey = useStepKey(step, steps);
   const problem = flowProblem(attributes) ?? slackProblem(attributes);
-  const lookups = live ? [] : [...lookupsIn(components), RUNS];
+  const lookups = live ? (isNew && !registered?.servers.some((s) => s.name === toolSettings([], RUNS).mcp_server_resource_key) ? [RUNS] : []) : [...lookupsIn(components), RUNS];
   const said = note ?? toolProblem;
 
   return (
@@ -470,8 +474,8 @@ function Canvas({ attributes, onChange, onClose, onBack, action, trying }: { onB
       </header>
       <div className={`flex min-h-0 flex-1 ${drag ? 'cursor-grabbing select-none' : ''}`}>
         <AgentPalette
-          starts={live ? [] : [...(fromSlack(attributes) ? [] : [{ kind: 'slack' as const, way: 'in' as const, name: 'A Slack message' }]), ...Object.entries(EVENTS).filter(([id]) => attributes.source?.event !== id).map(([event, k]) => ({ kind: 'event' as const, event, name: k.label }))]}
-          ends={live || posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Send the answer' }]}
+          starts={fixed ? [] : [...(fromSlack(attributes) ? [] : [{ kind: 'slack' as const, way: 'in' as const, name: 'A Slack message' }]), ...Object.entries(EVENTS).filter(([id]) => attributes.source?.event !== id).map(([event, k]) => ({ kind: 'event' as const, event, name: k.label }))]}
+          ends={fixed || posted !== undefined || fromTeams(attributes) ? [] : [{ kind: 'slack', way: 'out', name: fromSlack(attributes) ? 'Reply in Slack' : 'Send the answer' }]}
           answers={fromTeams(attributes) ? 'It answers in Teams, under the message.' : 'Pick that box to choose where.'}
           tools={[...lookups.map((lookup): Piece => ({ kind: 'lookup', lookup })), ...(registered?.servers ?? []).filter((s) => !readsSlack(components, s.name)).map((s): Piece => ({ kind: 'tool', name: s.name }))]}
           busy={busy} button={button} onAddTools={registered && !live ? () => setAdding(true) : undefined}

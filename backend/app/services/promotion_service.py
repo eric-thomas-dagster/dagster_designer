@@ -195,7 +195,7 @@ async def _promote_pieces(project_id: str, draft: Draft, home, base_branch: str)
             first = _sanitize_folder(p["name"])
             name = next(n for n in (first, *(f"{first}_{i}" for i in range(2, 1000))) if n not in taken and n not in steps)
             steps[name] = (p["component_id"], p["attributes"])
-        files = await plus_change.files_for_steps(gh, home, base_branch, steps)
+        files = await plus_change.files_for_steps(gh, home, base_branch, steps, since=[p["needs_version"] for p in draft.pieces if p.get("needs_version")])
         sent = await plus_change.send(home, files, f"Add {draft.title or draft.component_id}", _pr_body(draft, list(files)), gh=gh, base=base_branch)
     update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
     return {"pr_url": sent["pull_request"], "branch": sent["branch"], "files_written": list(files), "owner_repo": home.owner_repo, "base_branch": base_branch,

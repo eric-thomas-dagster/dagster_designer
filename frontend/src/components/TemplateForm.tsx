@@ -9,7 +9,11 @@ import { assetsOf } from '@/lib/pipelineTemplates';
 import { libraryVersionKey } from '@/lib/libraryVersion';
 import { openRunResult } from '@/lib/runResult';
 import { projectsApi } from '@/services/api';
+import { LiveAgent } from '@/lib/liveAgent';
+import { saveLivePipeline } from '@/lib/livePipeline';
+import { openDrafts, type LivePlace } from '@/lib/livePlace';
 import { BackButton } from './BackButton';
+import { LivePlaceField } from './LivePlaceField';
 import { notify } from './Notifications';
 import { PathBrowseButton } from './PathField';
 import { Steps } from './TemplatesPage';
@@ -48,7 +52,9 @@ export function FolderField({ label, value, onChange }: { label: string; value: 
 }
 
 /** A template opened to be filled in: what it is, its questions, and the button that adds all its steps in one go. */
-export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], aside, after, onBack, onShowOnMap, children }: {
+export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], aside, after, at, onBack, onShowOnMap, children }: {
+  /** Where it goes, in a project on Dagster+. */
+  at: LivePlace;
   title: string; description: string; steps: string[];
   items: BatchInstallItem[];
   /** What to open when it has run. */
@@ -88,6 +94,13 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
     setSaving('Getting ready…');
     setProblem(null);
     try {
+      if (at.live) {
+        const where = await saveLivePipeline({ projectId: project.id, deployment: project.dagster_plus_deployment, place: at.place, title, items, on: true, say: setSaving });
+        notify.success(where === 'draft' ? 'Saved as a draft. Open its pull request when it looks right.' : 'Added to your sandbox.');
+        if (where === 'sandbox') { void useProjectStore.getState().loadProject(project.id); onShowOnMap(); }
+        else { onBack(); openDrafts(); }
+        return;
+      }
       const done = await installBatch(project.id, items, setSaving);
       void queryClient.invalidateQueries({ queryKey: libraryVersionKey(project.id) }); // adding may have updated the library
       const failed = done.results.find((r) => !r.ok);
@@ -121,7 +134,8 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
             <p className="text-sm text-gray-500">{description}</p>
             <Steps steps={steps} />
           </div>
-          {children}
+          {at.live && <Part title="Where it goes"><LivePlaceField at={at} /></Part>}
+          <LiveAgent.Provider value={at.live ? at.place : null}>{children}</LiveAgent.Provider>
         </div>
         {aside && <div className="mt-4 max-w-3xl xl:sticky xl:top-6 xl:mt-0 xl:w-[26rem] xl:flex-shrink-0">{aside}</div>}
         </div>
@@ -130,7 +144,7 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
         {problem ? <span role="alert" className="mr-auto text-xs text-red-700">It wasn't added. {problem}</span>
           : <span role="status" className="mr-auto text-xs text-gray-500">{saving ? /first time/i.test(saving) ? saving : `${saving} ${ADDING_HINT}` : missing}</span>}
         <button type="button" onClick={add} disabled={!!missing || !!saving} className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
-          {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> {next?.label ?? 'Add to my project'}</>}
+          {saving ? <><Loader2 className="h-4 w-4 animate-spin" /> Adding…</> : <><Check className="h-4 w-4" /> {at.byPullRequest ? 'Save as a draft' : next?.label ?? 'Add to my project'}</>}
         </button>
       </div>
     </div>

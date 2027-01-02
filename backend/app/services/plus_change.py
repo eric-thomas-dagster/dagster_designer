@@ -189,9 +189,11 @@ def with_requirements(pyproject: str, wanted: list[str]) -> str:
     return out
 
 
-async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[str, tuple[str, dict[str, Any]]], packages: list[str] | None = None) -> dict[str, str]:
+async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[str, tuple[str, dict[str, Any]]], packages: list[str] | None = None,
+                          since: list[str] | None = None) -> dict[str, str]:
     """The files that add or change steps ({folder: (component id, settings)}). A library step needs the library, and what it runs on, in
-    the project's dependencies; a project that has the library's installer lists it there instead. `packages`: others it needs."""
+    the project's dependencies; a project that has the library's installer lists it there instead. `packages`: others it needs.
+    `since`: library versions that what is set here needs."""
     from . import genie_service
     catalog = {c["id"]: c for c in (await genie_service.fetch_manifest()).get("components") or [] if c.get("id")}
     paths = set(await gh.files(ref))
@@ -217,8 +219,8 @@ async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[s
         if toml is None:
             raise ChangeError(f"{home.owner_repo} has no pyproject.toml above {home.defs_subdir}, so the component library can't be added to it.")
         before = await gh.read(toml, ref) or ""
-        since = max((_SINCE[c] for c, _ in steps.values() if c in _SINCE), default="")
-        library = [f"{LIBRARY}>={since}" if since else LIBRARY] if listed is None and steps else []
+        oldest = max([*(_SINCE[c] for c, _ in steps.values() if c in _SINCE), *(since or [])], key=lambda v: [int(n) for n in v.split(".")], default="")
+        library = [f"{LIBRARY}>={oldest}" if oldest else LIBRARY] if listed is None and steps else []
         after = with_requirements(before, [*library, *needs])
         if after != before:
             files[toml] = after

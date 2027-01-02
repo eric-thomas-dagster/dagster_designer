@@ -223,3 +223,20 @@ def test_one_thing_is_not_said_as_many():
     assert connections.counted(1, "people in Slack") == "1 person in Slack"
     assert connections.counted(1, "columns of a table") == "1 column of a table"
     assert connections.counted(2, "GitHub repositories") == "2 GitHub repositories"
+
+
+def test_a_live_connection_lists_with_a_key_kept_here(monkeypatch):
+    from app.api import connections as api
+    asked = []
+    here = SimpleNamespace(id="p", is_dagster_plus=True, components=[])
+
+    async def look_up(project, what, **k):
+        asked.append(k["connection"])
+        return {"values": [{"name": "general"}], "found": 1}
+    monkeypatch.setattr(api, "_project", lambda _id: here)
+    monkeypatch.setattr(api.connections, "look_up", look_up)
+    monkeypatch.setattr(api.connections, "key_here", lambda _p, service: None)
+    said = asyncio.run(api.values_to_pick("p", "slack_channels", "team_slack"))
+    assert "only on Dagster+" in said["error"] and not asked
+    monkeypatch.setattr(api.connections, "key_here", lambda _p, service: service.env[0])
+    assert asyncio.run(api.values_to_pick("p", "slack_channels", "team_slack"))["found"] == 1 and asked == ["SLACK_BOT_TOKEN"]

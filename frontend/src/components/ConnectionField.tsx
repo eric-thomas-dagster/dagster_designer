@@ -4,7 +4,9 @@ import { Plus } from 'lucide-react';
 import { communityTemplatesApi, connectionsApi } from '@/services/api';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectionName, connectTitle } from '@/lib/connectionTypes';
-import { connectionsIn, fits, typesToSetUp } from '@/lib/connectionChoices';
+import { connectionsIn, fits, liveFits, typesToSetUp } from '@/lib/connectionChoices';
+import { useLiveAgent } from '@/lib/liveAgent';
+import { placeName } from '@/lib/livePlace';
 import { ConnectionForm } from './ConnectionForm';
 import { ConnectionTypePicker } from './ConnectionTypePicker';
 import { CloseOnEsc } from './CloseOnEsc';
@@ -45,12 +47,29 @@ export function ConnectionField({ value, onChange, wanted, service, hideSelect =
   const { data: there } = useQuery({ queryKey: ['live-connections', project?.id], queryFn: () => connectionsApi.live(project!.id), enabled: live, staleTime: 5 * 60_000, retry: false });
   const known = all.some((c) => c.key === value) || value === justAdded;
 
+  const place = useLiveAgent();
+  const [typing, setTyping] = useState(false);
+  const here = place ? (there?.connections ?? []).filter((c) => c.code_location === place && !c.for_agents && c.service) : [];
+  const right = here.filter((c) => liveFits(c, wanted, service)), others = here.filter((c) => !right.includes(c));
+
+  // It is known which project it goes in, so its own connections are the choices.
+  if (live && !hideSelect && right.length > 0 && !typing) return (
+    <div className="space-y-1">
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={kind} className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <option value="">{`Choose ${/^[aeiou]/i.test(kind) ? 'an' : 'a'} ${kind}…`}</option>
+        {value && !here.some((c) => c.name === value) && <option value={value}>{`${value} (not found in ${place})`}</option>}
+        {right.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+        {others.length > 0 && <optgroup label="Others in this project">{others.map((c) => <option key={c.name} value={c.name}>{`${c.name} (${c.service})`}</option>)}</optgroup>}
+      </select>
+      <button type="button" onClick={() => setTyping(true)} className="text-xs text-blue-600 hover:text-blue-700">Type its name instead</button>
+    </div>
+  );
   // Connections of a Dagster+ project are in its code: it is named here, and a new one is a change of its own.
   if (live && !hideSelect) return (
     <div className="space-y-1">
       <input list={`connections-${kind}`} value={value} onChange={(e) => onChange(e.target.value)} aria-label={kind} placeholder="The connection's name" className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
       <datalist id={`connections-${kind}`}>{(there?.connections ?? []).map((c) => <option key={`${c.code_location}/${c.name}`} value={c.name}>{`${c.service}, in ${c.code_location}`}</option>)}</datalist>
-      <p className="text-xs text-gray-500">It has to be in the same project. The Connections page shows them, and can add one.</p>
+      <p className="text-xs text-gray-500">{place && there && right.length === 0 ? `${placeName(place)} has no ${kind} yet. Add one on the Connections page first, and give its name here.` : 'It has to be in the same project. The Connections page shows them, and can add one.'}</p>
     </div>
   );
 

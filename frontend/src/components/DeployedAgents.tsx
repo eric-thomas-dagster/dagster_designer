@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, Loader2, Plug, Workflow } from 'lucide-react';
+import { BarChart3, Loader2, Plug, Plus, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { readable, type Step } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
@@ -21,6 +21,8 @@ import { DeployedWarnings } from './AgentWarnings';
 import { ChatDeployed, DeployedRules, ReceiptsLink, RunDeployed, useCantRate } from './DeployedParts';
 import { DeployedKnowledge } from './DeployedKnowledge';
 import { PageHeader } from './PageHeader';
+import { BackButton } from './BackButton';
+import { HowAgentsWork } from './NewAgent';
 import { LiveChange } from './LiveChange';
 import { EditLiveAgent, type EditLive } from './EditLiveAgent';
 import { ShareAgent } from './ShareAgent';
@@ -65,8 +67,9 @@ const Uses = ({ agent }: { agent: DeployedAgent }) => (!agent.uses?.length ? nul
 ));
 
 /** The agents that run in a Dagster+ deployment, drawn from what their assets say about them. */
-export function DeployedAgents({ projectId, onShowOnMap, onEdit }: { projectId: string; onEdit?: EditLive; onShowOnMap: (assets: string[]) => void }) {
+export function DeployedAgents({ projectId, onShowOnMap, onEdit, start, windows }: { projectId: string; /** The ways to make a new one, and what opens when one is picked. */ start?: ReactNode; windows?: ReactNode; onEdit?: EditLive; onShowOnMap: (assets: string[]) => void }) {
   const [days, setDays] = useState(30);
+  const [picking, setPicking] = useState(false);
   const [open, setOpen] = useState<string | null>(takeWantedAgent);
   const [cheaper, setCheaper] = useState<Way[] | null>(null);
   const [own, setOwn] = useState<Way[] | null>(null);
@@ -101,14 +104,27 @@ export function DeployedAgents({ projectId, onShowOnMap, onEdit }: { projectId: 
       <Drawing agent={one} projectId={projectId} onWay={(way) => setOwn([way])} />
     </AgentDetailPage>
   );
+  // One thing at a time: the agents that are there, or a new one.
+  if (picking) return (
+    <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
+      <div className="px-8 pt-6"><BackButton to="Agents" onClick={() => setPicking(false)} /></div>
+      <PageHeader title="New agent" about="Pick a ready-made one, or start your own. It goes to Dagster+ as a pull request." className="px-8 pt-4" />
+      <div className="px-8 pb-6"><HowAgentsWork /></div>
+      <div className="space-y-6 px-8 pb-8">{start}</div>
+      {windows}
+    </div>
+  );
   return (
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <div className="space-y-4 px-8 py-6">
-        <PageHeader title="Agents" about="The agents running in this Dagster+ deployment. Each box below is one agent, separate from the others." className="">{agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}</PageHeader>
+        <PageHeader title="Agents" about="The agents running in this Dagster+ deployment. Each box below is one agent, separate from the others." className="">
+          {agents.length > 0 && <PeriodPicker days={days} onChange={setDays} />}
+          {start && agents.length > 0 && <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-accent"><Plus className="h-4 w-4" /> New agent</button>}
+        </PageHeader>
         {agents.length > 0 && <AgentsSummary agents={saves} history={history} reading={reading} days={days} />}
         {isLoading && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Asking Dagster+…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{friendlyError((error as Error).message).summary} <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p>}
-        {data && !agents.length && <p className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-600">There are no agents in this deployment yet. Build one in a project on this computer, then choose “Publish to Dagster+”.</p>}
+        {data && !agents.length && <><p className="text-sm text-gray-600">There are no agents in this deployment yet. Make one here, and it goes to Dagster+ as a pull request.</p>{start}</>}
         <ul className={`grid grid-cols-1 items-start gap-3 ${agents.length > 1 ? 'xl:grid-cols-2' : ''}`}>
           {agents.map((a) => (
             <li key={`${a.code_location}/${a.name}`} className="min-w-0 rounded-lg border border-gray-200 bg-white p-4">
@@ -129,6 +145,7 @@ export function DeployedAgents({ projectId, onShowOnMap, onEdit }: { projectId: 
         </ul>
         <DeployedKnowledge projectId={projectId} days={days} />
       </div>
+      {windows}
     </div>
   );
 }

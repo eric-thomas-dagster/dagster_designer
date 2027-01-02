@@ -3921,7 +3921,7 @@ export const draftsApi = {
       component_id?: string | null;
       title?: string;
       /** Library components that go together, in one pull request. */
-      pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown> }>;
+      pieces?: Array<{ component_id: string; name: string; attributes: Record<string, unknown>; /** The oldest library that knows these settings. */ needs_version?: string }>;
     },
   ): Promise<Draft> => {
     const r = await api.post(`/projects/${projectId}/drafts`, body);

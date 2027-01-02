@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useLiveAgent } from '@/lib/liveAgent';
+import { NewOnPlus } from '@/lib/livePlace';
 import { connectionsApi } from '@/services/api';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
 import { useProjectStore } from '@/hooks/useProject';
@@ -64,10 +65,12 @@ export function AgentFlowEditor({ attributes: given, onChange: changed, startOnC
 }) {
   const components = useProjectStore((s) => s.currentProject?.components);
   const live = useLiveAgent();
-  const attributes = useMemo(() => (!live ? openSlack(components ?? [], given) : isAsked(given) ? { ...given, source: { kind: 'asked' } } : given), [live, components, given]);
+  /** One that is live already: what is around it stays. */
+  const fixed = !useContext(NewOnPlus) && live;
+  const attributes = useMemo(() => (!fixed ? openSlack(components ?? [], given) : isAsked(given) ? { ...given, source: { kind: 'asked' } } : given), [fixed, components, given]);
   const onChange = (next: Settings) => {
     const now = settleReply(settleBranches(next, attributes), attributes);
-    changed(live && isAsked(now) ? { ...now, source: { kind: 'literal', text: RUN_INPUT } } : now);
+    changed(fixed && isAsked(now) ? { ...now, source: { kind: 'literal', text: RUN_INPUT } } : now);
   };
   const [canvas, setCanvas] = useState(startOnCanvas);
   const [first] = useState(() => JSON.stringify(given));
@@ -254,6 +257,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
   const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
   const components = useProjectStore((s) => s.currentProject?.components);
   const live = useLiveAgent();
+  const fixed = !useContext(NewOnPlus) && live;
   const [more, setMore] = useState(false);
   const [byItself, setByItself] = useState(false);
   const source: Settings = attributes.source ?? {};
@@ -280,7 +284,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
       <div role="group" aria-label="Where it comes from" className="mt-1 flex flex-wrap gap-1.5">
         {Object.entries({ ...INPUT_KINDS, ...(INPUT_KINDS[kind] || STARTS[kind] ? {} : { [kind]: readable(kind) }) } as Record<string, string>).map(chip)}
       </div>
-      {live ? <p className="mt-2 text-xs text-gray-500">What starts it, and where its answer is posted, are parts of their own in {live}. They stay as they are.</p> : !byItself && !STARTS[kind] ? <button type="button" onClick={() => setByItself(true)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Start it by itself instead</button> : <>
+      {fixed ? <p className="mt-2 text-xs text-gray-500">What starts it, and where its answer is posted, are parts of their own in {fixed}. They stay as they are.</p> : !byItself && !STARTS[kind] ? <button type="button" onClick={() => setByItself(true)} className={`${LINK} mt-2`}><Plus className="h-3.5 w-3.5" /> Start it by itself instead</button> : <>
       <h5 className="mt-2 text-xs text-gray-500">Or start it by itself, when there is</h5>
       <div role="group" aria-label="What starts it" className="mt-1 flex flex-wrap gap-1.5">
         {Object.entries(STARTS).filter(([id]) => more || id === kind || !QUEUES.includes(id)).map(chip)}

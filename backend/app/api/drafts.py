@@ -8,7 +8,7 @@ runtime state until the user promotes it via PR.
 import re
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..services import connection_form
 from ..services import drafts_service
@@ -28,6 +28,8 @@ class DraftPiece(BaseModel):
     component_id: str
     name: str
     attributes: dict
+    # The oldest component library that knows these settings.
+    needs_version: str | None = Field(default=None, pattern=r"^\d+(\.\d+){1,3}$")
 
 
 class CreateDraftBody(BaseModel):
@@ -76,7 +78,7 @@ async def create_endpoint(project_id: str, body: CreateDraftBody):
         deployment_name=body.deployment_name,
         component_id=body.component_id,
         title=body.title,
-        pieces=[p.model_dump() for p in body.pieces],
+        pieces=[p.model_dump(exclude_none=True) for p in body.pieces],
     )
     return draft.model_dump()
 

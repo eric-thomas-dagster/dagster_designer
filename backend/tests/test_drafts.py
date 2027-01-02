@@ -66,7 +66,8 @@ def test_a_pipeline_lands_in_one_pull_request(project, monkeypatch):
         async def files(self, ref): return ["src/shop/defs/morning/defs.yaml"]  # somebody else's
     home = SimpleNamespace(owner_repo="me/shop", default_branch="main", defs_subdir="src/shop/defs")
 
-    async def files_for_steps(gh, h, ref, steps):
+    async def files_for_steps(gh, h, ref, steps, since=None):
+        sent["since"] = since
         return {f"{h.defs_subdir}/{n}/defs.yaml": yaml.safe_dump(s[1]) for n, s in steps.items()}
 
     async def send(h, files, title, body, **kw):
@@ -80,9 +81,9 @@ def test_a_pipeline_lands_in_one_pull_request(project, monkeypatch):
     monkeypatch.setattr(plus_change, "send", send)
     monkeypatch.setattr(promotion_service.project_service, "get_project", lambda _id: project)
     monkeypatch.setattr(genie_service, "fetch_manifest", lambda: give({"components": [{"id": "asset_job"}, {"id": "cron_schedule"}]}))
-    draft = _create(title="Morning", pieces=PIECES)
+    draft = _create(title="Morning", pieces=[{**PIECES[0], "needs_version": "0.10.344"}, *PIECES[1:]])
     said = asyncio.run(api.promote_endpoint("p", draft["id"]))
-    assert said["pr_url"].endswith("/pull/1") and sent["title"] == "Add Morning"
+    assert said["pr_url"].endswith("/pull/1") and sent["title"] == "Add Morning" and sent["since"] == ["0.10.344"]
     assert list(sent["files"]) == ["src/shop/defs/morning_2/defs.yaml", "src/shop/defs/morning_schedule/defs.yaml"]
     assert drafts_service.get_draft("p", draft["id"]).status == "promoted"
 
