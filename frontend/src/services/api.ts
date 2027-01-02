@@ -3042,6 +3042,10 @@ export interface AssetDataPreview {
   from_last_run?: boolean;
   /** Only the few rows a run records with its result. */
   sample?: boolean;
+  /** On Dagster+, without rows: the table its last run wrote, which can be read when asked. */
+  live_table?: string;
+  /** When that run was. Rows read after it are good until the next one. */
+  live_run?: string;
   /** Only on a saved copy (see previewSaved): when these rows were read. */
   saved_at?: string | null;
 }
@@ -3233,6 +3237,12 @@ export const assetsApi = {
     return response.data;
   },
 
+  /** The names of the database keys in the sandbox that a live table can be read with. */
+  liveRowsKeys: async (projectId: string): Promise<string[]> => (await api.get(`/projects/${projectId}/live-rows/keys`)).data.keys,
+  /** The table a live step says it makes, or null. */
+  liveTable: async (projectId: string, assetKey: string): Promise<string | null> => (await api.get(`/projects/${projectId}/live-rows/table`, { params: { asset_key: assetKey }, timeout: 30_000 })).data.table,
+  /** The first rows of a table that a live project made. */
+  liveRows: async (projectId: string, table: string, key: string): Promise<AssetDataPreview> => (await api.post(`/projects/${projectId}/live-rows`, { table, key }, { timeout: 120_000 })).data,
   /** The rows shown last time for this asset, at once and without running anything; null when there are none. */
   previewSaved: async (projectId: string, assetKey: string, sampleLimit: number): Promise<AssetDataPreview | null> => {
     const { data } = await api.get<AssetDataPreview>(

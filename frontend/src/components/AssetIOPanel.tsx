@@ -1,8 +1,9 @@
-import { NOT_ROWS, NOTHING_KEPT, orLastRun, recordedRows } from '@/lib/lastRunRows';
+import { keptOrTable, stillGood, NOT_ROWS, NOTHING_KEPT, orLastRun, recordedRows } from '@/lib/lastRunRows';
 import { CellValue } from './CellValue';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, FileText, CheckCircle2, Wand2, Maximize2, ChevronRight, Table as TableIcon, Play, Loader2, AlertCircle, BarChart3 } from 'lucide-react';
+import { LiveRows } from './LiveRows';
 import { SiteView } from './SiteView';
 import { assetsApi, projectsApi, partitionsApi, resultsApi, type AssetDataPreview } from '@/services/api';
 import { notify } from './Notifications';
@@ -73,8 +74,9 @@ export function AssetIOPanel({
 
   // On Dagster+ a step's rows can't be read, so there is only something to show when its last run kept a sample.
   const deployed = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
+  const cache = useQueryClient();
   const { data: kept } = useQuery({
-    queryKey: ['asset-preview', projectId, selectedAssetKey, sampleLimit], queryFn: () => keptSample(projectId, selectedAssetKey!), enabled: deployed && !!selectedAssetKey, staleTime: 30_000,
+    queryKey: ['asset-preview', projectId, selectedAssetKey, sampleLimit], queryFn: async () => stillGood(cache.getQueryData(['asset-preview', projectId, selectedAssetKey, sampleLimit]), await keptSample(projectId, selectedAssetKey!)), enabled: deployed && !!selectedAssetKey, staleTime: 30_000,
   });
 
   if (!selectedAssetKey || (deployed && (!kept || kept === NOTHING_KEPT))) return null;
@@ -239,7 +241,7 @@ export function AssetIOPanel({
 }
 
 const keptSample = async (projectId: string, assetKey: string) =>
-  recordedRows((await assetsApi.getAssetEvents(projectId, assetKey, 1)).events) ?? NOTHING_KEPT;
+  keptOrTable((await assetsApi.getAssetEvents(projectId, assetKey, 1)).events, () => assetsApi.liveTable(projectId, assetKey));
 
 /**
  * Compact preview table — reuses the same /assets/{id}/{key}/preview endpoint
@@ -261,6 +263,7 @@ function PreviewTable({
   // Drawn from its own data, so the rows aren't read for it.
   const ownView = view === 'picture' || view === 'knowledge' || view === 'answer';
   const [running, setRunning] = useState(false);
+  const cache = useQueryClient();
   const title = useStepTitle(assetKey);
   const [statsExpanded, setStatsExpanded] = useColumnStatsExpanded();
   const [materializeError, setMaterializeError] = useState<string | null>(null);
@@ -275,9 +278,9 @@ function PreviewTable({
     queryFn: async (): Promise<AssetDataPreview> => {
       const noCache = skipServerCache.current;
       skipServerCache.current = false;
-      if (deployed) return keptSample(projectId, assetKey);
+      if (deployed) return stillGood(cache.getQueryData(['asset-preview', projectId, assetKey, sampleLimit]), await keptSample(projectId, assetKey));
       const r = await assetsApi.previewData(projectId, assetKey, { sampleLimit, noCache });
-      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit), () => keptSample(projectId, assetKey));
+      return orLastRun(r, () => resultsApi.asset(projectId, assetKey, 1), () => resultsApi.saved(projectId, assetKey, sampleLimit), async () => recordedRows((await assetsApi.getAssetEvents(projectId, assetKey, 1)).events));
     },
     // Backend cache already handles TTL; keep react-query in sync by not
     // caching too aggressively on the client — 30s is enough to smooth
@@ -439,6 +442,7 @@ function PreviewTable({
     return <div className="py-8 text-center text-xs text-gray-600">The last run found nothing to draw. Try a stronger model, or leave “What to look for” empty.</div>;
   }
 
+  if (deployed && data?.live_table && !data.success) return <LiveRows key={data.live_table} projectId={projectId} table={data.live_table} onRows={(rows) => cache.setQueryData(['asset-preview', projectId, assetKey, sampleLimit], { ...rows, sample: true, live_table: data.live_table, live_run: data.live_run })} />;
   if (data === NOT_ROWS) return <div className="px-4 py-8 text-center text-xs text-gray-600">Its last run kept a sample, but it can’t be shown as rows here. You can see it in Dagster, with that run.</div>;
   if (data === NOTHING_KEPT) return <div className="px-4 py-8 text-center text-xs text-gray-600">No sample rows were kept with its last run. Turn on “Keep a preview of the result” in its settings, and they show here after the next run.</div>;
 

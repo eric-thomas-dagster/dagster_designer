@@ -88,3 +88,39 @@ async def resolve_project_folder(request: ResolveFolderRequest):
         return resolve_folder(Path(settings.projects_dir), request.path)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+class RowsOf(BaseModel):
+    table: str = Field(pattern=r"^[^;'\"\s]+$", max_length=400)
+    key: str
+
+
+@router.get("/{project_id}/live-rows/keys")
+def live_rows_keys(project_id: str) -> dict:
+    """The database addresses a live table could be read with. Never their values."""
+    from ..services import live_rows
+    return {"keys": live_rows.keys(project_id)}
+
+
+@router.get("/{project_id}/live-rows/table")
+async def live_table(project_id: str, asset_key: str) -> dict:
+    """The table a live step says it makes, or null."""
+    from ..services import live_rows
+    from ..services.dagster_plus_client import DagsterPlusError
+    project = project_service.get_project(project_id)
+    if not project or not project.is_dagster_plus:
+        raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
+    try:
+        return {"table": await live_rows.table_of(project, asset_key)}
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/{project_id}/live-rows")
+async def read_live_rows(project_id: str, body: RowsOf) -> dict:
+    """The first rows of a table a live project made. It only reads."""
+    from ..services import live_rows
+    try:
+        return await live_rows.read(project_id, body.table, body.key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
