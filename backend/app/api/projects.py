@@ -32,6 +32,7 @@ from ..services.git_service import git_service
 from ..services import dbt_outside, dbt_steps, promotion_config, step_settings
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token, token_to_store
 from ..services.ingestion_history import row_count_from_metadata
+from ..services.live_sources import brings_in
 from ..services.local_only import local_only, local_run_only
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -1248,6 +1249,9 @@ async def _hydrate_cloud_graph(project: Project, force: bool = False) -> None:
     after switching deployments."""
     if not project.dagster_plus_org or not project_dagster_plus_token(project):
         return
+    if force:
+        from ..services.dagster_plus_client import forget
+        forget(project.dagster_plus_org, project.dagster_plus_deployment or "")
     if force or not (project.graph and project.graph.nodes):
         await _load_cloud_graph(project)
     project.dagster_plus_refreshing = not _cloud_graph_is_fresh(project)
@@ -1330,7 +1334,7 @@ def _automation_links(raw_assets: list[dict], repos: list[dict]) -> tuple[list[d
 async def _load_cloud_graph(project: Project) -> None:
     """Read the deployment and save what it holds. Assets, checks, and schedules with sensors are three queries at the same
     time; one query for all of it takes about twice as long."""
-    from ..services.dagster_plus_client import query, forget, ASSETS_QUERY, CHECKS_BY_ASSET_QUERY, AUTOMATIONS_QUERY
+    from ..services.dagster_plus_client import query, ASSETS_QUERY, CHECKS_BY_ASSET_QUERY, AUTOMATIONS_QUERY
     from ..services import live_resources
     from ..models.graph import GraphNode, GraphEdge, PipelineGraph
 
@@ -1338,8 +1342,6 @@ async def _load_cloud_graph(project: Project) -> None:
     dep = project.dagster_plus_deployment or ""
     tok = project_dagster_plus_token(project)
     reg = project.dagster_plus_region
-
-    forget(org, dep)
 
     async def _or_none(gql: str, what: str) -> dict | None:
         try:
@@ -1454,56 +1456,6 @@ async def _load_cloud_graph(project: Project) -> None:
 
     X, Y = 260, 90
     nodes: list[GraphNode] = []
-    # Kinds that should surface on the Ingestions tab. The existing
-    # IngestionsPanel matches on component_type substrings, so we
-    # synthesize a matching type for cloud sources so those assets
-    # appear where users expect them.
-    _INGESTION_KINDS = {
-        'fivetran', 'airbyte', 'dlt', 'sling', 'stitch', 'meltano',
-        'stripe', 'salesforce', 'hubspot', 'shopify', 'zendesk', 'jira',
-        'slack', 'servicenow', 'workday', 'mailchimp', 'marketo',
-        's3', 'gcs', 'adls', 'sftp', 'http', 'rest',
-    }
-
-    # Path-segment prefixes that read as "this is a raw/ingested stage" --
-    # checked against EVERY segment of the asset key (not just the first
-    # or last), since real-world keys put this anywhere: `RAW_DATA/orders`
-    # (first segment, and "raw_data" not literally "raw"), `foo/stg_bar`
-    # (last segment), `a/staging/b` (middle segment).
-    _INGESTION_SEGMENT_HINTS = ("raw", "source", "src", "seed", "stg", "staging", "ingest", "landing", "bronze")
-
-    def _segment_hints_ingestion(seg: str) -> bool:
-        return seg in _INGESTION_KINDS or seg.startswith(_INGESTION_SEGMENT_HINTS)
-
-    def _component_type_for(defn: dict, key: str, has_upstream: bool) -> str:
-        """Give cloud assets a component_type that lines up with the
-        heuristics existing frontend panels rely on.
-
-        Cast a wider net for ingestion-like assets:
-          • computeKind matches a known ingestion tool (fivetran /
-            airbyte / dlt / s3 / stripe / ...)
-          • any segment of the asset key looks like a raw / source /
-            staging stage (raw_data/orders, foo/stg_bar, a/staging/b, ...)
-          • description mentions "ingest" / "raw source" / "external source"
-          • the asset has NO upstream in this deployment AND its group
-            name reads the same way (leaf sources like external API
-            pulls or Snowflake raw tables)
-        """
-        kind = (defn.get("computeKind") or "").lower()
-        desc = (defn.get("description") or "").lower()
-        key_l = (key or "").lower()
-        group = ((defn or {}).get("groupName") or "").lower()
-        looks_source = (
-            kind in _INGESTION_KINDS
-            or any(_segment_hints_ingestion(seg) for seg in key_l.split('/') if seg)
-            or "ingest" in desc or "raw source" in desc or "external source" in desc or "raw table" in desc
-            or (not has_upstream and group and _segment_hints_ingestion(group))
-        )
-        if looks_source:
-            k = kind or "cloud_source"
-            return f"dagster_plus.{k}_ingest"
-        return "dagster_plus.CloudAsset"
-
     # Fast key → assetNode index so the layered layout loop doesn't
     # do a linear scan per position.
     assets_by_key = {"/".join(((a.get("assetKey") or {}).get("path") or [])): a for a in raw_assets}
@@ -1675,7 +1627,10 @@ async def _load_cloud_graph(project: Project) -> None:
                     "sensors": per_asset_sensors.get(key, []),
                     "component_icon": "cloud",
                     "component_attributes": {},
-                    "component_type": _component_type_for(defn, key, bool(upstream.get(key))),
+                    # The Ingestions page knows one that brings data in by its type.
+                    "component_type": f"dagster_plus.{(defn.get('computeKind') or 'cloud_source').lower()}_ingest" if brings_in(
+                        key, ([defn["computeKind"]] if defn.get("computeKind") else []) + kinds_from_tags, defn.get("description"), defn.get("groupName"), bool(upstream.get(key)),
+                        any((assets_by_key.get(u) or {}).get("isMaterializable") for u in upstream.get(key, []))) else "dagster_plus.CloudAsset",
                     "component_id": "cloud",
                     "io_input_type": None,
                     "io_output_type": None,

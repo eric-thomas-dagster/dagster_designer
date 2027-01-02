@@ -225,7 +225,7 @@ export function AlertsPanel() {
             className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-accent"
           >
             <Plus className="w-4 h-4" />
-            New policy
+            New alert
           </button>
         </div>
         {loading && cloudPolicies.length === 0 ? (
@@ -235,7 +235,11 @@ export function AlertsPanel() {
         ) : error ? (
           <div className="flex-1 flex items-center justify-center text-red-600 text-sm p-6 text-center">{error}</div>
         ) : cloudPolicies.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center text-gray-500 text-sm">No alert policies configured.</div>
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-600">
+            <Bell className="h-8 w-8 text-gray-300" aria-hidden />
+            <p className="max-w-md">Nobody is told yet when a run fails, data is late, or a check doesn’t pass. Add an alert to get an email or a Slack message.</p>
+            <button type="button" onClick={() => setWizardMode({ mode: 'create' })} className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-800 hover:bg-gray-50"><Plus className="h-4 w-4" aria-hidden />Add an alert</button>
+          </div>
         ) : (
           <div className="flex-1 overflow-y-auto divide-y divide-gray-200">
             {cloudPolicies.map((p) => {

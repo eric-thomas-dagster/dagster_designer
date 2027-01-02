@@ -4,6 +4,7 @@ import { BarChart3, Loader2, Plug, Plus, Workflow } from 'lucide-react';
 import { friendlyError } from '@/lib/friendlyError';
 import { readable, type Step } from '@/lib/agentFlow';
 import { agentsApi, type DeployedAgent } from '@/services/api';
+import { useSeen } from '@/hooks/useSeen';
 import { useLiveAgents } from '@/lib/agentLive';
 import { AgentLook, givenTo } from './AgentLook';
 import { DeployedTests, testFrom } from './AgentTests';
@@ -34,10 +35,12 @@ function Drawing({ agent, projectId, onWay }: { agent: DeployedAgent; projectId:
   const live = useLiveAgents(projectId, true)[agent.name];
   const ratings = useRatings(onWay ? projectId : undefined);
   const [changing, setChanging] = useState<string | null>(null);
+  // Each asks Dagster+ for a few seconds, and a page can have forty.
+  const [spot, seen] = useSeen<HTMLDivElement>();
   const attributes = useMemo(() => ({ asset_name_prefix: agent.name, source: agent.source ?? {}, steps: agent.steps }), [agent]);
   const { data: last, refetch } = useQuery({
-    queryKey: ['deployed-agent-last-run', projectId, agent.code_location, agent.name], queryFn: () => agentsApi.deployedLastRun(projectId, agent.assets),
-    staleTime: 60_000, enabled: agent.assets.length > 0,
+    queryKey: ['deployed-agent-last-run', projectId, agent.code_location, agent.name], queryFn: ({ signal }) => agentsApi.deployedLastRun(projectId, agent.assets, signal),
+    staleTime: 60_000, enabled: seen && agent.assets.length > 0,
     refetchInterval: (q) => (changing && q.state.data?.run_id !== changing ? 10_000 : false),
   });
   // Its answers are there once the run is over.
@@ -46,7 +49,7 @@ function Drawing({ agent, projectId, onWay }: { agent: DeployedAgent; projectId:
   const ran = last ? agent.steps.map((s) => String(s.id)).filter((id) => last.steps[id]) : [];
   const cost = ran.reduce((sum, id) => sum + (last!.steps[id].cost ?? 0), 0);
   return (
-    <>
+    <div ref={spot}>
       <AgentLook attributes={attributes} last={last ?? null} live={live} openLast={!!onWay}
         under={onWay && ((step, of) => <PlusAnswer key={step} projectId={projectId} agent={agent} step={step} last={of} rating={ratings?.[agent.assets[0]]?.[of.run_id]} onRuns={setChanging} onWay={onWay} />)} />
       {last && ran.length > 0 && (
@@ -57,7 +60,7 @@ function Drawing({ agent, projectId, onWay }: { agent: DeployedAgent; projectId:
           <div className="mt-2"><AgentAnswers ids={ran} answers={last.steps} /></div>
         </details>
       )}
-    </>
+    </div>
   );
 }
 
