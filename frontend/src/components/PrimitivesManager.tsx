@@ -506,8 +506,12 @@ export function PrimitivesManager({
       const does = whatItDoes(currentProject!, category, primitive, known(primitive));
       const said = category === 'sensor' && automation && !pieceOf(currentProject!, category, primitive.name) ? sayAutomation(automation) : null;
       const rowKey = `${category}::${primitiveCodeLocation(primitive) ?? ''}::${primitive.name}`;
-      const starts = oneList && category === 'job' ? startsOf(currentProject!, primitive.name, known(primitive)) : [];
-      const ran = automation ? [automation] : starts.flatMap((s) => automations?.find((a) => a.kind === s.kind && a.name === s.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive))) ?? []);
+      const starters = category === 'job' ? startsOf(currentProject!, primitive.name, known(primitive)) : [];
+      const starts = oneList ? starters : [];
+      const inDagster = (all: typeof starters) => all.flatMap((s) => automations?.find((a) => a.kind === s.kind && a.name === s.name && (!isCloud || a.code_location === primitiveCodeLocation(primitive))) ?? []);
+      const ran = automation ? [automation] : inDagster(starts);
+      // A time that is switched off must not read as if it will run then. The short list has its switch for that.
+      const found = inDagster(starters), isOff = !oneList && found.length > 0 && found.length === starters.length && found.every((a) => !a.on);
       // A job that saves no data has tasks to show, not steps of the project.
       const tasksPiece = isCloud || category !== 'job' ? undefined : taskJob(currentProject!, primitive.name);
       const hasTasks = category === 'job' && !does && (!!tasksPiece || (jobAssetKeys(primitive).length === 0 && !approvalPart(primitive.name)));
@@ -555,7 +559,7 @@ export function PrimitivesManager({
                     </span>
                   )}
                   {said && <span className="text-xs text-gray-500">{[said.title, said.detail].filter(Boolean).join(', ')}</span>}
-                  {category !== 'schedule' && !said && !starts.length && does && does.starts.length > 0 && <span className="text-xs text-gray-500">{does.starts.map((s) => (s.title === 'When a file arrives' ? `${s.title} ${s.detail}` : s.title)).join(', ')}</span>}
+                  {category !== 'schedule' && !said && !starts.length && does && does.starts.length > 0 && <span className="text-xs text-gray-500">{does.starts.map((s) => (s.title === 'When a file arrives' ? `${s.title} ${s.detail}` : s.title)).join(', ')}{isOff && <span className="ml-1.5 rounded bg-gray-100 px-1.5 py-0.5 font-medium text-gray-700">Off</span>}</span>}
                   {nextOf(automation) && <span className="text-xs text-gray-500">Next: {nextOf(automation)}</span>}
                   {category === 'schedule' && primitive.job_name && (
                     <span className="text-xs text-gray-500">
