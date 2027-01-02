@@ -138,3 +138,13 @@ def test_a_checks_own_schedule_is_listed_before_dagster_has_loaded(tmp_path):
     folder.mkdir(parents=True)
     (folder / "defs.yaml").write_text("type: dagster_community_components.CronScheduleComponent\nattributes: {schedule_name: rows_schedule, cron_expression: 0 6 * * *}\n")
     assert [s["name"] for s in _parse_automations_from_yaml(tmp_path)["schedules"]] == ["rows_schedule"]
+
+
+def test_zeros_and_the_highest_few_go_to_dagster_plus_too():
+    from app.services.community_monitor import advanced
+    of = lambda kind, params: advanced(kind, params, name="c", asset="t", severity="warn")  # noqa: E731
+    [zeros] = of("zero_count", {"column": 'a "b"', "max_zeros": 2})["assets"]["t"]["custom_dataframe_check"]
+    assert zeros["python_code"] == r'int((df["a \"b\""].isna() | (df["a \"b\""] == 0)).sum())' and zeros["expected_result"] == 2
+    [top] = of("quantile_check", {"column": "n", "quantile": 0.9, "max_value": 5})["assets"]["t"]["custom_dataframe_check"]
+    assert top["python_code"] == 'float(df["n"].quantile(0.9))' and top["comparison"] == "less_than_or_equal"
+    assert of("quantile_check", {"column": "n"}) is None

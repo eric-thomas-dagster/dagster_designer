@@ -35,3 +35,11 @@ describe('whether data is late', () => {
     expect(byGroup(all).map((g) => [g.name, g.look])).toEqual([['trouble', 3], ['fine', 0]]);
   });
 });
+
+it('reads a rule from Dagster+ back into the form, or says it can’t', async () => {
+  const { asRule } = await import('./lateData');
+  expect(asRule({ type: 'time_window', fail_window_seconds: 7200 })).toEqual({ hours: 2 });
+  expect(asRule({ type: 'cron', deadline_cron: '5 9 * * 1-5', lower_bound_delta_seconds: 86400, timezone: 'UTC' })).toEqual({ by: '09:05', weekdays: true, timezone: 'UTC' });
+  expect(asRule({ type: 'cron', deadline_cron: '0 9 1 * *', lower_bound_delta_seconds: 86400 })).toBeUndefined();
+  expect(asRule(null)).toBeUndefined();
+});

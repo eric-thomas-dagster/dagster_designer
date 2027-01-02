@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { freshnessWord } from '@/lib/status';
 import { AutomationTimeline } from './AutomationTimeline';
-import { withLastMade } from '@/lib/lateData';
+import { asRule, withLastMade } from '@/lib/lateData';
+import { openDrafts } from '@/lib/livePlace';
 import { LateData } from './LateData';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -443,9 +444,18 @@ export function PrimitivesManager({
 
   const { data: made } = useQuery({ queryKey: ['last-made', currentProject?.id], queryFn: () => projectsApi.lastMade(currentProject!.id), enabled: !!currentProject && !isCloudProject && shownTab === 'freshness_policy', staleTime: 30_000 });
   // On this computer a rule that isn't on any table does nothing, so only the ones that are count.
-  const lateRules = isCloudProject ? getMergedPrimitives('freshness_policy') : withLastMade(getMergedPrimitives('freshness_policy').filter((r) => r.asset_key), made?.assets);
+  const lateRules = isCloudProject ? getMergedPrimitives('freshness_policy').map((r) => ({ ...r, rule: asRule(r.policy) })) : withLastMade(getMergedPrimitives('freshness_policy').filter((r) => r.asset_key), made?.assets);
   const removeRule = async (rule: PrimitiveItem) => {
-    if (!currentProject || !(await confirmDialog(`${rule.asset_key} is no longer watched for being late. Its data stays.`, { title: 'Remove this rule?', destructive: true, confirmLabel: 'Remove' }))) return;
+    if (!currentProject) return;
+    if (isCloudProject) {
+      try {
+        await projectsApi.draftLateRule(currentProject.id, rule.code_location ?? '', [rule.asset_key], null);
+        notify.success('Saved as a draft. Open a pull request to take it off on Dagster+.');
+        openDrafts();
+      } catch (e) { notify.problem(e, { title: 'The rule wasn’t removed' }); }
+      return;
+    }
+    if (!(await confirmDialog(`${rule.asset_key} is no longer watched for being late. Its data stays.`, { title: 'Remove this rule?', destructive: true, confirmLabel: 'Remove' }))) return;
     try {
       await projectsApi.setLateRule(currentProject.id, [rule.asset_key], null);
       await loadProject(currentProject.id);
@@ -880,12 +890,12 @@ export function PrimitivesManager({
 
         <Tabs.Content value="freshness_policy" className="flex-1 overflow-y-auto">
           {lateRules.length > 0
-            ? <LateData rules={lateRules} onChange={isCloudProject ? undefined : onChangeRule} onRemove={isCloudProject ? undefined : (r) => void removeRule(r)} onOpen={(key, location) => {
+            ? <LateData rules={lateRules} onChange={onChangeRule} onRemove={(r) => void removeRule(r)} onOpen={(key, location) => {
                 const node = currentProject.graph.nodes.find((n) => n.data?.asset_key === key && (!location || (n.data as any)?.code_location === location));
                 if (node) onOpenAsset?.(node.id, 'freshness_policy');
               }} />
             : (
-              <p className="mx-auto max-w-lg px-8 py-12 text-center text-sm text-gray-600">{isCloudProject ? 'This deployment has no late-data rules.' : 'No late-data rules yet. A rule says how up to date a table or file should be. Designer then shows which ones are late, and which soon will be.'}</p>
+              <p className="mx-auto max-w-lg px-8 py-12 text-center text-sm text-gray-600">No late-data rules yet. A rule says how up to date a table or file should be. Designer then shows which ones are late, and which soon will be.</p>
             )}
         </Tabs.Content>
       </Tabs.Root>

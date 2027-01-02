@@ -44,8 +44,9 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onDraf
   // On Dagster+ a pipeline lives in one code location, so everything here is about that one.
   const { data: sandbox } = useQuery({ queryKey: ['sandbox-steps', whole.id], enabled: live, retry: false, queryFn: async () => (await authoredApi.assets(whole.id, undefined, SANDBOX_LOCATION)).asset_keys ?? [] });
   const places = useMemo(() => (live ? [...placesOf(whole), ...(sandbox?.length ? [SANDBOX_LOCATION] : [])] : []), [whole, live, sandbox]);
-  const [picked, setPicked] = useState(() => String((whole.graph?.nodes as any[] | undefined)?.find((n) => n.data?.asset_key === first[0])?.data?.code_location ?? ''));
-  const place = picked || places[0] || '';
+  const [picked, setPicked] = useState(() => String((whole.graph?.nodes as any[] | undefined)?.find((n) => n.data?.asset_key === first[0])?.data?.code_location ?? (live ? localStorage.getItem(`addComponent.location.${whole.id}`) : null) ?? ''));
+  // With several to pick from, a guess would end in somebody's repository.
+  const place = places.includes(picked) ? picked : places.filter((p) => p !== SANDBOX_LOCATION).length > 1 ? '' : places[0] ?? '';
   const project = useMemo(() => (live ? inPlace(whole, place, sandbox) : whole), [whole, live, place, sandbox]);
   const byPullRequest = live && place !== SANDBOX_LOCATION;
   const [on, setOn] = useState(true);
@@ -89,7 +90,7 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onDraf
     const other = others.find((o) => o.component_type.split('.').pop() === c.component_type.split('.').pop());
     return other ? { kind: 'other', component_id: other.component_id, title: other.title, attributes: c.attributes ?? {} } : null;
   };
-  const missing = live && !place ? 'Nothing in this deployment can be run.' : !id ? 'Give it a name.' : !job && taken.has(id) ? 'Something in this project has this name already.'
+  const missing = live && !place ? (places.length ? 'Pick which project it goes in.' : 'Nothing in this deployment can be run.') : !id ? 'Give it a name.' : !job && taken.has(id) ? 'Something in this project has this name already.'
     : !keys.length && !checks.length ? (onlyChecks ? 'Pick at least one check.' : 'Pick at least one step.') : starts.map((s) => whatIsWrong(s, keys)).find(Boolean)
       ?? kept.map((c) => { const s = edits[c.id] ?? startOf(c); return s && (edits[c.id] || s.kind === 'after') ? whatIsWrong(s, keys) : null; }).find(Boolean) ?? null;
   const toggle = (key: string) => setKeys((all) => (all.includes(key) ? all.filter((k) => k !== key) : [...all, key]));
@@ -201,7 +202,8 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onDraf
           </div>
           {live && places.length > 1 && (
             <div className="max-w-md"><Field label="Which project" help="Its steps and what starts them live in one code location.">
-              <select value={place} onChange={(e) => { setPicked(e.target.value); setKeys([]); setStarts((all) => all.filter((s) => s.kind !== 'after')); }} className={INPUT}>
+              <select value={place} onChange={(e) => { setPicked(e.target.value); localStorage.setItem(`addComponent.location.${whole.id}`, e.target.value); setKeys([]); setStarts((all) => all.filter((s) => s.kind !== 'after')); }} className={INPUT}>
+                {!place && <option value="">Choose…</option>}
                 {places.map((p) => <option key={p} value={p}>{p === SANDBOX_LOCATION ? 'Sandbox on this computer' : p}</option>)}
               </select>
             </Field></div>

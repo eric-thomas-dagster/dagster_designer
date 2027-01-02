@@ -72,7 +72,7 @@ export function AgentStarterSetup({ starter, onBack, onDone, at, onCanvas = fals
 
   const id = toId(name);
   const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
-  const problem = !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings);
+  const problem = at.unpicked ? at.unpicked : !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings);
 
   // A chat bot's own form is what asks for things there.
   const shows = !!problem && !starter.chat && agentProblems(settings, !watches).some((p) => p.text === problem);

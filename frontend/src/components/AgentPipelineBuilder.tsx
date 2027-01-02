@@ -942,8 +942,8 @@ export function AgentPipelineBuilder({
           </button>
           <button
             onClick={apply}
-            disabled={!isReady || applying}
-            title={!isReady && latestPlan?.clarifying_question ? 'Answer the question above first' : undefined}
+            disabled={!isReady || applying || !!at.unpicked}
+            title={at.unpicked ? at.unpicked : !isReady && latestPlan?.clarifying_question ? 'Answer the question above first' : undefined}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {applying ? (

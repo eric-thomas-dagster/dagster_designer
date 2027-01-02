@@ -23,7 +23,11 @@ const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next' }))
 
 it('a check is filled in with fields and a column list, found by typing a part of the name', async () => {
   const add = open(true);
-  expect(screen.queryByText('How recent it is')).toBeNull(); // the library has no step for it
+  const late = vi.fn();
+  window.addEventListener('designer:new-late-rule', late, { once: true });
+  fireEvent.click(screen.getByText('How recent it is')); // a late-data rule there, with its own form
+  expect(late).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Columns changed')).toBeNull(); // the library has no step for it
   fireEvent.click(screen.getByText('Total of a column'));
   next();
   await screen.findByRole('option', { name: 'orders' });

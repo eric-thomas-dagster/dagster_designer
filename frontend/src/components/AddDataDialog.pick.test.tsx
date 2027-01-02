@@ -45,3 +45,17 @@ it('picking something else opens only that one', async () => {
   await waitFor(() => expect(picked).toHaveBeenCalledTimes(1));
   expect(picked.mock.calls[0][0]).toBe('lib.postgres_ingestion');
 });
+
+it('on Dagster+ asks which project first, and opens the form for that one without installing anything', async () => {
+  useProjectStore.setState({ currentProject: { id: 'plus', name: 'Live', is_dagster_plus: true, dagster_plus_deployment: 'prod', graph: { edges: [], nodes: ['shop', 'finance'].map((l) => ({ id: l, data: { asset_key: `${l}_table`, code_location: l } })) } } as any });
+  const { authoredApi } = await import('@/services/api');
+  vi.spyOn(authoredApi, 'libraryType').mockResolvedValue({ type: 'lib.Postgres', schema: {} });
+  vi.spyOn(authoredApi, 'assets').mockResolvedValue({ asset_keys: ['finance_table'] } as any);
+  vi.spyOn(authoredApi, 'primitives').mockRejectedValue(new Error('no'));
+  const picked = vi.fn();
+  render(<QueryClientProvider client={new QueryClient()}><AddDataDialog open onOpenChange={() => {}} onSourcePicked={() => {}} onCloudSourcePicked={picked} /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText(/Which project/), { target: { value: 'finance' } });
+  fireEvent.click(await screen.findByText('Postgres'));
+  await waitFor(() => expect(picked).toHaveBeenCalled());
+  expect(picked.mock.calls[0][0]).toMatchObject({ componentType: 'lib.Postgres', location: 'finance', deployment: 'prod', target: 'cloud_draft', availableAssets: ['finance_table'] });
+});

@@ -52,7 +52,7 @@ export function FolderField({ label, value, onChange }: { label: string; value: 
 }
 
 /** A template opened to be filled in: what it is, its questions, and the button that adds all its steps in one go. */
-export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing, startsItself, next, runFirst = [], aside, after, at, onBack, onShowOnMap, children }: {
+export function TemplateFrame({ title, description, steps, items, show, runLabel, doneTitle, missing: notYet, startsItself, next, runFirst = [], aside, after, at, onBack, onShowOnMap, children }: {
   /** Where it goes, in a project on Dagster+. */
   at: LivePlace;
   title: string; description: string; steps: string[];
@@ -74,6 +74,7 @@ export function TemplateFrame({ title, description, steps, items, show, runLabel
   onBack: () => void; onShowOnMap: () => void;
   children: React.ReactNode;
 }) {
+  const missing = at.unpicked ?? notYet;
   const project = useProjectStore((s) => s.currentProject)!;
   const [saving, setSaving] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);

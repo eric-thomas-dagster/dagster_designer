@@ -10,6 +10,7 @@ component has no equivalent for (the caller then falls back to the Designer comp
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -57,6 +58,11 @@ def advanced(kind: str, params: dict[str, Any], *, name: str, asset: str, severi
     elif kind == "duplicate_count" and (params.get("columns") or column):
         columns = params.get("columns") or [column]
         check_type, entry = "uniqueness_check", {"columns": [{**({"column": columns[0]} if len(columns) == 1 else {"columns": list(columns)}), "max_duplicates": params.get("max_duplicates") or 0}]}
+    elif kind == "zero_count" and column:
+        at = f"df[{json.dumps(column)}]"
+        check_type, entry = "custom_dataframe_check", {"python_code": f"int(({at}.isna() | ({at} == 0)).sum())", "expected_result": params.get("max_zeros") or 0, "comparison": "less_than_or_equal"}
+    elif kind == "quantile_check" and column and params.get("max_value") is not None and 0 <= float(params.get("quantile", 0.95)) <= 1:
+        check_type, entry = "custom_dataframe_check", {"python_code": f"float(df[{json.dumps(column)}].quantile({float(params.get('quantile', 0.95))}))", "expected_result": params["max_value"], "comparison": "less_than_or_equal"}
     elif kind == "anomaly_detection" and params.get("metric") and params.get("method", "zscore") in _METHODS:
         metric = "num_rows" if params["metric"] == "row_count" else params["metric"]
         check_type, entry = "anomaly_detection", {"metric": metric, "method": _METHODS[params.get("method", "zscore")], "threshold": params.get("threshold", 3.0), "history": params.get("window", 30)}

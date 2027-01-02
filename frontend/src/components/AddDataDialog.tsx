@@ -7,6 +7,9 @@ import {
   Users, Megaphone, LifeBuoy, Wallet, Share2, Briefcase, Radio, Activity, Shield,
 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { fromLibrary } from '@/lib/liveAuthoring';
+import { useLivePlace } from '@/lib/livePlace';
+import { LivePlaceField } from './LivePlaceField';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { rememberDisplayName } from '@/lib/componentDisplayNames';
 import { notify } from './Notifications';
@@ -160,7 +163,8 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
   const prefillRef = useRef<IngestionPrefill | null>(null);
   const { currentProject, loadProject } = useProjectStore();
   const queryClient = useQueryClient();
-  const isCloud = !!(currentProject as any)?.is_dagster_plus;
+  const at = useLivePlace();
+  const isCloud = at.live;
 
   const { data: manifest, isLoading } = useQuery({
     queryKey: ['community-templates-manifest'],
@@ -188,6 +192,14 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       // shared draftAuthoring/ComponentConfigModal(mode="draft") flow so
       // Promote-to-PR / Publish-to-Dagster+ (SandboxStatusPill) can pick
       // it up like any other sandbox-authored component.
+      const comp = manifest?.components.find((c) => c.id === componentId);
+      const described = prefillRef.current;
+      const filledIn = { ...described?.attributes, ...(described?.assetName ? { asset_name: described.assetName } : {}) };
+      // Into a project on Dagster+: its form comes from the library, and what is filled in becomes a pull request.
+      if (at.byPullRequest) {
+        const payload = await fromLibrary(currentProject.id, currentProject.dagster_plus_deployment ?? null, at.place, { id: componentId, name: comp?.name ?? componentId, category: 'ingestion', description: comp?.description }, filledIn);
+        return { component_type: payload.componentType, cloudPayload: payload };
+      }
       if (isCloud) {
         await designerLocApi.ensure(currentProject.id);
         const r = await designerLocApi.installCommunityComponent(currentProject.id, componentId);
@@ -207,7 +219,6 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
             if (doc?.attributes && typeof doc.attributes === 'object') initialAttributes = doc.attributes;
           } catch { /* fall through with empty attributes */ }
         }
-        const comp = manifest?.components.find((c) => c.id === componentId);
         const payload: ConfigureAuthoringPayload = {
           componentType,
           displayName: match?.name ?? comp?.name ?? componentId,
@@ -222,7 +233,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                 schema: match.formSchema?.dataSchema ?? match.schema ?? {},
               }
             : null,
-          initialAttributes,
+          initialAttributes: { ...initialAttributes, ...filledIn },
           location: SANDBOX_LOCATION_NAME,
           deployment: null,
           target: 'sandbox',
@@ -251,10 +262,10 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
       if (wantedRef.current !== componentId) return;
       if (data.cloudPayload) {
         if (!onCloudSourcePicked) {
-          notify.error('Installed into the sandbox, but this screen can\'t open the configuration form yet.');
+          notify.error('Its form can’t be opened from here. Use Add data on the Ingestions page.');
           return;
         }
-        notify.success('Installed into the Designer sandbox. Configuring…');
+        prefillRef.current = null;
         onCloudSourcePicked(data.cloudPayload);
         onOpenChange(false);
         return;
@@ -280,12 +291,13 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
   const picked = pick ? manifest?.components.find((c) => c.id === pick) : undefined;
   useEffect(() => {
     if (!open || !picked) return;
+    if (isCloud) { setQuery(picked.name); return; } // which project comes first
     pickedNameRef.current = picked.name;
     install.mutate(picked.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, picked]);
 
-  const gettingReady = !!pick && !browsing && !install.isError && (isLoading || !!picked);
+  const gettingReady = !!pick && !isCloud && !browsing && !install.isError && (isLoading || !!picked);
 
   /** Describe it in a sentence: the assistant picks the component and pre-fills what it can, then the wizard opens. */
   const describe = async () => {
@@ -395,7 +407,8 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
           </div>
 
           {/* Search */}
-          <div className="px-6 py-3 border-b border-gray-100">
+          <div className="space-y-3 px-6 py-3 border-b border-gray-100">
+            <LivePlaceField at={at} />
             <div className="relative">
               <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -412,7 +425,7 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                 <button
                   type="button"
                   onClick={describe}
-                  disabled={describing || !!installingId}
+                  disabled={describing || !!installingId || !!at.unpicked}
                   className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 disabled:opacity-60"
                 >
                   {describing || !!installingId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
@@ -430,8 +443,8 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
             <div role="status" className="mx-6 mt-3 flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
               <Loader2 className="h-4 w-4 animate-spin flex-shrink-0" />
               <span>
-                Setting up <strong>{manifest?.components.find((c) => c.id === installingId)?.name ?? installingId}</strong>… This can
-                take a minute or two the first time. The setup form opens as soon as it's ready.
+                {at.byPullRequest ? 'Opening the form for' : 'Setting up'} <strong>{manifest?.components.find((c) => c.id === installingId)?.name ?? installingId}</strong>…
+                {!at.byPullRequest && ' This can take a minute or two the first time. The setup form opens as soon as it’s ready.'}
               </span>
             </div>
           )}
@@ -463,9 +476,9 @@ export function AddDataDialog({ open, onOpenChange, onSourcePicked, onCloudSourc
                       {items.slice(0, 24).map((comp) => (
                         <button
                           key={comp.id}
-                          disabled={!!installingId}
+                          disabled={!!installingId || !!at.unpicked}
                           onClick={() => { pickedNameRef.current = comp.name; install.mutate(comp.id); }}
-                          className="text-left p-3 border border-gray-200 rounded-lg hover:border-blue-300 hover:shadow-sm bg-white flex items-start gap-3 disabled:opacity-60 disabled:cursor-progress group"
+                          className="text-left p-3 border border-gray-200 rounded-lg hover:border-blue-300 hover:shadow-sm bg-white flex items-start gap-3 disabled:opacity-60 disabled:cursor-not-allowed group"
                         >
                           <div className="w-8 h-8 rounded bg-blue-50 border border-blue-100 flex items-center justify-center flex-shrink-0">
                             <Icon className="w-4 h-4 text-blue-600" />

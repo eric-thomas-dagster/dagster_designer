@@ -204,6 +204,7 @@ def update_draft(
     promoted_pr_url: str | None = None,
     title: str | None = None,
     pieces: list[dict] | None = None,
+    edit: dict | None = None,
 ) -> Draft | None:
     with _lock_for(project_id):
         drafts = _read(project_id)
@@ -215,6 +216,8 @@ def update_draft(
                     d.title = title
                 if pieces is not None:
                     d.pieces = pieces
+                if edit is not None:
+                    d.edit = edit
                 if status is not None:
                     d.status = status
                 if promoted_pr_url is not None:

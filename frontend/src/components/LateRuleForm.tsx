@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { openDrafts, useLivePlace } from '@/lib/livePlace';
 import { runnableSteps } from '@/lib/pipelines';
 import { projectsApi, type LateRule } from '@/services/api';
 import { BackButton } from './BackButton';
+import { LivePlaceField } from './LivePlaceField';
 import { notify } from './Notifications';
 import { pickId, StepPicker } from './StepPicker';
 import { INPUT, Part } from './TemplateForm';
@@ -12,11 +14,12 @@ import { INPUT, Part } from './TemplateForm';
 const timezone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 
 /** Which tables and files should be up to date, and when they count as late. `first`: picked already. `rule`: how it is now. */
-export function LateRuleForm({ first = [], rule, onDone }: { first?: string[]; rule?: LateRule; onDone: () => void }) {
+export function LateRuleForm({ first = [], rule, place, onDone }: { first?: string[]; rule?: LateRule; /** The project on Dagster+ it is in. */ place?: string; onDone: () => void }) {
   const project = useProjectStore((s) => s.currentProject)!;
   const loadProject = useProjectStore((s) => s.loadProject);
   const cache = useQueryClient();
-  const steps = useMemo(() => runnableSteps(project), [project]);
+  const at = useLivePlace({ sandbox: false, first: place });
+  const steps = useMemo(() => runnableSteps(at.seen ?? project), [at.seen, project]);
   const [picked, setPicked] = useState(() => new Set(steps.filter((s) => first.includes(s.key)).map(pickId)));
   const days = !rule?.hours || rule.hours % 24 === 0;
   const [way, setWay] = useState<'age' | 'by'>(rule?.by ? 'by' : 'age');
@@ -28,14 +31,22 @@ export function LateRuleForm({ first = [], rule, onDone }: { first?: string[]; r
   const zone = rule?.timezone && rule.by ? rule.timezone : timezone();
 
   const keys = steps.filter((s) => picked.has(pickId(s))).map((s) => s.key);
-  const replaced = keys.filter((k) => !first.includes(k) && project.asset_field_overrides?.[k]?.late).length;
+  const replaced = keys.filter((k) => !first.includes(k) && (at.live ? (project.graph?.nodes as any[] | undefined)?.some((s) => s.data?.asset_key === k && s.data?.code_location === at.place && s.data?.freshness_policy) : project.asset_field_overrides?.[k]?.late)).length;
   const n = Number(amount);
-  const wrong = !keys.length ? 'Pick at least one table or file.' : way === 'age' && !(n > 0) ? 'Say how old it may get.' : way === 'by' && !by ? 'Pick a time.' : null;
+  const wrong = at.unpicked ? at.unpicked : !keys.length ? 'Pick at least one table or file.' : way === 'age' && !(n > 0) ? 'Say how old it may get.' : way === 'by' && !by ? 'Pick a time.' : null;
 
   const save = async () => {
     setSaving(true);
+    const made: LateRule = way === 'by' ? { by, weekdays, timezone: zone } : { hours: unit === 'days' ? n * 24 : n };
     try {
-      await projectsApi.setLateRule(project.id, keys, way === 'by' ? { by, weekdays, timezone: zone } : { hours: unit === 'days' ? n * 24 : n });
+      if (at.live) {
+        await projectsApi.draftLateRule(project.id, at.place, keys, made, first.filter((k) => rule && !keys.includes(k)));
+        notify.success('Saved as a draft. Open a pull request to put it on Dagster+.');
+        openDrafts();
+        onDone();
+        return;
+      }
+      await projectsApi.setLateRule(project.id, keys, made);
       const left = first.filter((k) => rule && !keys.includes(k)); // unticked: the rule moves off it
       if (left.length) await projectsApi.setLateRule(project.id, left, null);
       await loadProject(project.id);
@@ -54,6 +65,7 @@ export function LateRuleForm({ first = [], rule, onDone }: { first?: string[]; r
             <h2 className="text-lg font-semibold text-gray-900">{rule ? 'Late-data rule' : 'New late-data rule'}</h2>
             <p className="text-sm text-gray-500">Say what should stay up to date, and when it counts as late. It starts nothing by itself.</p>
           </div>
+          {at.live && !rule && <Part title="Where it goes"><LivePlaceField at={at} /></Part>}
           <Part title="Which tables and files">
             <StepPicker assets={steps} picked={picked} onChange={setPicked} label="Search the tables and files" />
             {keys.length > 0 && <p className="text-sm text-gray-700">Picked: <span className="font-medium">{keys.slice(0, 5).join(', ')}</span>{keys.length > 5 && ` and ${keys.length - 5} more`}</p>}
@@ -77,7 +89,7 @@ export function LateRuleForm({ first = [], rule, onDone }: { first?: string[]; r
       <div className="flex items-center justify-end gap-3 border-t border-gray-200 bg-white px-8 py-3">
         {wrong && <span className="text-sm text-gray-600">{wrong}</span>}
         <button type="button" onClick={onDone} disabled={saving} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Cancel</button>
-        <button type="button" onClick={() => void save()} disabled={!!wrong || saving} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-1.5 text-sm text-white hover:opacity-90 disabled:opacity-50">{saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} {saving ? 'Saving and checking…' : 'Save'}</button>
+        <button type="button" onClick={() => void save()} disabled={!!wrong || saving} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-1.5 text-sm text-white hover:opacity-90 disabled:opacity-50">{saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} {saving ? (at.live ? 'Saving…' : 'Saving and checking…') : at.live ? 'Save as a draft' : 'Save'}</button>
       </div>
     </div>
   );
