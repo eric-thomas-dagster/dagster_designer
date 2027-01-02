@@ -29,6 +29,9 @@ it('asks a project on Dagster+ for a file the same way, and saves it without ins
   const file = screen.getAllByRole<HTMLInputElement>('textbox')[0];
   expect(screen.getByText(/or a file in the project/)).toBeTruthy();
   expect(screen.queryByText(/Azure/)).toBeNull();
+  expect(screen.queryByText('Cloud storage connection')).toBeNull(); // only for a file that is in one
+  fireEvent.change(file, { target: { value: 's3://shop/suppliers.csv' } });
+  expect(screen.getByText('Cloud storage connection')).toBeTruthy();
   expect(screen.queryByText('Browse…')).toBeNull();
   fireEvent.change(file, { target: { value: 'https://example.com/suppliers.csv' } });
   fireEvent.click(screen.getByRole('button', { name: /Next/ }));

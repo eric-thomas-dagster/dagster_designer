@@ -200,7 +200,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   // With no saved connection in the project there is nothing to choose, so that field isn't the first thing to ask.
   // A file on the web needs none either.
   const inCloud = /^(s3|gs|gcs|abfss?|az|adl):/i.test(String(attributes.file_path ?? ''));
-  const unused = (n: string) => (fileSource && props.file_path ? !inCloud : !deployed && !resources.length) && isResourceField(n, props[n]) && !attributes[n] && !isRequired(schema, attributes, n);
+  const unused = (n: string) => (componentId === 'file_ingestion' ? !inCloud : !deployed && !resources.length) && isResourceField(n, props[n]) && !attributes[n] && !isRequired(schema, attributes, n);
   const connectRequired = split.primary.filter((n) => !unused(n));
   // Not every service insists on one, so this is said and doesn't stop anybody.
   const noKey = connectRequired.filter((n) => isEnvVarNameField(n, props[n]) && !attributes[n]);
