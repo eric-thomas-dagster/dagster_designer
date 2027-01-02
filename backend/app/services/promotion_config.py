@@ -109,6 +109,9 @@ def get_github_token() -> str:
     with its refresh token (no client secret needed for device-flow tokens)."""
     cfg = load()
     if cfg.github_token:
+        if cfg.github_token_source == "gh_cli":
+            from . import github_auth_service
+            return github_auth_service.gh_cli_token(cfg.github_login) or cfg.github_token
         if cfg.github_refresh_token and cfg.github_token_expires_at and time.time() > cfg.github_token_expires_at - 300:
             try:
                 from . import github_auth_service
@@ -124,6 +127,8 @@ def get_github_token() -> str:
 # Client ID of Designer's own GitHub App, used by "Sign in with GitHub". Public (it's in every sign-in URL);
 # DAGSTER_DESIGNER_GITHUB_CLIENT_ID or the saved "Sign-in app" setting override it.
 BUILTIN_GITHUB_CLIENT_ID = "Iv23liiwzdNlBf1NiN1m"
+# Where somebody picks the repositories that app may open. Signing in alone opens none.
+ALLOW_URL = "https://github.com/apps/dagster-designer/installations/new"
 
 
 def github_client_id() -> str:

@@ -73,6 +73,19 @@ def status() -> dict:
     }
 
 
+def allowed() -> dict:
+    """Whether Designer's GitHub app may open any repository yet. Signing in only says who somebody is. `missing` is False when that can't be told."""
+    cfg, token = promotion_config.load(), promotion_config.get_github_token()
+    out = {"missing": False, "url": promotion_config.ALLOW_URL}
+    if cfg.github_token_source != "github_app" or not token or promotion_config.github_client_id() != promotion_config.BUILTIN_GITHUB_CLIENT_ID:
+        return out
+    try:
+        r = httpx.get("https://api.github.com/user/installations", headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}, timeout=15)
+        return {**out, "missing": r.status_code == 200 and r.json().get("total_count") == 0}
+    except (httpx.HTTPError, ValueError):
+        return out
+
+
 def start_device_flow() -> dict:
     client_id = promotion_config.github_client_id()
     if not client_id:
@@ -154,6 +167,29 @@ def refresh_saved_token() -> str:
         return ""
     _save_token(token, cfg.github_token_source or "github_app", cfg.github_login,
                 d.get("refresh_token", cfg.github_refresh_token), int(d.get("expires_in", 0) or 0))
+    return token
+
+
+_KEEP_SECONDS = 300
+_from_gh: dict[str, tuple[float, str]] = {}
+
+
+def gh_cli_token(login: str) -> str:
+    """What the GitHub CLI signs in with now, for the account that was chosen here. It can change within hours, and the CLI renews it.
+    "" when the CLI doesn't tell."""
+    at, token = _from_gh.get(login, (0.0, ""))
+    if token and time.monotonic() - at < _KEEP_SECONDS:
+        return token
+    gh = shutil.which("gh")
+    if not gh or not login:
+        return ""
+    try:
+        r = subprocess.run([gh, "auth", "token", "--hostname", "github.com", "--user", login], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    token = (r.stdout or "").strip() if r.returncode == 0 else ""
+    if token:
+        _from_gh[login] = (time.monotonic(), token)
     return token
 
 

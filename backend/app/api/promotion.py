@@ -494,6 +494,13 @@ async def github_status():
     return github_auth_service.status()
 
 
+@router.get("/github/allowed")
+def github_allowed():
+    """Whether the GitHub app still has to be allowed on a repository, and where."""
+    from ..services import github_auth_service
+    return github_auth_service.allowed()
+
+
 @router.post("/github/device/start")
 async def github_device_start():
     import asyncio

@@ -4082,6 +4082,8 @@ export const promotionApi = {
   githubStatus: async (): Promise<GitHubSignInStatus> => (await api.get('/promotion/github/status')).data,
   githubDeviceStart: async (): Promise<{ flow_id: string; user_code: string; verification_uri: string; interval: number; expires_in: number }> =>
     (await api.post('/promotion/github/device/start')).data,
+  /** `missing`: signed in, but Designer's GitHub app may not open any repository yet. */
+  githubAllowed: async (): Promise<{ missing: boolean; url: string }> => (await api.get('/promotion/github/allowed')).data,
   githubDevicePoll: async (flowId: string): Promise<{ status: 'pending' | 'done' | 'expired' | 'denied' | 'error'; interval?: number; login?: string; source?: string; message?: string }> =>
     (await api.post('/promotion/github/device/poll', { flow_id: flowId })).data,
   githubUseCli: async (): Promise<{ status: 'done'; login: string; source: string }> => (await api.post('/promotion/github/gh-cli')).data,

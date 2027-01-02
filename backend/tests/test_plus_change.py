@@ -47,6 +47,8 @@ class Hub:
         if path == "/pulls/7":
             return {"state": "open", "html_url": "https://github.com/acme/shop/pull/7", "head": {"ref": "designer/x", "sha": "c" * 40, "repo": {"full_name": "acme/shop"}}}
         if path == "/actions/runs":
+            if self.runs is None:
+                raise plus_change.ChangeError("may not")
             return {"workflow_runs": self.runs}
 
 
@@ -150,6 +152,8 @@ def test_dagster_plus_has_the_last_word_on_a_pull_request(hub, monkeypatch):
     now = lambda: asyncio.run(plus_change.progress(PROJECT, "shop", "acme/shop", 7))  # noqa: E731
     hub.runs = []
     assert now()["state"] == "waiting"
+    hub.runs = None  # a sign-in that may not see builds
+    assert now()["state"] == "building" and now()["details"].endswith("/pull/7/checks")
     hub.runs = [{"status": "in_progress", "conclusion": None, "html_url": "run"}]
     assert now()["state"] == "building"
     hub.runs = [{"status": "completed", "conclusion": "failure", "html_url": "run"}]

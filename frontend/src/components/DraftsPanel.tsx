@@ -36,7 +36,7 @@ function BranchCopy({ projectId, draftId, pullRequest, agent }: { projectId: str
     queryFn: () => draftsApi.progress(projectId, draftId),
     refetchInterval: (q) => (['waiting', 'building'].includes(q.state.data?.state ?? '') ? 15_000 : false),
   });
-  if (error) return <p className="mt-2 text-xs text-gray-500">Could not ask Dagster+ how this is going: {(error as Error).message}</p>;
+  if (error) return <p className="mt-2 text-xs text-gray-500">Could not see how this is going: {(error as any)?.response?.data?.detail ?? (error as Error).message}</p>;
   if (!data || data.state === 'merged' || data.state === 'closed') return null;
   const link = 'underline text-primary';
   if (data.state === 'ready') return <><p className="mt-2 text-xs text-emerald-800">It runs. <a className={link} href={data.open} target="_blank" rel="noreferrer">Try it on Dagster+</a>, then merge the pull request to make it live.</p>{agent && <CopyCompare projectId={projectId} draftId={draftId} />}</>;
