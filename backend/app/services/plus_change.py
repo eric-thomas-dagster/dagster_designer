@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 LIBRARY = "dagster-community-components"
 # The version of the library that has a part, for those that came after changes to repositories did.
-_SINCE = {"answer_ratings": "0.10.337"}
+_SINCE = {"answer_ratings": "0.10.337", "agent_memory_tools": "0.10.332"}
 _LIBRARY_MODULE = "dagster_community_components"
 _BRANCHES = """
 query DesignerBranchDeployments {
@@ -68,7 +68,7 @@ def closed(repo: str) -> str:
     who = promotion_config.load()
     out = f"{repo}, which {who.github_login or 'your GitHub sign-in'} can't open. Sign in to GitHub with an account that can (Settings, GitHub)."
     if who.github_token_source == "github_app":
-        out += f" If {who.github_login or 'this'} is the right account, Designer's GitHub app also has to be allowed for that repository, on GitHub under Settings, Applications."
+        out += f" If {who.github_login or 'this'} is the right account, Designer's GitHub app also has to be allowed for that repository: {promotion_config.ALLOW_URL}"
     return out
 
 
@@ -289,7 +289,10 @@ async def progress(project: Any, location: str, repo: str, number: int) -> dict[
         if pull["state"] != "open":
             return {**out, "state": "merged" if pull.get("merged_at") else "closed"}
         commit = pull["head"]["sha"]
-        runs = (await gh.call("GET", "/actions/runs", params={"head_sha": commit, "event": "pull_request"}) or {}).get("workflow_runs") or []
+        try:
+            runs = (await gh.call("GET", "/actions/runs", params={"head_sha": commit, "event": "pull_request"}) or {}).get("workflow_runs") or []
+        except ChangeError:
+            runs = None  # a sign-in may change code and not see builds; Dagster+ still tells when its copy is ready
     nodes = ((await _ask(project, _BRANCHES)).get("branchDeployments") or {}).get("nodes") or []
     name = next((n["deploymentName"] for n in nodes if (n.get("branchDeploymentGitMetadata") or {}).get("pullRequestUrl") == pull["html_url"]), None)
     now = (await locations(project, name)).get(location) if name else None
@@ -301,6 +304,8 @@ async def progress(project: Any, location: str, repo: str, number: int) -> dict[
         if now["problem"]:
             return {**out, "state": "failed", "deployment": name, "reason": now["problem"], "details": where}
         await _wake(project, name, location, commit)
+    if runs is None:
+        return {**out, "state": "building", "details": f"{pull['html_url']}/checks"}
     if not runs:
         return {**out, "state": "waiting"}
     bad = next((r for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "skipped", "neutral")), None)

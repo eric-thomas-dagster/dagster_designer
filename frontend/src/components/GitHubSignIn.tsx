@@ -33,6 +33,8 @@ export function GitHubSignIn({ onChange, onStatus, renderPasteField, compact }: 
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
+  /** Where to let Designer open repositories, when it may not open any yet. */
+  const [allowAt, setAllowAt] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   const alive = useRef(true);
 
@@ -43,6 +45,16 @@ export function GitHubSignIn({ onChange, onStatus, renderPasteField, compact }: 
     load().catch(() => setStatus(null));
     return () => { alive.current = false; if (timer.current) window.clearTimeout(timer.current); };
   }, []);
+
+  const signedInWithApp = !!status?.signed_in && status.source === 'github_app';
+  useEffect(() => {
+    if (!signedInWithApp) { setAllowAt(null); return; }
+    const look = () => { promotionApi.githubAllowed().then((a) => { if (alive.current) setAllowAt(a.missing ? a.url : null); }).catch(() => {}); };
+    look();
+    // Back from GitHub, where they just allowed it.
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [signedInWithApp]);
 
   const finish = async () => {
     setFlow(null); setBusy(null);
@@ -105,6 +117,7 @@ export function GitHubSignIn({ onChange, onStatus, renderPasteField, compact }: 
 
   if (status.signed_in && !flow) {
     return (
+      <div className="space-y-2">
       <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
         <Check className="w-4 h-4 flex-shrink-0" />
         <span className="flex-1">
@@ -112,6 +125,12 @@ export function GitHubSignIn({ onChange, onStatus, renderPasteField, compact }: 
           {SOURCE_LABEL[status.source] ?? 'connected'}
         </span>
         <button type="button" onClick={signOut} className="text-xs underline text-emerald-800 hover:text-emerald-950">Sign out</button>
+      </div>
+      {allowAt && (
+        <div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          One more step: Designer can’t open any of your repositories yet. <a href={allowAt} target="_blank" rel="noreferrer" className="font-medium underline">Choose which ones on GitHub</a>, then come back here.
+        </div>
+      )}
       </div>
     );
   }

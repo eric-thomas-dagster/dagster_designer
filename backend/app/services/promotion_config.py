@@ -124,6 +124,8 @@ def get_github_token() -> str:
 # Client ID of Designer's own GitHub App, used by "Sign in with GitHub". Public (it's in every sign-in URL);
 # DAGSTER_DESIGNER_GITHUB_CLIENT_ID or the saved "Sign-in app" setting override it.
 BUILTIN_GITHUB_CLIENT_ID = "Iv23liiwzdNlBf1NiN1m"
+# Where somebody picks the repositories that app may open. Signing in alone opens none.
+ALLOW_URL = "https://github.com/apps/dagster-designer/installations/new"
 
 
 def github_client_id() -> str:

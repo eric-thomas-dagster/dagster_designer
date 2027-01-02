@@ -73,6 +73,19 @@ def status() -> dict:
     }
 
 
+def allowed() -> dict:
+    """Whether Designer's GitHub app may open any repository yet. Signing in only says who somebody is. `missing` is False when that can't be told."""
+    cfg, token = promotion_config.load(), promotion_config.get_github_token()
+    out = {"missing": False, "url": promotion_config.ALLOW_URL}
+    if cfg.github_token_source != "github_app" or not token or promotion_config.github_client_id() != promotion_config.BUILTIN_GITHUB_CLIENT_ID:
+        return out
+    try:
+        r = httpx.get("https://api.github.com/user/installations", headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}, timeout=15)
+        return {**out, "missing": r.status_code == 200 and r.json().get("total_count") == 0}
+    except (httpx.HTTPError, ValueError):
+        return out
+
+
 def start_device_flow() -> dict:
     client_id = promotion_config.github_client_id()
     if not client_id:
