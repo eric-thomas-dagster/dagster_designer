@@ -67,3 +67,9 @@ def test_a_name_pasted_with_spaces_around_it_is_saved(variables):
     path, put = variables
     assert put(" TOKEN ", "with.dots-too").status_code == 200
     assert dict(dotenv_values(path)) == {"TOKEN": "x y", "with.dots-too": "x y"}
+
+
+def test_a_connection_is_called_what_people_call_the_service():
+    from types import SimpleNamespace as N
+    called = lambda t, **a: connections.title_of(N(component_type=f"dagster_community_components.{t}", attributes=a))
+    assert [called("SQLUrlResourceComponent"), called("MSTeamsResourceComponent"), called("SlackResourceComponent"), called("ServiceLoginResourceComponent", service="Jira")] == ["Database by address", "Microsoft Teams", "Slack", "Jira"]

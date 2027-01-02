@@ -1,3 +1,4 @@
+import { stepTitle } from '@/lib/stepTitle';
 import { checkKind, checkName } from '@/lib/checkName';
 import { useEffect, useState } from 'react';
 import {
@@ -142,9 +143,10 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                 <button
                   key={t}
                   onClick={() => onOpenAsset?.(t)}
-                  className="inline-flex items-center gap-1 text-xs font-mono text-blue-700 hover:text-blue-900 hover:underline"
+                  title={t}
+                  className="inline-flex items-center gap-1 text-xs text-blue-700 hover:text-blue-900 hover:underline"
                 >
-                  <Layers className="w-3 h-3" /> {t}
+                  <Layers className="w-3 h-3" /> {stepTitle(t)}
                 </button>
               ))}
               {monitor.source_project && (
@@ -439,7 +441,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
               <Fact label="Kind" value={Kind.label} />
               {monitor.check_kind && <Fact label="Check" value={checkKind(monitor.check_kind)} />}
               <Fact label="When it doesn't pass" value={seriousness(monitor.severity)} />
-              <Fact label="Watches" value={monitor.target_asset_keys.join(', ') || '—'} mono />
+              <Fact label="Watches" value={monitor.target_asset_keys.map((t) => stepTitle(t)).join(', ') || '—'} />
               {monitor.schedule && <Fact label="Runs" value={cronToWords(monitor.schedule) ?? monitor.schedule} />}
               {monitor.source_location && (
                 <button
@@ -1083,7 +1085,7 @@ function MetricThresholdAlertModal({ projectId, monitor, metricLabel, onClose }:
               Alert me about {metricName(metricLabel).toLowerCase()}
             </h2>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              Tells you when this number goes past the one you choose, for <span className="font-mono">{assetKey}</span>.
+              Tells you when this number goes past the one you choose, for <span className="font-medium">{stepTitle(assetKey)}</span>.
             </p>
           </div>
           <button onClick={onClose} aria-label="Close" className="p-1 hover:bg-gray-100 rounded"><X className="w-4 h-4 text-gray-500" /></button>

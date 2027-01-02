@@ -1824,15 +1824,12 @@ function DefinitionSection({ node, isCloud }: { node: GraphNode; isCloud: boolea
           <span className="inline-block w-4 h-4 rounded-full bg-blue-100 border-2 border-blue-300" />
           <h3 className="text-xs font-semibold text-gray-900">Details</h3>
         </div>
-        {!editing && (
+        {!editing && !isCloud && (
           <button
             onClick={openEdit}
             disabled={!editable}
             className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50 rounded disabled:opacity-40 disabled:cursor-not-allowed"
-            title={
-              isCloud ? 'This view only reads from Dagster+'
-                : 'Edit the description, group, owners and tags'
-            }
+            title="Edit the description, group, owners and tags"
           >
             <Pencil className="w-3 h-3" />
             Edit

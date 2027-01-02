@@ -377,7 +377,13 @@ def service_of(component: Any) -> str | None:
 
 def title_of(component: Any) -> str:
     """Whose connection it is, for people to read."""
-    return service_of(component) or _family(component)
+    family = _family(component)
+    return service_of(component) or _PLAIN_NAMES.get(family, family)
+
+
+# Kinds whose class name is not what people call the service.
+_PLAIN_NAMES = {"Adls": "Azure Data Lake", "FabricWorkspace": "Microsoft Fabric", "HTTP": "Web service", "MSTeams": "Microsoft Teams", "Mssql": "SQL Server",
+                "ResourceGate": "Shared limits and locks", "SapRFC": "SAP", "SMTP": "Email (SMTP)", "SQLUrl": "Database by address"}
 
 
 def _family(component: Any) -> str:
