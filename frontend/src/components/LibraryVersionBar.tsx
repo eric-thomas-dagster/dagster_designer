@@ -77,7 +77,7 @@ export function LibraryVersionBar({ components, onSelectComponent, compact, clas
         ? `\n\nThe project's version constraint (${status.pin}) is replaced by >=${status.latest}.`
         : '';
     const ok = await confirmDialog(
-      `Upgrade ${status.package} from v${status.installed} to v${status.latest}?${pinNote}`,
+      `Upgrade ${status.package} from v${status.installed} to v${status.latest}?${pinNote}\n\nIf this project doesn't load with the new version, the one you have now is put back.`,
       { title: 'Upgrade component library' },
     );
     if (!ok) return;
