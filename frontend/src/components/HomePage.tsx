@@ -137,7 +137,7 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
           <KpiCard label="Runs (7 days)" value={dash(runs.data, week.length >= 100 ? '100+' : week.length)} hint={runs.data ? (!week.length ? undefined : `${failed || 'none'}${week.length >= 100 ? ' of the last 100' : ''} failed`) : undefined} icon={Play} tone={failed ? 'warning' : 'neutral'} />
           <KpiCard label="Late" value={dash(parts.data, late)} hint={parts.data ? (rules.length ? `of ${rules.length.toLocaleString()} with a rule` : 'no rules yet') : undefined} icon={Clock} tone={late ? 'warning' : 'neutral'} />
           <KpiCard label="Checks to look at" value={dash(checks.data, bad)} hint={checks.data ? (checks.data.monitors.length ? `of ${checks.data.monitors.length.toLocaleString()}` : 'no checks yet') : undefined} icon={ShieldCheck} tone={bad ? 'warning' : 'neutral'} />
-          <KpiCard label="Spent on agents (30 days)" value={spent === null ? '—' : money(spent)} hint={agents.length ? `${agents.length} agent${agents.length === 1 ? '' : 's'}` : deployed.isLoading ? undefined : 'no agents yet'} icon={Coins} tone="neutral" />
+          <KpiCard label="Agents (30 days)" value={spent === null ? '—' : money(spent)} hint={agents.length ? `spent by ${agents.length} agent${agents.length === 1 ? '' : 's'}` : deployed.isLoading ? undefined : 'no agents yet'} icon={Coins} tone="neutral" />
         </div>
 
         {fresh && (

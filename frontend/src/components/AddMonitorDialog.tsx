@@ -272,14 +272,29 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
+  /** What is missing, and the step it is asked on. */
+  const missing = (): [string, typeof step] | null => {
+    if (implementation === 'enhanced_check' && !targetAsset.trim()) return ['Pick the table or file to check.', 'target'];
+    if (implementation === 'dbt_test' && (!dbtProjectPath || !dbtModelUid)) return ['Pick a dbt model.', 'target'];
+    if (kindDef.requires_column && !column.trim()) return ['Pick a column.', 'config'];
+    if (checkKind === 'row_count' && rows === 'between' && !minRowCount && !maxRowCount) return ['Say the fewest or the most rows.', 'config'];
+    if (checkKind === 'accepted_range' && !minValue && !maxValue) return ['Say the lowest or the highest number.', 'config'];
+    if (checkKind === 'accepted_values' && !acceptedValues.length) return ['Add at least one value.', 'config'];
+    if (checkKind !== 'any' && asks) {
+      const given = asks.map((a) => ({ ...a, value: (asked[a.key] ?? a.start ?? '').trim() }));
+      const empty = given.find((a) => a.need && !a.value);
+      if (empty) return [`Fill in "${empty.label}".`, 'config'];
+      if (given.length && !given.some((a) => a.value)) return ['Fill in at least one of the limits.', 'config'];
+      const wrong = given.find((a) => a.value && !a.text && !a.asset && Number.isNaN(Number(a.value)));
+      if (wrong) return [`"${wrong.label}" needs a number.`, 'config'];
+    }
+    return null;
+  };
+  const stop = (say: string, at: typeof step) => { notify.error(say); setStep(at); };
+
   const submit = async () => {
-    const stop = (say: string, at: typeof step) => { notify.error(say); setStep(at); };
-    if (implementation === 'enhanced_check' && !targetAsset.trim()) return stop('Pick the table or file to check.', 'target');
-    if (implementation === 'dbt_test' && (!dbtProjectPath || !dbtModelUid)) return stop('Pick a dbt model.', 'target');
-    if (kindDef.requires_column && !column.trim()) return stop('Pick a column.', 'config');
-    if (checkKind === 'row_count' && rows === 'between' && !minRowCount && !maxRowCount) return stop('Say the fewest or the most rows.', 'config');
-    if (checkKind === 'accepted_range' && !minValue && !maxValue) return stop('Say the lowest or the highest number.', 'config');
-    if (checkKind === 'accepted_values' && !acceptedValues.length) return stop('Add at least one value.', 'config');
+    const lacks = missing();
+    if (lacks) return stop(...lacks);
     if (!name.trim()) return stop('Give it a name.', 'review');
     let paramsJson: Record<string, any> | null = null;
     let checkKindOverride: string | null = null;
@@ -289,11 +304,6 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
       checkKindOverride = advancedKindName.trim();
     } else if (asks) {
       const given = asks.map((a) => ({ ...a, value: (asked[a.key] ?? a.start ?? '').trim() }));
-      const missing = given.find((a) => a.need && !a.value);
-      if (missing) return stop(`Fill in "${missing.label}".`, 'config');
-      if (given.length && !given.some((a) => a.value)) return stop('Fill in at least one of the limits.', 'config');
-      const wrong = given.find((a) => a.value && !a.text && !a.asset && Number.isNaN(Number(a.value)));
-      if (wrong) return stop(`"${wrong.label}" needs a number.`, 'config');
       paramsJson = {
         ...kindDef.default_params, column: kindDef.requires_column ? column.trim() : undefined,
         ...(checkKind === 'duplicate_count' ? { columns: [column.trim()] } : {}),
@@ -862,6 +872,9 @@ export function AddMonitorDialog({ open, onOpenChange, projectId, onSaved, initi
                   onClick={() => {
                     const seq = ['kind', 'target', 'config', 'review'] as const;
                     const i = seq.indexOf(step);
+                    // Said here, and not at the very end.
+                    const lacks = missing();
+                    if (lacks && seq.indexOf(lacks[1]) <= i) return notify.error(lacks[0]);
                     if (i < seq.length - 1) setStep(seq[i + 1]);
                   }}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded"

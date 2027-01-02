@@ -31,6 +31,11 @@ const tableOf = (check: string) => check.slice(0, check.lastIndexOf(':'));
 const asKeys = (picked: Set<string>) => [...picked].map((p) => p.slice(p.indexOf('::') + 2));
 const asPicked = (keys: string[]) => new Set(keys.map((k) => pickId({ key: k, group: '', location: '' })));
 
+export function suggestedName(picked: Array<{ key: string; group: string }>): string {
+  const of = picked.length === 1 ? picked[0].key.split('/').pop()! : new Set(picked.map((s) => s.group)).size === 1 ? picked[0].group : '';
+  return of && of !== 'default' ? `${toId(of)}_refresh` : 'my_pipeline';
+}
+
 /** Which steps run together, and what starts them, with a picture that follows along. With `job`, it changes one that is there. */
 export function PipelineForm({ job, startWith, steps: first = [], onDone, onDrafted, onAllOptions }: {
   job?: string; startWith?: Simple; steps?: string[]; onDone: () => void;
@@ -56,7 +61,7 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onDraf
   const itself = was?.attributes?.schedule_name ? was : undefined;
   const had = useMemo(() => (job ? [...(itself ? [itself] : []), ...startersOf(project, job)] : []), [project, job, itself]);
   const taken = useMemo(() => new Set([...takenNames(project), ...Object.values((whole as any).discovered_primitives ?? {}).flatMap((all) => (Array.isArray(all) ? all : []).map((p: any) => String(p.name))), ...project.components.flatMap((c) => [c.attributes?.job_name, c.attributes?.schedule_name, c.attributes?.sensor_name].filter(Boolean).map(String))]), [project, (whole as any).discovered_primitives]);
-  const [name, setName] = useState(() => job ?? freeName('my_pipeline', taken));
+  const [typed, setName] = useState<string | null>(null);
   const [about, setAbout] = useState(String(was?.attributes?.description ?? ''));
   const [keys, setKeys] = useState<string[]>(() => (was ? (was.attributes?.asset_keys ?? []).map(String) : first));
   const [checks, setChecks] = useState<string[]>(() => (was?.attributes?.asset_check_keys ?? []).map(String));
@@ -70,6 +75,8 @@ export function PipelineForm({ job, startWith, steps: first = [], onDone, onDraf
   const [problem, setProblem] = useState<string | null>(null);
 
   const steps = useMemo(() => runnableSteps(project), [project]);
+  // Until somebody names it, it is called after what it runs.
+  const name = typed ?? job ?? freeName(suggestedName(steps.filter((s) => keys.includes(s.key))), taken);
   const { data: manifest, isError: noList } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
   const others = useMemo(() => otherStarts(manifest?.components ?? []), [manifest]);
   const [choosing, setChoosing] = useState(false);

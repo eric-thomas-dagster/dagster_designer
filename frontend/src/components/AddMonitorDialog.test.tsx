@@ -49,7 +49,10 @@ it('nothing filled in is said before it is sent', async () => {
   next();
   fireEvent.click(await screen.findByRole('option', { name: 'orders' }));
   next(); next();
-  fireEvent.click(screen.getByRole('button', { name: 'Create monitor' }));
+  expect(screen.queryByRole('button', { name: 'Create monitor' })).toBeNull();
+  expect(screen.getByLabelText('Fewest rows')).toBeTruthy(); // stays where it is missing
+  fireEvent.change(screen.getByLabelText('Fewest rows'), { target: { value: '1' } });
+  next();
+  expect(screen.getByRole('button', { name: 'Create monitor' })).toBeTruthy();
   expect(add).not.toHaveBeenCalled();
-  expect(screen.getByLabelText('Fewest rows')).toBeTruthy(); // back where it is missing
 });

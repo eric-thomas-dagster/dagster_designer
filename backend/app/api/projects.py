@@ -2633,6 +2633,10 @@ def _with_newer_changes(began, nodes: list, edges: list):
     read = {n.id for n in nodes}
     nodes += [n for n in now.graph.nodes
               if n.node_kind == "asset" and n.id not in read and {n.id, (n.data or {}).get("component_id")} & new]
+    root = project_service._get_project_dir(now)
+    for n in nodes:  # A check has no step of its own: its file says whether it is still there.
+        if checks := (n.data or {}).get("checks"):
+            n.data["checks"] = [c for c in checks if "/defs/monitors/" not in str(c.get("source") or "") or (root / str(c["source"]).rsplit(":", 1)[0]).exists()]
     was_at = {n.id: n.position for n in began.graph.nodes}
     at = {n.id: n.position for n in now.graph.nodes}
     for node in nodes:

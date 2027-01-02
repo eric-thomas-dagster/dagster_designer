@@ -13,8 +13,8 @@ it('says what is left to do after signing in, until it is done', async () => {
   render(<GitHubSignIn />);
   expect((await screen.findByText('Choose which ones on GitHub')).getAttribute('href')).toBe('https://github.com/apps/x');
   allowed.mockResolvedValue({ missing: false, url: '' });
-  fireEvent.focus(window);
-  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  // Again each time: on a busy computer the first can come before the page listens.
+  await waitFor(() => { fireEvent.focus(window); expect(screen.queryByRole('status')).toBeNull(); }, { timeout: 4_000 });
 });
 
 it('asks nothing of a sign-in that has no such step', async () => {

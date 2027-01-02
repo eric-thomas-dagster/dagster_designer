@@ -48,7 +48,8 @@ export function StepPicker({ assets, picked, onChange, height = 'h-56', label = 
               {list.map((a) => (
                 <label key={pickId(a)} className="flex cursor-pointer items-center gap-2 px-3 py-1 pl-8 text-sm text-gray-800 hover:bg-gray-50">
                   <input type="checkbox" checked={picked.has(pickId(a))} onChange={(e) => set([a], e.target.checked)} />
-                  <span className="truncate">{a.key}</span>
+                  {/* The group is right above it. */}
+                  <span className="truncate" title={a.key}>{a.key.startsWith(`${group}/`) ? a.key.slice(group.length + 1) : a.key}</span>
                 </label>
               ))}
             </div>
