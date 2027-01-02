@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, GitCommit, Loader2, GitBranch, ArrowUp, ArrowDown } from 'lucide-react';
 import { projectsApi } from '@/services/api';
+import { MakeRepository, repositoryToMake } from './MakeRepository';
 import { notify } from './Notifications';
 import { Notice } from './Notice';
 
@@ -76,9 +77,11 @@ export function GitCommitDialog({ open, onOpenChange, projectId, subpath, defaul
   useEffect(() => { setMessage(defaultMessage || ''); }, [defaultMessage, open]);
   useEffect(() => { setRepoName(slugify(defaultRepoName || '')); }, [defaultRepoName, open]);
 
+  const [toMake, setToMake] = useState<string | null>(null);
   const handleCreateRemote = async () => {
     if (!repoName.trim()) return;
     setCreatingRemote(true);
+    setToMake(null);
     try {
       const r = await projectsApi.projectGitCreateRemote(projectId, {
         subpath: subpath || null,
@@ -89,8 +92,9 @@ export function GitCommitDialog({ open, onOpenChange, projectId, subpath, defaul
       notify.success(r.created ? `Created ${r.html_url} and set it as origin.` : `Connected existing ${r.html_url} as origin.`);
       await refreshStatus();
     } catch (e: any) {
-      const msg = e?.response?.data?.detail || e?.message || String(e);
-      notify.error(`Couldn't create GitHub repo: ${msg}`);
+      const page = repositoryToMake(e);
+      if (page) setToMake(page);
+      else notify.error(`Couldn't create GitHub repo: ${e?.response?.data?.detail || e?.message || String(e)}`);
       setLoading(false);
     } finally {
       setCreatingRemote(false);
@@ -202,6 +206,7 @@ export function GitCommitDialog({ open, onOpenChange, projectId, subpath, defaul
                     className="w-full px-2 py-1.5 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
+                {toMake && <MakeRepository url={toMake} then="Initialize & create GitHub repo" />}
                 <button
                   onClick={handleCreateRemote}
                   disabled={creatingRemote || !repoName.trim()}

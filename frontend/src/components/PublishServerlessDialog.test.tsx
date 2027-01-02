@@ -2,10 +2,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useEffect } from 'react';
 import { agentToolsApi, envVarsApi, projectsApi } from '@/services/api';
 
 vi.mock('./DagsterPlusSignIn', () => ({ DagsterPlusSignIn: () => null, useDagsterPlusSession: () => ({ session: { signed_in: true, organization: 'acme', region: 'us' } }) }));
-vi.mock('./GitHubSignIn', () => ({ GitHubSignIn: () => null }));
+vi.mock('./GitHubSignIn', () => ({ GitHubSignIn: ({ onStatus }: any) => { useEffect(() => onStatus?.({ signed_in: true }), []); return null; } }));
 vi.mock('./PlusReady', () => ({ PlusReady: () => null, usePlusReady: () => ({ stops: false }) }));
 import { PublishServerlessDialog } from './PublishServerlessDialog';
 
@@ -38,4 +39,19 @@ it('starts with where it was published last, or the only one there is', async ()
   const place = await open(['main'], null);
   await waitFor(() => expect(place.value).toBe('main'));
   await waitFor(() => expect(publish().disabled).toBe(false));
+});
+
+it('has the person make the repository when the sign-in may not, and then goes on', async () => {
+  const through = vi.spyOn(projectsApi, 'publishThroughGitHub').mockRejectedValueOnce({ response: { status: 428, data: { detail: "Make one: https://github.com/new?owner=ann&name=demo&visibility=private" } } })
+    .mockResolvedValueOnce({ repository: 'https://github.com/ann/demo', commit: 'c', code_location: 'demo', deployment: 'main', keys: { sent: [], kept: [], still_needed: [] } } as any);
+  vi.spyOn(projectsApi, 'publishProgress').mockResolvedValue({ state: 'running', url: 'https://github.com/x' } as any);
+  await open(['main'], null);
+  fireEvent.click(screen.getByRole('radio', { name: /Through GitHub/ }));
+  await waitFor(() => expect(publish().disabled).toBe(false));
+  fireEvent.click(publish());
+  expect((await screen.findByRole<HTMLAnchorElement>('link', { name: /Make “demo” on GitHub/ })).href).toContain('name=demo&visibility=private');
+  await waitFor(() => expect(publish().disabled).toBe(false));
+  fireEvent.click(publish());
+  await screen.findByText('Saved to GitHub');
+  expect(through).toHaveBeenCalledTimes(2);
 });
