@@ -59,7 +59,7 @@ export function arrangeFields(properties: Props, required: string[], saved: Prop
     again = false;
     for (const n of own) if (!first.has(n) && visibleWhenRules(properties[n]).some((r) => first.has(r.field))) { first.add(n); again = true; }
   }
-  const rank = (n: string) => (NAMES.includes(n) && required.includes(n) ? 0 : INPUTS.test(n) ? 1 : special(n) ? 2 : required.includes(n) ? 3 : 4);
+  const rank = (n: string) => (NAMES.includes(n) && required.includes(n) ? 0 : INPUTS.test(n) || n === 'file_path' ? 1 : special(n) ? 2 : required.includes(n) ? 3 : 4);
   parts.main = own.filter((n) => first.has(n) && !visibleWhenRules(properties[n]).length).sort((a, b) => rank(a) - rank(b));
   // Dependents go right after the field they depend on.
   for (const n of own.filter((o) => first.has(o) && !parts.main.includes(o))) {
@@ -96,7 +96,7 @@ const WORDS: Record<string, { label: string; help?: string }> = {
   escalate_slack_user: { label: 'Who to remind', help: 'The person to mention in Slack when nobody answers in time.' },
   escalate_teams_user: { label: 'Who to remind', help: 'The user ID of the person to mention when nobody answers in time.' },
   approval_dir: { label: 'Folder for the answers' },
-  bucket_resource_key: { label: 'Cloud storage connection', help: 'Only when its folder is in cloud storage. Empty: this computer’s own sign-in.' },
+  bucket_resource_key: { label: 'Cloud storage connection', help: 'Only when it’s in cloud storage. Empty: the sign-in of the computer it runs on.' },
   run_request_asset_selection: { label: 'What runs after a yes', help: 'The steps to start. After a no, nothing starts.' },
   description: { label: 'Description', help: 'A note for people looking at this step.' },
   owners: { label: 'Who looks after it', help: 'Email addresses, or team names written like team:analytics.' },
@@ -222,6 +222,8 @@ const WHERE: Array<[string, RegExp, { label: string; help?: string }]> = [
   ['asset_keys', /materialize|included in the job/i, { label: 'Steps to run', help: 'Steps that are not listed here do not run with the rest.' }],
   ['schedule_name', /./, { label: 'Name', help: 'What to call this schedule.' }],
   ['job_name', /builds internally/i, { label: 'Name of the job', help: 'Made from the name of the schedule when left empty.' }],
+  ['file_path', /file to ingest/i, { label: 'File', help: 'Its path, a web address (https://…), or its place in cloud storage (s3://…, gs://…, abfss://…).' }],
+  ['format', /inspects the URI/i, { label: 'Kind of file', help: 'auto goes by the end of the file’s name.' }],
   ['file_path', /^Path to CSV/i, { label: 'File', help: 'A CSV file on this computer or in the project, for example data/orders.csv.' }],
   ['group_by', /per-group anomaly/i, { label: 'Look at each group by itself', help: 'The column that says which group a row is in, for example customer.' }],
   ['source', /encrypted-file source/i, { label: 'Read from a file or link', help: 'When the rows come from a file or a web address, and not from an earlier step.' }],

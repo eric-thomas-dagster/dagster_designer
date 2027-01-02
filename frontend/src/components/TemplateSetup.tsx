@@ -52,7 +52,9 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
   const shortsNow: ShortsForm = { ...shorts, listener: listens, speechKey: listenKey };
   const id = toId(name);
   const items = id ? (isShorts ? buildShorts(shortsNow, id, components) : buildNarrated({ ...story, speechKey }, id)) : [];
+  const elsewhere = at.live && !isShorts && story.from === 'step' && !!story.step && !at.seen?.graph.nodes.some((n: any) => String(n.data?.asset_key || n.id) === story.step);
   const missing = !id ? 'Give it a name.'
+    : elsewhere ? `"${story.step}" isn't in the chosen project. Pick it again.`
     : items.some((i) => taken.has(i.instance_name)) ? 'Something in this project has this name already.'
       : isShorts ? shortsProblem(shortsNow) : narratedProblem({ ...story, speechKey });
 
@@ -66,7 +68,7 @@ export function TemplateSetup({ template, onBack, onShowOnMap }: { template: Tem
       runLabel={isShorts ? 'Make the shorts now' : 'Make the video now'} doneTitle={isShorts ? 'Your shorts are ready' : 'Your video is ready'}>
       {isShorts
         ? <ShortsFields form={shorts} set={(c) => setShorts((f) => ({ ...f, ...c }))} />
-        : <NarratedFields form={story} set={(c) => setStory((f) => ({ ...f, ...c }))} assets={project.graph.nodes.filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n: any) => String(n.data?.asset_key || n.id))} projectId={project.id} />}
+        : <NarratedFields form={story} set={(c) => setStory((f) => ({ ...f, ...c }))} assets={(at.seen ?? project).graph.nodes.filter((n: any) => n.node_kind === 'asset' || n.type === 'asset').map((n: any) => String(n.data?.asset_key || n.id))} projectId={project.id} />}
       <Part title={isShorts ? 'AI that picks the moments' : 'AI that writes the script'}>
         <ModelFields value={model} onChange={setModel} claude />
         {!isShorts && !sameKey && keyField('OpenAI key, for the voice', 'openai', speechKey, (k) => setStory((f) => ({ ...f, speechKey: k })))}

@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useMemo, useRef, useState, type PointerEv
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useLiveAgent } from '@/lib/liveAgent';
+import { inPlace } from '@/lib/pipelines';
 import { NewOnPlus } from '@/lib/livePlace';
 import { connectionsApi } from '@/services/api';
 import { ANSWER_PROVIDERS } from '@/lib/ragQuery';
@@ -254,9 +255,11 @@ function StepKinds({ onPick, onClose }: { onPick: (op: string) => void; onClose:
 const STARTS: Record<string, string> = { slack: 'A Slack message', ...Object.fromEntries(Object.entries(EVENTS).map(([id, k]) => [id, k.label])) };
 const QUEUES = ['kafka', 'sqs', 'pubsub', 'rabbitmq', 'servicebus'];
 export function FlowInput({ attributes, onChange }: { attributes: Settings; onChange: (next: Settings) => void }) {
-  const nodes = useProjectStore((s) => s.currentProject?.graph.nodes);
-  const components = useProjectStore((s) => s.currentProject?.components);
+  const project = useProjectStore((s) => s.currentProject);
+  const components = project?.components;
   const live = useLiveAgent();
+  // On Dagster+ it can only read what is in its own project, not everything else in the deployment.
+  const nodes = useMemo(() => (project && live !== null ? inPlace(project, live) : project)?.graph.nodes, [project, live]);
   const fixed = !useContext(NewOnPlus) && live;
   const [more, setMore] = useState(false);
   const [byItself, setByItself] = useState(false);
@@ -294,7 +297,7 @@ export function FlowInput({ attributes, onChange }: { attributes: Settings; onCh
       <div className="mt-1.5">
         {kind === 'literal' && <textarea aria-label="Text that goes in" rows={4} value={source.text ?? ''} onChange={(e) => set({ ...source, kind, text: e.target.value })} placeholder="A question, a document, or one item per line" className={INPUT_CLASS} />}
         {kind === 'upstream_asset' && (others.length === 0 && !source.upstream_asset_key
-          ? <p className="text-xs text-gray-500">This project has no tables or files yet. Add some data first, or pick another kind.</p>
+          ? <p className="text-xs text-gray-500">{live === '' ? 'Pick which project it goes in first.' : 'This project has no tables or files yet. Add some data first, or pick another kind.'}</p>
           : (
             <select aria-label="Table or file to read" value={source.upstream_asset_key ?? ''} onChange={(e) => set({ ...source, upstream_asset_key: e.target.value })} className={INPUT_CLASS}>
               {[...new Set([source.upstream_asset_key, ...others])].filter(Boolean).map((k) => <option key={k}>{k}</option>)}

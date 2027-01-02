@@ -3,6 +3,7 @@ import { EnvVarPicker } from './EnvVarPicker';
 import { SavedKeyField } from '../SavedKeyField';
 import { keyHelp, keyLabel } from '@/lib/savedKeys';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
+import { useLiveAgent } from '@/lib/liveAgent';
 import { fieldWords } from '@/lib/stepForm';
 import { CONNECTION_HELP, connectionLabel, wantedService, wantedTypes } from '@/lib/connectionChoices';
 import { FieldHelp } from '../FieldHelp';
@@ -49,6 +50,8 @@ export function SchemaField({
   resources?: ProjectResource[];
 }) {
   const catalog = useConnectionCatalog();
+  // Its keys are the ones saved on Dagster+. One pasted here would stay on this computer.
+  const online = useLiveAgent() !== null;
   const { simple } = useSimpleMode();
   const words = fieldWords(name, field, simple, labelFor(name, field));
   const label = (isResourceField(name, field) && connectionLabel(field, catalog, name)) || words.label;
@@ -97,7 +100,7 @@ export function SchemaField({
   if (isEnvVarNameField(name, field) && canCreateEnv) {
     return (
       <FieldShell label={keyLabel(labelFor(name, field))} required={required} description={keyHelp(field.description ?? '')}>
-        <SavedKeyField oneService projectId={projectId} componentType={sourceName} field={name} value={typeof value === 'string' ? value : ''} onChange={(v) => onChange(v || undefined)} />
+        <SavedKeyField oneService canPaste={!online} projectId={projectId} componentType={sourceName} field={name} value={typeof value === 'string' ? value : ''} onChange={(v) => onChange(v || undefined)} />
       </FieldShell>
     );
   }
@@ -265,10 +268,11 @@ function SecretField({
   label: string; required?: boolean; description?: string; value: SecretValue; onChange: (v: SecretValue) => void;
   projectId: string; suggestion: string; canCreateEnv: boolean; name: string; sourceName: string;
 }) {
+  const online = useLiveAgent() !== null;
   if (canCreateEnv && value.mode === 'env') {
     return (
       <FieldShell label={label} required={required} description={description}>
-        <SavedKeyField oneService projectId={projectId} componentType={sourceName} field={name} value={value.envName} onChange={(envName) => onChange({ ...value, envName })} />
+        <SavedKeyField oneService canPaste={!online} projectId={projectId} componentType={sourceName} field={name} value={value.envName} onChange={(envName) => onChange({ ...value, envName })} />
       </FieldShell>
     );
   }

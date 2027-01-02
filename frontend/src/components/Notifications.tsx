@@ -409,7 +409,8 @@ export function NotificationHost() {
 
   return (
     <>
-      <div data-notice className="fixed bottom-20 right-6 z-[100] flex flex-col gap-2 pointer-events-none">
+      {/* A message can lie over an open window. Radix listens on the document, and would take a click on one for a click outside it. */}
+      <div data-notice onPointerDown={(e) => e.stopPropagation()} onFocus={(e) => e.stopPropagation()} className="fixed bottom-20 right-6 z-[100] flex flex-col gap-2 pointer-events-none">
         {items.map((t) => (
           <ToastItem key={t.id} t={t} onDismiss={() => dismiss(t.id)} />
         ))}

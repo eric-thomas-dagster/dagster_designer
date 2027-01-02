@@ -418,6 +418,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                             <span title={d.component_type}>{d.edit ? (d.component_type === 'RunFix' ? 'Fix for a failed run' : d.edit.files?.some((f) => f.after === null) || /^Remove /.test(d.title ?? '') ? 'Removal' : d.component_type.split('.').pop() === 'AgenticPipelineComponent' ? 'Change to an agent' : 'Change') : d.component_type.endsWith('.EnhancedDataQualityChecks') ? 'New checks' : d.pieces?.length ? (d.pieces.length > 1 ? `${d.pieces.length} parts` : 'Pipeline') : title === kind ? 'New' : kind}, in {locLabel}</span>
                             {d.status === 'promoted' && d.promoted_pr_url && (() => {
                               const st = prStatuses[d.id]?.state;
+                              if (!st || st === 'open') return null; // its button is below
                               const label = st === 'merged' ? 'Merged'
                                 : st === 'closed' ? 'Pull request closed'
                                 : st === 'deleted' ? 'Pull request deleted'
@@ -538,7 +539,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                   className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100"
                                   title={prStatuses[d.id]?.message}
                                 >
-                                  Open pull request <ExternalLink className="w-3 h-3" />
+                                  See pull request <ExternalLink className="w-3 h-3" />
                                 </a>
                               );
                             }
@@ -583,7 +584,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
                                   rel="noreferrer"
                                   className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100"
                                 >
-                                  Open pull request <ExternalLink className="w-3 h-3" />
+                                  See pull request <ExternalLink className="w-3 h-3" />
                                 </a>
                               );
                             }

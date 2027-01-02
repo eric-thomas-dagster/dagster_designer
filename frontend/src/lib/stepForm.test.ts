@@ -127,3 +127,10 @@ it('explains the settings of an approval, and keeps what another step says about
   expect(fieldWords('on_timeout', { description: "'fail' (default): raise and fail the run." }, true).label).toBe('On Timeout');
   expect(fieldWords('slack_channel', { description: '`C123ABC456` id OR `#channel-name`.' }, true).label).toBe('Channel');
 });
+
+it('asks which file before how to sign in to where it is', () => {
+  const properties = { asset_name: {}, format: {}, bucket_resource_key: {}, file_path: {}, azure_account_name_env_var: {} };
+  const parts = arrangeFields(properties, ['asset_name'], {}, (n) => n === 'bucket_resource_key', (n) => n === 'bucket_resource_key');
+  expect(parts.main.slice(0, 2)).toEqual(['asset_name', 'file_path']);
+  expect(parts.signIn).toEqual(['azure_account_name_env_var']);
+});

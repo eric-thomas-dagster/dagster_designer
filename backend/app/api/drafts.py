@@ -167,4 +167,5 @@ async def promote_endpoint(project_id: str, draft_id: str):
         result = await promotion_service.promote_draft(project_id, draft, org, token)
     except (RuntimeError, DagsterPlusError) as e:
         raise HTTPException(status_code=400, detail=str(e))
+    plus_change.see_through(project, draft.location_name, result["pr_url"])
     return result

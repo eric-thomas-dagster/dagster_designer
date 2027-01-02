@@ -179,7 +179,12 @@ def with_requirements(pyproject: str, wanted: list[str]) -> str:
     for w in wanted:
         if (old := have.get(_base(w))) and (raised := _raised(old, w)):
             pyproject = re.sub(rf"""(["']){re.escape(old)}\1""", lambda m, new=raised: f"{m[1]}{new}{m[1]}", pyproject, count=1)
-    new = [w for w in dict.fromkeys(wanted) if _base(w) not in have]
+    # Two parts may ask for the same package. The one that says which version counts.
+    once: dict[str, str] = {}
+    for w in wanted:
+        if len(w) > len(once.get(_base(w), "")):
+            once[_base(w)] = w
+    new = [w for b, w in once.items() if b not in have]
     if not new:
         return pyproject
     out, done = re.subn(r"(?m)^(dependencies\s*=\s*\[)", lambda m: m[1] + "".join(f'\n    "{w}",' for w in new), pyproject, count=1)
@@ -265,11 +270,12 @@ _next_wake: dict[tuple[str, str], float] = {}
 
 async def _wake(project: Any, deployment: str, location: str, commit: str) -> None:
     """Start the server of a copy that Dagster+ left without one. It can stay "loading" for good until somebody opens it or
-    reloads it. One that is starting is left alone, and so is one that was only just sent."""
+    reloads it. Only some of Dagster+'s agents act on a reload, so it is asked again until one does. A copy that is starting is
+    left alone, and so is one that was only just sent."""
     key, now = (deployment, commit), time.monotonic()
     if now < _next_wake.setdefault(key, now + 45):
         return
-    _next_wake[key] = now + 300
+    _next_wake[key] = now + 60
     try:
         agents = (await _ask(project, "{ agents { codeServerStates { locationName status } } }", deployment)).get("agents") or []
         if not any(s["locationName"] == location for a in agents for s in a.get("codeServerStates") or []):
@@ -310,6 +316,27 @@ async def progress(project: Any, location: str, repo: str, number: int) -> dict[
         return {**out, "state": "waiting"}
     bad = next((r for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "skipped", "neutral")), None)
     return {**out, "state": "failed" if bad else "building", "details": (bad or runs[0])["html_url"]}
+
+
+_watched: set[asyncio.Task] = set()
+
+
+def see_through(project: Any, location: str, pull_request: str, minutes: int = 30) -> None:
+    """Look after a new pull request's copy until it runs, whether or not anybody has its page open."""
+    async def watch() -> None:
+        repo, number = pull_request.removeprefix("https://github.com/").split("/pull/")
+        until = time.monotonic() + minutes * 60
+        while time.monotonic() < until:
+            try:
+                if (await progress(project, location, repo, int(number)))["state"] not in ("waiting", "building"):
+                    return
+            except Exception as e:  # A connection that drops for a moment.
+                logger.info("Could not look at %s: %s", pull_request, e)
+            await asyncio.sleep(20)
+
+    task = asyncio.create_task(watch())
+    _watched.add(task)
+    task.add_done_callback(_watched.discard)
 
 
 async def follow(project: Any, location: str, repo: str, number: int, minutes: int = 15) -> dict[str, Any]:
