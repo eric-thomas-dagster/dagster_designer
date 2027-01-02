@@ -4010,7 +4010,7 @@ export const draftsApi = {
 export const SANDBOX_LOCATION_NAME = '__sandbox__';
 
 export interface DraftProgress {
-  state: 'waiting' | 'building' | 'ready' | 'failed' | 'merged' | 'closed';
+  state: 'waiting' | 'building' | 'starting' | 'ready' | 'failed' | 'merged' | 'closed';
   open?: string;
   reason?: string;
   details?: string;

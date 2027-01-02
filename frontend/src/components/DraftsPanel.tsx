@@ -34,7 +34,7 @@ function BranchCopy({ projectId, draftId, pullRequest, agent }: { projectId: str
   const { data, error } = useQuery({
     queryKey: ['draft-progress', projectId, draftId, pullRequest],
     queryFn: () => draftsApi.progress(projectId, draftId),
-    refetchInterval: (q) => (['waiting', 'building'].includes(q.state.data?.state ?? '') ? 15_000 : false),
+    refetchInterval: (q) => (['waiting', 'building', 'starting'].includes(q.state.data?.state ?? '') ? 15_000 : false),
   });
   if (error) return <p className="mt-2 text-xs text-gray-500">Could not see how this is going: {(error as any)?.response?.data?.detail ?? (error as Error).message}</p>;
   if (!data || data.state === 'merged' || data.state === 'closed') return null;
@@ -48,7 +48,7 @@ function BranchCopy({ projectId, draftId, pullRequest, agent }: { projectId: str
       </div>
     );
   }
-  return <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-600"><Loader2 className="h-3 w-3 animate-spin" /> {data.state === 'waiting' ? 'Waiting for GitHub to start…' : 'Building a copy on Dagster+ to try it in…'}</p>;
+  return <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-600"><Loader2 className="h-3 w-3 animate-spin" /> {data.state === 'waiting' ? 'Waiting for GitHub to start…' : data.state === 'starting' ? 'The copy is built. Waiting for Dagster+ to start it, which can take several minutes…' : 'Building a copy on Dagster+ to try it in…'}</p>;
 }
 
 export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraftsChanged }: DraftsPanelProps) {

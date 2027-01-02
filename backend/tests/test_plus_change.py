@@ -141,7 +141,8 @@ def test_dependencies_keep_their_file_as_it_is():
 
 
 def test_dagster_plus_has_the_last_word_on_a_pull_request(hub, monkeypatch):
-    here = {"commit": "c" * 40, "loaded": False, "problem": None}
+    sent = "c" * 40
+    here = {"commit": "older", "loaded": False, "problem": None}
 
     async def ask(*_a, **_k):
         return {"branchDeployments": {"nodes": [{"deploymentName": "bd1", "branchDeploymentGitMetadata": {"pullRequestUrl": "https://github.com/acme/shop/pull/7"}}]}}
@@ -160,7 +161,9 @@ def test_dagster_plus_has_the_last_word_on_a_pull_request(hub, monkeypatch):
     assert now()["state"] == "building"
     hub.runs = [{"status": "completed", "conclusion": "failure", "html_url": "run"}]
     assert now()["state"] == "failed" and now()["details"] == "run"
-    here["loaded"] = True
+    here["commit"] = sent  # Built and sent. GitHub stopped waiting for a copy that only has no server yet.
+    assert now()["state"] == "starting" and now()["deployment"] == "bd1"
+    here.update(loaded=True)
     assert now()["state"] == "ready" and now()["deployment"] == "bd1"
     here.update(loaded=False, problem="ImportError: no")
     assert now()["reason"] == "ImportError: no"
