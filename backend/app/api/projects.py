@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 
 from ..models.project import (
@@ -31,6 +31,7 @@ from ..services.git_service import git_service
 from ..services import dbt_outside, dbt_steps, promotion_config, step_settings
 from ..services.dagster_plus_token import project_token as project_dagster_plus_token, token_to_store
 from ..services.ingestion_history import row_count_from_metadata
+from ..services.local_only import local_only, local_run_only
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -217,7 +218,7 @@ class ComponentSourceYamlUpdate(BaseModel):
     remove: list[str] = []
 
 
-@router.put("/{project_id}/component-source-yaml")
+@router.put("/{project_id}/component-source-yaml", dependencies=[Depends(local_only)])
 async def update_component_source_yaml(project_id: str, request: ComponentSourceYamlUpdate):
     """Patch just the changed top-level `attributes:` keys of a component
     instance directly in its own defs.yaml file, preserving everything
@@ -537,97 +538,6 @@ def _strip_token(project: Project) -> Project:
     copy = project.model_copy(deep=True)
     copy.dagster_plus_token = None
     return copy
-
-
-class DagsterPlusAssetsResponse(BaseModel):
-    """Normalized shape so the frontend can render local + cloud assets
-    with the same components. Only the fields we actually use up front."""
-    assets: list[dict]
-    total: int
-
-
-@router.get("/{project_id}/dagster-plus/assets", response_model=DagsterPlusAssetsResponse)
-async def get_dagster_plus_assets(project_id: str):
-    """List all assets in the Dagster+ deployment via GraphQL."""
-    from ..services.dagster_plus_client import query, DagsterPlusError, ASSETS_QUERY
-    project = project_service.get_project(project_id)
-    if not project or not project.is_dagster_plus:
-        raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
-    try:
-        data = await query(
-            project.dagster_plus_org or "",
-            project.dagster_plus_deployment or "",
-            project_dagster_plus_token(project),
-            ASSETS_QUERY,
-            region=project.dagster_plus_region,
-        )
-    except DagsterPlusError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-    node = (data.get("assetsOrError") or {})
-    if node.get("__typename") == "PythonError":
-        raise HTTPException(status_code=502, detail=f"Dagster+ error: {node.get('message')}")
-    raw_nodes = node.get("nodes") or []
-    assets = []
-    for a in raw_nodes:
-        key_path = ((a.get("key") or {}).get("path") or [])
-        d = a.get("definition") or {}
-        assets.append({
-            "id": a.get("id"),
-            "asset_key": "/".join(key_path),
-            "group_name": d.get("groupName"),
-            "description": d.get("description"),
-            "compute_kind": d.get("computeKind"),
-            "is_source": d.get("isSource"),
-            "is_partitioned": d.get("isPartitioned"),
-            "partition_definition": d.get("partitionDefinition"),
-            "upstream": ["/".join(k.get("path") or []) for k in (d.get("dependencyKeys") or [])],
-            "downstream": ["/".join(k.get("path") or []) for k in (d.get("dependedByKeys") or [])],
-        })
-    return DagsterPlusAssetsResponse(assets=assets, total=len(assets))
-
-
-class DagsterPlusChecksResponse(BaseModel):
-    checks: list[dict]
-    total: int
-
-
-@router.get("/{project_id}/dagster-plus/asset-checks", response_model=DagsterPlusChecksResponse)
-async def get_dagster_plus_asset_checks(project_id: str):
-    """List asset checks + their latest execution status."""
-    from ..services.dagster_plus_client import query, DagsterPlusError, ASSET_CHECKS_QUERY
-    project = project_service.get_project(project_id)
-    if not project or not project.is_dagster_plus:
-        raise HTTPException(status_code=404, detail="Not a Dagster+ project.")
-    try:
-        data = await query(
-            project.dagster_plus_org or "",
-            project.dagster_plus_deployment or "",
-            project_dagster_plus_token(project),
-            ASSET_CHECKS_QUERY,
-            region=project.dagster_plus_region,
-        )
-    except DagsterPlusError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    node = data.get("assetChecksOrError") or {}
-    if node.get("__typename") == "PythonError":
-        raise HTTPException(status_code=502, detail=f"Dagster+ error: {node.get('message')}")
-    raw = node.get("checks") or []
-    checks = []
-    for c in raw:
-        key_path = ((c.get("assetKey") or {}).get("path") or [])
-        last = c.get("executionForLatestMaterialization") or {}
-        checks.append({
-            "name": c.get("name"),
-            "description": c.get("description"),
-            "asset_key": "/".join(key_path),
-            "can_execute": c.get("canExecuteIndividually"),
-            "last_status": (last.get("status") if last else None),
-            "last_run_id": (last.get("id") if last else None),
-            "last_timestamp": ((last.get("evaluation") or {}).get("timestamp") if last else None),
-            "last_severity": ((last.get("evaluation") or {}).get("severity") if last else None),
-        })
-    return DagsterPlusChecksResponse(checks=checks, total=len(checks))
 
 
 class DagsterPlusRunsResponse(BaseModel):
@@ -1083,6 +993,42 @@ def _last_made(infos: list[dict]) -> dict[str, dict]:
     return out
 
 
+async def _ask_last_made(project: Project, keys: list[str]) -> dict[str, dict] | None:
+    """`_last_made` of these assets. None when Dagster didn't answer."""
+    parts = await asyncio.gather(*(_run_dagster_graphql(project, _LAST_MADE_QUERY, {"keys": [{"path": k.split("/")} for k in keys[i:i + 1000]]}) for i in range(0, len(keys), 1000)))
+    return None if any(p is None for p in parts) else _last_made([i for p in parts for i in p.get("assetsLatestInfo") or []])
+
+
+_COLUMNS_QUERY = """query Columns($keys: [AssetKeyInput!]) {
+  assetNodes(assetKeys: $keys) {
+    assetKey { path }
+    metadataEntries { ... on TableSchemaMetadataEntry { schema { columns { name } } } }
+    assetMaterializations(limit: 1) { metadataEntries { ... on TableSchemaMetadataEntry { schema { columns { name } } } } }
+  }
+}"""
+
+
+async def _columns_of(project, asset_keys: list[str]) -> dict[str, list[str]]:
+    """What Dagster knows of the columns of these: from the last time each was made, or from its definition."""
+    found = await _run_dagster_graphql(project, _COLUMNS_QUERY, {"keys": [{"path": k.split("/")} for k in asset_keys]})
+    columns: dict[str, list[str]] = {}
+    for node in (found or {}).get("assetNodes") or []:
+        said = [*((node.get("assetMaterializations") or [{}])[0].get("metadataEntries") or []), *(node.get("metadataEntries") or [])]
+        names = next(([c["name"] for c in e["schema"]["columns"]] for e in said if (e.get("schema") or {}).get("columns")), [])
+        key = "/".join(node["assetKey"]["path"])
+        columns[key] = names or columns.get(key, [])
+    return columns
+
+
+@router.get("/{project_id}/asset-columns")
+async def get_asset_columns(project_id: str, asset_key: str):
+    """The columns of a table or file as Dagster knows them: from the last time it was made, or from its definition."""
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"columns": (await _columns_of(project, [asset_key])).get(asset_key, [])}
+
+
 @router.get("/{project_id}/last-made")
 async def get_last_made(project_id: str):
     """When each asset was last made, for the catalog. Not `ready`: Dagster is still starting for a project on this computer."""
@@ -1098,10 +1044,9 @@ async def get_last_made(project_id: str):
     mark = None if project.is_dagster_plus else await asyncio.to_thread(remembered.runs_mark, home)
     if mark and (kept := await asyncio.to_thread(remembered.recall, home, "last-made", keys)) is not None:
         return {"assets": kept, "ready": True}  # nothing has been made since
-    parts = await asyncio.gather(*(_run_dagster_graphql(project, _LAST_MADE_QUERY, {"keys": [{"path": k.split("/")} for k in keys[i:i + 1000]]}) for i in range(0, len(keys), 1000)))
-    if any(p is None for p in parts):
+    found = await _ask_last_made(project, keys)
+    if found is None:
         return {"assets": {}, "ready": False}
-    found = _last_made([i for p in parts for i in p.get("assetsLatestInfo") or []])
     if mark:
         await asyncio.to_thread(remembered.keep, home, "last-made", keys, found, mark)
     return {"assets": found, "ready": True}
@@ -2076,19 +2021,26 @@ async def _merge_local_last_run_status(project: Project) -> None:
 
     try:
         from ..core.uv_binary import project_subprocess_env
-        result = await asyncio.to_thread(
-            _sp.run,
-            [str(venv_python.absolute()), "-m", "scripts.extract_asset_run_status", str(dagster_home), "-"],
-            input=",".join(asset_keys),  # via stdin: tens of thousands of keys overflow the OS argv limit
-            cwd=Path.cwd(),  # backend dir -- same convention as materialize_assets' extract_run_metadata call
-            env=project_subprocess_env(project_dir),
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=15,
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            return
-        status_by_key = _json.loads(result.stdout.strip().splitlines()[-1])
+        from ..services import remembered
+        # Reading it starts a Python with Dagster, about a second. Mostly nothing has run since the last time.
+        mark = await asyncio.to_thread(remembered.runs_mark, dagster_home)
+        status_by_key = await asyncio.to_thread(remembered.recall, dagster_home, "last-run-status", asset_keys) if mark else None
+        if status_by_key is None:
+            result = await asyncio.to_thread(
+                _sp.run,
+                [str(venv_python.absolute()), "-m", "scripts.extract_asset_run_status", str(dagster_home), "-"],
+                input=",".join(asset_keys),  # via stdin: tens of thousands of keys overflow the OS argv limit
+                cwd=Path.cwd(),  # backend dir -- same convention as materialize_assets' extract_run_metadata call
+                env=project_subprocess_env(project_dir),
+                capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                timeout=15,
+            )
+            if result.returncode != 0 or not result.stdout.strip():
+                return
+            status_by_key = _json.loads(result.stdout.strip().splitlines()[-1])
+            if mark:
+                await asyncio.to_thread(remembered.keep, dagster_home, "last-run-status", asset_keys, status_by_key, mark)
     except Exception as e:
         print(f"[local] extract_asset_run_status failed for {project.id}: {e}", flush=True)
         return
@@ -2163,7 +2115,7 @@ class DagsterCloudUpdate(BaseModel):
     raw_yaml: str | None = None
 
 
-@router.put("/{project_id}/dagster-cloud", response_model=DagsterCloudConfig)
+@router.put("/{project_id}/dagster-cloud", response_model=DagsterCloudConfig, dependencies=[Depends(local_only)])
 async def put_dagster_cloud_config(project_id: str, update: DagsterCloudUpdate):
     """Write dagster_cloud.yaml. Either supply structured `locations` or `raw_yaml`."""
     import yaml as _yaml
@@ -2214,7 +2166,7 @@ async def put_dagster_cloud_config(project_id: str, update: DagsterCloudUpdate):
     return await get_dagster_cloud_config(project_id)
 
 
-@router.post("/{project_id}/dagster-cloud/scaffold", response_model=DagsterCloudConfig)
+@router.post("/{project_id}/dagster-cloud/scaffold", response_model=DagsterCloudConfig, dependencies=[Depends(local_only)])
 async def scaffold_dagster_cloud_config(project_id: str) -> DagsterCloudConfig:
     """Create a sensible default dagster_cloud.yaml if missing.
 
@@ -2317,7 +2269,7 @@ def _project_defs_dir(project_dir: Path) -> Path | None:
     return None
 
 
-@router.post("/{project_id}/resolve-missing-assets")
+@router.post("/{project_id}/resolve-missing-assets", dependencies=[Depends(local_only)])
 async def resolve_missing_assets(project_id: str, req: ResolveMissingAssetsRequest | None = None):
     """Heal a project that won't load because something names an asset that no longer exists (a job/schedule/check/
     dependency left behind by a delete -- from the UI, the Code editor, a git pull, ...). Works from the load error itself:
@@ -2400,7 +2352,7 @@ async def get_asset_references(project_id: str, component_id: str):
     }
 
 
-@router.delete("/{project_id}/component-instances/{component_id}", response_model=Project)
+@router.delete("/{project_id}/component-instances/{component_id}", response_model=Project, dependencies=[Depends(local_only)])
 async def delete_component_instance(project_id: str, component_id: str, cascade: bool = False, refresh: bool = True):
     """Delete a component instance (asset created from a component).
 
@@ -2633,7 +2585,7 @@ async def delete_component_instance(project_id: str, component_id: str, cascade:
         )
 
 
-@router.post("/{project_id}/clone-repo", response_model=CloneRepoResponse)
+@router.post("/{project_id}/clone-repo", response_model=CloneRepoResponse, dependencies=[Depends(local_only)])
 async def clone_repo(project_id: str, request: CloneRepoRequest):
     """Clone a git repository for a project."""
     try:
@@ -2683,7 +2635,7 @@ def _upstream_field_for(project_dir, component, n_keys: int):
     return None
 
 
-@router.post("/{project_id}/regenerate-assets", response_model=Project)
+@router.post("/{project_id}/regenerate-assets", response_model=Project, dependencies=[Depends(local_only)])
 async def regenerate_assets(project_id: str, recalculate_layout: bool = False):
     """Regenerate assets for a project by running dg list defs.
 
@@ -2962,7 +2914,7 @@ async def get_project_asset_checks(project_id: str):
     }
 
 
-@router.post("/{project_id}/discover-components", response_model=Project)
+@router.post("/{project_id}/discover-components", response_model=Project, dependencies=[Depends(local_only)])
 async def discover_components(project_id: str):
     """Discover components from YAML files in an existing project.
 
@@ -3076,7 +3028,7 @@ async def validate_project(project_id: str):
         if recent_valid:
             return {
                 "valid": True,
-                "message": "Project validation successful! All component definitions are valid. (Reused a check that just ran moments ago for this project.)",
+                "message": "Dagster loads this project without problems. It was checked a moment ago, and nothing has changed since.",
                 "details": None,
             }
         else:
@@ -3131,7 +3083,7 @@ async def validate_project(project_id: str):
             found = await asyncio.to_thread(definitions_disk_cache.project_fingerprint, project_dir)
             recent = get_recent_run_result(project_id, found=found)
             if recent and recent[0]:  # read while this waited for its turn
-                return {"valid": True, "message": "Project validation successful! All component definitions are valid.", "details": None}
+                return {"valid": True, "message": "Dagster loads this project without problems.", "details": None}
             warm = await asyncio.to_thread(warm_defs.take, project_dir, project_dir, env)
             if warm is not None:
                 try:
@@ -3344,7 +3296,7 @@ def summarize_defs_json(stdout: str | None) -> tuple[dict | None, str]:
             continue
         names = []
         for it in items:
-            name = it.get("key") or it.get("name") if isinstance(it, dict) else it
+            name = it.get("key") or it.get("asset_key") or it.get("name") if isinstance(it, dict) else it
             names.append(str(name))
         lines.append(f"{title} ({len(items)}): " + ", ".join(names[:50]) + (" ..." if len(names) > 50 else ""))
     return data, "\n".join(lines) or "No definitions found."
@@ -3361,11 +3313,12 @@ def _validation_success(project_id: str, stdout: str | None, stderr: str | None,
         remember_read(project_id, project_dir, data, found)
     elif data is not None:
         _assets_cache[project_id] = (_time.time(), data)
-    has_assets = bool(data and data.get("assets"))
+    counts = [f"{len(data[k]):,} {one if len(data[k]) == 1 else many}" for k, one, many in (
+        ("assets", "asset", "assets"), ("asset_checks", "check", "checks"), ("jobs", "pipeline", "pipelines"), ("schedules", "schedule", "schedules"),
+        ("sensors", "trigger", "triggers"), ("resources", "connection or setting", "connections and settings")) if data and data.get(k)]
     return {
         "valid": True,
-        "message": "Project validation successful! All component definitions are valid." +
-                   ("\n\nFound assets in the project." if has_assets else ""),
+        "message": "Dagster loads this project without problems." + (f" It found {', '.join(counts)}." if counts else ""),
         "details": {
             "stdout": listing,
             "warnings": stderr if stderr else None,
@@ -3573,7 +3526,7 @@ def _with_all_before(selection: str) -> str:
     return f'+key:"{selection[1:]}"' if selection.startswith("+") and ":" not in selection else selection
 
 
-@router.post("/{project_id}/materialize", response_model=MaterializeResponse)
+@router.post("/{project_id}/materialize", response_model=MaterializeResponse, dependencies=[Depends(local_run_only)])
 async def materialize_assets(project_id: str, request: MaterializeRequest):
     """Materialize assets using dg launch command.
 
@@ -3814,7 +3767,7 @@ class CustomLineageRequest(BaseModel):
     target: str  # Target asset key
 
 
-@router.post("/{project_id}/custom-lineage", response_model=Project)
+@router.post("/{project_id}/custom-lineage", response_model=Project, dependencies=[Depends(local_only)])
 async def add_custom_lineage(project_id: str, request: CustomLineageRequest):
     """Add a custom lineage edge between two assets.
 
@@ -3979,7 +3932,7 @@ async def add_custom_lineage(project_id: str, request: CustomLineageRequest):
         raise HTTPException(status_code=500, detail=f"Failed to add custom lineage: {str(e)}")
 
 
-@router.delete("/{project_id}/custom-lineage", response_model=Project)
+@router.delete("/{project_id}/custom-lineage", response_model=Project, dependencies=[Depends(local_only)])
 async def remove_custom_lineage(project_id: str, request: CustomLineageRequest):
     """Remove a custom lineage edge between two assets."""
     from ..models.project import ProjectUpdate
@@ -4113,7 +4066,7 @@ def _left_as_it_was(project_id: str, was, e: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=f"It couldn't go there, so its neighbours were left as they were: {detail}")
 
 
-@router.post("/{project_id}/insert-step", response_model=Project)
+@router.post("/{project_id}/insert-step", response_model=Project, dependencies=[Depends(local_only)])
 async def insert_step(project_id: str, request: InsertStepRequest):
     """Connect a new step to its neighbours in one go. If the project doesn't load that way, everything is put back."""
     from ..models.project import ProjectUpdate
@@ -4170,7 +4123,7 @@ class TakenOut(BaseModel):
     token: str
 
 
-@router.post("/{project_id}/take-out-steps", response_model=TakenOut)
+@router.post("/{project_id}/take-out-steps", response_model=TakenOut, dependencies=[Depends(local_only)])
 async def take_out_steps(project_id: str, request: TakeOutStepsRequest):
     """Undo of adding steps (or a removal that can be undone). Doesn't read the project again: the caller does, afterwards."""
     async with _steps_lock(project_id):
@@ -4222,7 +4175,7 @@ class PutBackRequest(BaseModel):
     token: str
 
 
-@router.post("/{project_id}/put-back-steps", response_model=Project)
+@router.post("/{project_id}/put-back-steps", response_model=Project, dependencies=[Depends(local_only)])
 async def put_back_steps(project_id: str, request: PutBackRequest):
     """Everything take_out_steps changed, as it was."""
     async with _steps_lock(project_id):
@@ -4266,7 +4219,7 @@ class AssetFieldOverridesRequest(BaseModel):
     kinds: list[str] | None = None
 
 
-@router.put("/{project_id}/asset-field-overrides/{asset_key:path}", response_model=Project)
+@router.put("/{project_id}/asset-field-overrides/{asset_key:path}", response_model=Project, dependencies=[Depends(local_only)])
 async def set_asset_field_overrides(project_id: str, asset_key: str, request: AssetFieldOverridesRequest):
     """Set (or clear, if every field is empty) group_name/owners/tags
     overrides for one asset, applied via the same defs.yaml
@@ -4314,7 +4267,7 @@ async def set_asset_field_overrides(project_id: str, asset_key: str, request: As
     return updated_project
 
 
-@router.post("/{project_id}/dockerfile-tools")
+@router.post("/{project_id}/dockerfile-tools", dependencies=[Depends(local_only)])
 async def add_tools_to_dockerfile(project_id: str) -> dict[str, Any]:
     """Put the programs this project's steps need in its Dockerfile, after one was written."""
     from ..services import github_publish
@@ -4385,7 +4338,7 @@ class SetPostProcessingRulesRequest(BaseModel):
     rules: list[AssetPostProcessingRuleRequest]
 
 
-@router.put("/{project_id}/post-processing-rules", response_model=Project)
+@router.put("/{project_id}/post-processing-rules", response_model=Project, dependencies=[Depends(local_only)])
 async def set_post_processing_rules(project_id: str, request: SetPostProcessingRulesRequest):
     """Replace the project's project-wide post_processing rules (selector-
     based target, e.g. `tag:critical=true` / `key:core/stg_*` / `*` --
@@ -4502,7 +4455,7 @@ async def export_project_yaml(project_id: str):
     )
 
 
-@router.post("/{project_id}/import-yaml", response_model=Project)
+@router.post("/{project_id}/import-yaml", response_model=Project, dependencies=[Depends(local_only)])
 async def import_project_yaml(project_id: str, request: YAMLImportRequest):
     """Import pipeline components from multi-document YAML.
 
@@ -4698,12 +4651,29 @@ class PartitionInfoResponse(BaseModel):
     partitions_def: dict | None = None
 
 
-class ConfigSchemaResponse(BaseModel):
-    """Response containing config schema for an asset."""
+class RunSetting(BaseModel):
+    """One thing a step can be told for a single run."""
+    name: str
+    kind: str  # text, whole, number, yes_no, choice, list or other
+    description: str | None = None
+    required: bool = False
+    default: Any = None
+    choices: list[str] | None = None
+
+
+class StepRunSettings(BaseModel):
     asset_key: str
-    has_config: bool
-    config_schema: dict | None = None
-    default_config: dict | None = None
+    op_name: str  # what Dagster files the step's run settings under
+    fields: list[RunSetting]
+
+
+class RunSettingsRequest(BaseModel):
+    asset_keys: list[str]
+
+
+class RunSettingsResponse(BaseModel):
+    """Only the steps that take run settings; most take none."""
+    steps: list[StepRunSettings]
 
 
 class PartitionKeyStatus(BaseModel):
@@ -5108,6 +5078,24 @@ def _mentions_partitions(project_dir: Path) -> bool:
     return False
 
 
+async def _live_parts(project: Project, asset_key: str) -> PartitionInfoResponse:
+    """The parts a live asset is made in, in the shape scripts/show_partitions.py gives for one on this computer."""
+    from ..services.dagster_plus_client import ASSET_PARTS_QUERY, DagsterPlusError, query as dp_query
+    try:
+        data = await dp_query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_dagster_plus_token(project), ASSET_PARTS_QUERY,
+                              variables={"assetKey": {"path": [s for s in asset_key.split("/") if s]}}, region=project.dagster_plus_region)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=f"Dagster+ didn't say which parts {asset_key} is made in: {e}")
+    node = data.get("assetNodeOrError") or {}
+    if not node.get("isPartitioned"):
+        return PartitionInfoResponse(asset_key=asset_key, is_partitioned=False)
+    how, keys = node.get("partitionDefinition") or {}, node.get("partitionKeys") or []
+    # Dagster describes a split by time as "Daily, starting 2026-01-01 UTC."
+    kind = (how.get("description") or "").split(",")[0].strip().lower() if how.get("type") == "TIME_WINDOW" else (how.get("type") or "").lower()
+    return PartitionInfoResponse(asset_key=asset_key, is_partitioned=True, partitions_def={
+        "type": kind, "partition_keys": keys if len(keys) <= 200 else keys[:100] + keys[-100:], "partition_count": len(keys)})
+
+
 @router.get("/{project_id}/assets/{asset_key:path}/partitions", response_model=PartitionInfoResponse)
 async def get_asset_partitions(project_id: str, asset_key: str):
     """Get partition definition for an asset.
@@ -5125,6 +5113,8 @@ async def get_asset_partitions(project_id: str, asset_key: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    if getattr(project, "is_dagster_plus", False):  # nothing of it is on this computer, so only Dagster+ knows
+        return await _live_parts(project, asset_key)
     project_dir = project_service._get_project_dir(project)
     if not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
@@ -5255,117 +5245,76 @@ async def get_asset_partitions(project_id: str, asset_key: str):
         )
 
 
-@router.get("/{project_id}/assets/{asset_key:path}/config-schema", response_model=ConfigSchemaResponse)
-async def get_asset_config_schema(project_id: str, asset_key: str):
-    """Get config schema for an asset.
+_SCALAR_KINDS = {"String": "text", "Int": "whole", "Float": "number", "Bool": "yes_no"}
 
-    Args:
-        project_id: The project ID
-        asset_key: The asset key (e.g., "my_asset" or "prefix/my_asset")
 
-    Returns:
-        ConfigSchemaResponse with config schema and defaults
-    """
+def _live_setting(field: dict) -> RunSetting:
+    """One field of Dagster's own settings listing, in the shape scripts/show_config.py gives."""
+    def inside(t: dict | None) -> dict:
+        t = t or {}
+        wrapped = {"NullableConfigType": "ofType", "ScalarUnionConfigType": "scalarType"}.get(t.get("__typename") or "")
+        return inside(t.get(wrapped)) if wrapped else t
+    kind_of = inside(field.get("configType"))
+    choices, name = None, kind_of.get("__typename")
+    if name == "EnumConfigType":
+        kind, choices = "choice", [v["value"] for v in kind_of.get("values") or []]
+    elif name == "ArrayConfigType":
+        kind = "list" if inside(kind_of.get("ofType")).get("givenName") == "String" else "other"
+    else:
+        kind = _SCALAR_KINDS.get(kind_of.get("givenName") or "", "other")
+    try:
+        default = json.loads(field.get("defaultValueAsJson") or "null")
+    except json.JSONDecodeError:
+        default = None
+    return RunSetting(name=field["name"], kind=kind, description=field.get("description"), required=bool(field.get("isRequired")), default=default, choices=choices)
+
+
+async def _live_run_settings(project: Project, asset_keys: list[str]) -> RunSettingsResponse:
+    from ..services.dagster_plus_client import ASSET_RUN_SETTINGS_QUERY, DagsterPlusError, query as dp_query
+    try:
+        data = await dp_query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_dagster_plus_token(project), ASSET_RUN_SETTINGS_QUERY,
+                              variables={"assetKeys": [{"path": [s for s in k.split("/") if s]} for k in asset_keys]}, region=project.dagster_plus_region)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=f"Dagster+ didn't say what can be set for a run: {e}")
+    steps: dict[str, StepRunSettings] = {}
+    for node in data.get("assetNodes") or []:
+        fields = ((node.get("configField") or {}).get("configType") or {}).get("fields") or []
+        if fields and node.get("opName") and node["opName"] not in steps:
+            steps[node["opName"]] = StepRunSettings(asset_key="/".join(node["assetKey"]["path"]), op_name=node["opName"], fields=[_live_setting(f) for f in fields])
+    return RunSettingsResponse(steps=list(steps.values()))
+
+
+@router.post("/{project_id}/run-settings", response_model=RunSettingsResponse)
+async def get_run_settings(project_id: str, request: RunSettingsRequest):
+    """What can be set for one run of these assets, as plain fields."""
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-
+    if not request.asset_keys:
+        return RunSettingsResponse(steps=[])
+    if project.is_dagster_plus:
+        return await _live_run_settings(project, request.asset_keys)
     project_dir = project_service._get_project_dir(project)
     if not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
 
-    # Get the project module name
-    project_module = project_service.get_project_root_module(project)
-
+    import os
+    from ..core.uv_binary import project_subprocess_env
+    from ..services.asset_introspection_service import get_project_defs_lock
+    env = project_subprocess_env(project_dir, fast_load=True)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(project_dir / "src"), env.get("PYTHONPATH")]))
     try:
-        # Run the show_config.py script from backend directory.
-        # project_subprocess_env fixes PATH/VIRTUAL_ENV/PYTHONHOME (see its
-        # docstring) -- without that, a state-backed dbt component's
-        # manifest refresh constructs its own internal DbtCliResource that
-        # resolves "dbt" off PATH/VIRTUAL_ENV. This endpoint used to only
-        # patch PATH; layer PYTHONPATH on top since it also needs the
-        # project's src/ importable.
-        import os
-        from ..core.uv_binary import project_subprocess_env
-        env = project_subprocess_env(project_dir, fast_load=True)
-        project_src_dir = project_dir / "src"
-        if "PYTHONPATH" in env:
-            env["PYTHONPATH"] = f"{project_src_dir}{os.pathsep}{env['PYTHONPATH']}"
-        else:
-            env["PYTHONPATH"] = str(project_src_dir)
-
-        # Get the project's Python executable
-        project_python = project_service._get_project_python_path(project)
-
-        # Serialize against any other subprocess call loading this same
-        # project's defs -- see the identical lock in assets.py's preview
-        # endpoint for why (shared on-disk state-backed-component cache,
-        # no coordination between separate subprocess invocations otherwise).
-        from ..services.asset_introspection_service import get_project_defs_lock
-        async with get_project_defs_lock(project_id):
+        async with get_project_defs_lock(project_id):  # one load of a project at a time: they share files on disk
             result = await asyncio.to_thread(
                 subprocess.run,
-                [
-                    str(project_python),
-                    "-m",
-                    "scripts.show_config",
-                    project_module,
-                    asset_key,
-                ],
-                cwd=Path.cwd(),  # Run from backend directory
-                env=env,
-                capture_output=True,
-                text=True, encoding="utf-8", errors="replace",
-                timeout=30,
-            )
-
-        if result.returncode != 0:
-            # Try to parse error from stderr
-            try:
-                error_data = json.loads(result.stdout or result.stderr)
-                raise HTTPException(
-                    status_code=400,
-                    detail=error_data.get("error", "Failed to get config schema")
-                )
-            except json.JSONDecodeError:
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"Failed to get config schema: {result.stderr}"
-                )
-
-        # Parse the JSON output - extract JSON from stdout (may have warnings before it)
-        stdout = result.stdout.strip()
-        # Find the first line that starts with { (the JSON output)
-        for line in stdout.split('\n'):
-            if line.strip().startswith('{'):
-                # Found the start of JSON, get everything from here
-                json_start_idx = stdout.index(line)
-                json_str = stdout[json_start_idx:]
-                config_info = json.loads(json_str)
-                break
-        else:
-            raise HTTPException(
-                status_code=500,
-                detail=f"No JSON found in output: {stdout[:200]}"
-            )
-
-        return ConfigSchemaResponse(**config_info)
-
+                [str(project_service._get_project_python_path(project)), "-m", "scripts.show_config", project_service.get_project_root_module(project), *request.asset_keys],
+                cwd=Path.cwd(), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except subprocess.TimeoutExpired:
-        raise HTTPException(
-            status_code=504,
-            detail="Request timed out while fetching config schema"
-        )
-    except json.JSONDecodeError as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to parse config schema: {str(e)}"
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error fetching config schema: {str(e)}"
-        )
+        raise HTTPException(status_code=504, detail="Your project took too long to open.")
+    said = next((line for line in reversed(result.stdout.splitlines()) if line.startswith('{"steps"')), None)
+    if result.returncode != 0 or said is None:
+        raise HTTPException(status_code=500, detail=(result.stderr.strip().splitlines() or ["Your project didn't open."])[-1])
+    return RunSettingsResponse(**json.loads(said))
 
 
 class BackfillRequest(BaseModel):
@@ -5594,7 +5543,7 @@ async def get_backfill_status(project_id: str, backfill_id: str):
     return BackfillStatus(backfill_id=backfill_id, **{k: v for k, v in job.items() if k in BackfillStatus.model_fields and k != "backfill_id"})
 
 
-@router.post("/{project_id}/backfill", response_model=BackfillResponse)
+@router.post("/{project_id}/backfill", response_model=BackfillResponse, dependencies=[Depends(local_run_only)])
 async def launch_backfill(project_id: str, request: BackfillRequest, background_tasks: BackgroundTasks):
     """Launch a backfill for partitioned assets.
 
@@ -6051,7 +6000,7 @@ class AddDbtProjectResponse(BaseModel):
     message: str | None = None
 
 
-@router.post('/{project_id}/dbt-project/add', response_model=AddDbtProjectResponse)
+@router.post('/{project_id}/dbt-project/add', response_model=AddDbtProjectResponse, dependencies=[Depends(local_only)])
 async def add_dbt_project(project_id: str, request: AddDbtProjectRequest):
     """Materialize a new dbt project inside this Dagster project.
     Two modes:
@@ -6283,6 +6232,7 @@ class DbtModelListResponse(BaseModel):
     stats: dict[str, int] = {}
     made_by: list[dict] = []   # assets that load a source: {asset_key, models: [unique ids]}
     used_by: list[dict] = []   # assets that read a model, the same
+    runs_known: bool = True    # False: Dagster+ didn't say how the last runs went
 
 
 _dbt_artifact_cache: dict[str, tuple[float, dict]] = {}
@@ -6363,6 +6313,7 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
                 if ak:
                     dbt_asset_keys.add(ak)
 
+        made = await _ask_last_made(project, sorted(dbt_asset_keys)) if dbt_asset_keys else {}
         cloud_models: list[DbtModelSummary] = []
         for n in project.graph.nodes:
             if n.node_kind != 'asset':
@@ -6370,6 +6321,7 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
             if not _is_dbt_node(n):
                 continue
             asset_key = n.data.get('asset_key') or ''
+            last = (made or {}).get(asset_key) or {}
             name = asset_key.split('/')[-1] or asset_key
             checks = n.data.get('checks') or []
             # Any dbt test from cloud shows up in the checks list --
@@ -6421,7 +6373,9 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
                 columns=model_columns,
                 tests=[t.unique_id for t in tests_detail],
                 tests_detail=tests_detail,
-                last_run_status=None,
+                last_run_status=('success' if last['ok'] else 'fail') if last else None,
+                last_run_at=last.get('at') if last.get('ok') else None,
+                last_run_id=last.get('run_id'),
                 last_run_duration_ms=None,
                 row_count=None,
                 bytes_bytes=None,
@@ -6434,9 +6388,10 @@ async def list_dbt_models(project_id: str, dbt_relative_path: str | None = None)
                 'total': len(cloud_models),
                 'with_docs': sum(1 for m in cloud_models if m.description),
                 'with_tests': sum(1 for m in cloud_models if m.tests),
-                'run_success': 0,
-                'run_failure': 0,
+                'run_success': sum(1 for m in cloud_models if m.last_run_status == 'success'),
+                'run_failure': sum(1 for m in cloud_models if m.last_run_status == 'fail'),
             },
+            runs_known=made is not None,
         )
 
     root = project_service._get_project_dir(project)
@@ -6734,7 +6689,7 @@ class ScaffoldDbtDocsResponse(BaseModel):
     already_existed: bool = False
 
 
-@router.post('/{project_id}/dbt-docs/scaffold', response_model=ScaffoldDbtDocsResponse)
+@router.post('/{project_id}/dbt-docs/scaffold', response_model=ScaffoldDbtDocsResponse, dependencies=[Depends(local_only)])
 async def scaffold_dbt_docs(project_id: str, request: ScaffoldDbtDocsRequest):
     """Bootstrap dbt docs content from the current manifest so users
     don't stare at an empty Docs tab. Writes two files (both dbt-root
@@ -6872,7 +6827,7 @@ class DocsGenerateResponse(BaseModel):
     stderr: str
 
 
-@router.post('/{project_id}/dbt-docs/generate', response_model=DocsGenerateResponse)
+@router.post('/{project_id}/dbt-docs/generate', response_model=DocsGenerateResponse, dependencies=[Depends(local_only)])
 async def dbt_docs_generate(project_id: str, request: ScaffoldDbtDocsRequest):
     """Shell out to `dbt docs generate` for the target project — this
     populates target/catalog.json (column data types, row counts, byte
@@ -7189,7 +7144,7 @@ class AddDbtSemanticModelRequest(BaseModel):
     measures: list[AddDbtSemanticMeasureRequest] = []
 
 
-@router.post('/{project_id}/dbt-semantic-models', response_model=DbtSemanticModelsResponse)
+@router.post('/{project_id}/dbt-semantic-models', response_model=DbtSemanticModelsResponse, dependencies=[Depends(local_only)])
 async def add_dbt_semantic_model(project_id: str, request: AddDbtSemanticModelRequest):
     """Write a semantic model to <dbt_root>/models/semantic_models.yml.
     Non-destructive: merges with existing entries by name, same pattern
@@ -7309,7 +7264,7 @@ class AddDbtSelectorRequest(BaseModel):
     default: bool = False
 
 
-@router.post('/{project_id}/dbt-selectors', response_model=DbtSelectorsResponse)
+@router.post('/{project_id}/dbt-selectors', response_model=DbtSelectorsResponse, dependencies=[Depends(local_only)])
 async def add_dbt_selector(project_id: str, request: AddDbtSelectorRequest):
     """Add a selector to <dbt_root>/selectors.yml. Non-destructive: if
     the file already exists we upsert by name; if not, we create it."""
@@ -7353,7 +7308,7 @@ class AddDbtExposureRequest(BaseModel):
     depends_on: list[str] = []   # ref names or source.<name>.<table>
 
 
-@router.post('/{project_id}/dbt-exposures', response_model=DbtExposuresResponse)
+@router.post('/{project_id}/dbt-exposures', response_model=DbtExposuresResponse, dependencies=[Depends(local_only)])
 async def add_dbt_exposure(project_id: str, request: AddDbtExposureRequest):
     """Write an exposure to <dbt_root>/models/exposures.yml. Non-
     destructive: merges with existing entries by name."""
@@ -7434,7 +7389,7 @@ class AddDbtSourceRequest(BaseModel):
     columns: list[DbtSourceColumn] = []
 
 
-@router.post('/{project_id}/dbt-sources')
+@router.post('/{project_id}/dbt-sources', dependencies=[Depends(local_only)])
 async def add_dbt_source(project_id: str, request: AddDbtSourceRequest):
     """Write a source table entry to <dbt_root>/models/sources.yml.
     Merges tables into an existing source (by name) or creates a new
@@ -7501,7 +7456,7 @@ class DeleteByNameRequest(BaseModel):
     name: str
 
 
-@router.post('/{project_id}/dbt-selectors/delete', response_model=DbtSelectorsResponse)
+@router.post('/{project_id}/dbt-selectors/delete', response_model=DbtSelectorsResponse, dependencies=[Depends(local_only)])
 async def delete_dbt_selector(project_id: str, request: DeleteByNameRequest):
     """Remove a selector from selectors.yml by name."""
     import yaml as _yaml
@@ -7523,7 +7478,7 @@ async def delete_dbt_selector(project_id: str, request: DeleteByNameRequest):
     return await get_dbt_selectors(project_id, dbt_relative_path=request.dbt_relative_path)
 
 
-@router.post('/{project_id}/dbt-exposures/delete', response_model=DbtExposuresResponse)
+@router.post('/{project_id}/dbt-exposures/delete', response_model=DbtExposuresResponse, dependencies=[Depends(local_only)])
 async def delete_dbt_exposure(project_id: str, request: DeleteByNameRequest):
     """Remove an exposure from models/exposures.yml by name."""
     import yaml as _yaml
@@ -7545,7 +7500,7 @@ async def delete_dbt_exposure(project_id: str, request: DeleteByNameRequest):
     return await get_dbt_exposures(project_id, dbt_relative_path=request.dbt_relative_path)
 
 
-@router.post('/{project_id}/dbt-semantic-models/delete', response_model=DbtSemanticModelsResponse)
+@router.post('/{project_id}/dbt-semantic-models/delete', response_model=DbtSemanticModelsResponse, dependencies=[Depends(local_only)])
 async def delete_dbt_semantic_model(project_id: str, request: DeleteByNameRequest):
     """Remove a semantic model from models/semantic_models.yml by name."""
     import yaml as _yaml
@@ -7573,7 +7528,7 @@ class DeleteDbtSourceRequest(BaseModel):
     table_name: str
 
 
-@router.post('/{project_id}/dbt-sources/delete')
+@router.post('/{project_id}/dbt-sources/delete', dependencies=[Depends(local_only)])
 async def delete_dbt_source(project_id: str, request: DeleteDbtSourceRequest):
     """Remove one table from a source block in models/sources.yml. If
     the source block ends up empty, remove it entirely so we don't
@@ -7653,7 +7608,7 @@ class DeleteDbtModelResponse(BaseModel):
     detail: str | None = None
 
 
-@router.post('/{project_id}/dbt-model/delete', response_model=DeleteDbtModelResponse)
+@router.post('/{project_id}/dbt-model/delete', response_model=DeleteDbtModelResponse, dependencies=[Depends(local_only)])
 async def delete_dbt_model(project_id: str, request: DeleteDbtModelRequest):
     """Remove a dbt model — deletes the .sql file and (by default)
     strips its block from the associated schema.yml. Non-destructive
@@ -7759,7 +7714,7 @@ class DbtTestOpResponse(BaseModel):
     detail: str | None = None
 
 
-@router.post('/{project_id}/dbt-test', response_model=DbtTestOpResponse)
+@router.post('/{project_id}/dbt-test', response_model=DbtTestOpResponse, dependencies=[Depends(local_only)])
 async def add_dbt_test(project_id: str, request: AddDbtTestRequest):
     """Persist a dbt test. Locates the model's schema.yml via manifest
     patch_path (falling back to models/schema.yml next to the model
@@ -7817,7 +7772,7 @@ class DeleteDbtTestRequest(BaseModel):
     test_unique_id: str
 
 
-@router.post('/{project_id}/dbt-test/delete', response_model=DbtTestOpResponse)
+@router.post('/{project_id}/dbt-test/delete', response_model=DbtTestOpResponse, dependencies=[Depends(local_only)])
 async def delete_dbt_test(project_id: str, request: DeleteDbtTestRequest):
     """Remove a test. We use POST rather than DELETE because axios's
     default DELETE without-body support is spotty. The test_unique_id
@@ -8228,6 +8183,7 @@ async def list_monitors(project_id: str):
         from ..services.monitor_history import snapshot_dbt_run_results
     except Exception:
         snapshot_dbt_run_results = None  # type: ignore
+    asset_keys = [str(n.data['asset_key']) for n in project.graph.nodes if n.node_kind == 'asset' and n.data.get('asset_key')]
     for dbt_proj in _find_dbt_projects(root):
         dbt_root = dbt_outside.folder_to_read(root, dbt_proj.relative_path)
         manifest = _load_dbt_artifact(dbt_root / 'target' / 'manifest.json')
@@ -8256,7 +8212,16 @@ async def list_monitors(project_id: str):
             # UI can join monitors ↔ assets when we display them.
             deps = (node.get('depends_on') or {}).get('nodes') or []
             targets = [d for d in deps if d.startswith(('model.', 'source.', 'seed.', 'snapshot.'))]
-            target_keys = [d.replace('.', '/') for d in targets]  # dot → slash so it matches Dagster asset_key shape
+            # Dagster lists the same test as a check of its asset. That is one check, not two: keep the
+            # test, which knows its kind, its column and what its last failure said, and take the asset's own key.
+            models = {d.rsplit('.', 1)[-1] for d in targets}
+            twins = [m for m in monitors if m.kind == 'asset_check' and m.label == node.get('name') and m.target_asset_keys and m.target_asset_keys[0].rsplit('/', 1)[-1] in models]
+            twin = next((m for m in twins if m.source_project in (dbt_proj.name, node.get('package_name'))), twins[0] if len(twins) == 1 else None)
+            if twin:
+                monitors.remove(twin)
+                target_keys = twin.target_asset_keys
+            else:
+                target_keys = [next((k for k in asset_keys if k.rsplit('/', 1)[-1] == d.rsplit('.', 1)[-1]), d.replace('.', '/')) for d in targets]
 
             rr = run_by_id.get(uid) or {}
             monitors.append(Monitor(
@@ -8430,6 +8395,7 @@ class AddMonitorRequest(BaseModel):
     # precedence over interval_minutes.
     schedule_cron: str | None = None
     schedule_interval_minutes: int | None = None
+    schedule_timezone: str | None = None
     run_on_materialization: bool = True
     # Routing — kept generic; users refine channel per team.
     slack_channel: str | None = None
@@ -8445,6 +8411,7 @@ class AddMonitorResponse(BaseModel):
     kind: str                                # implementation kind that was used
     relative_path: str                       # where the config was written
     detail: str | None = None
+    draft: bool = False                      # it waits among the drafts, to go to Dagster+ as a pull request
 
 
 @router.post('/{project_id}/monitors', response_model=AddMonitorResponse)
@@ -8465,6 +8432,7 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     # Path A: dbt test — delegate to add_dbt_test with a mapped kind.
     # -----------------------------------------------------------------
     if request.implementation == 'dbt_test':
+        local_only(project_id)
         if not request.dbt_relative_path or not request.dbt_model_unique_id:
             raise HTTPException(status_code=400, detail="dbt_relative_path + dbt_model_unique_id required for dbt implementation.")
         # Map wizard's check_kind → dbt test kind
@@ -8549,13 +8517,24 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     else:
         params = _params_from_first_class_form(request)
 
-    schedule_block: dict[str, Any] = {}
-    if request.schedule_cron:
-        schedule_block['cron'] = request.schedule_cron
-    elif request.schedule_interval_minutes:
-        schedule_block['interval_minutes'] = request.schedule_interval_minutes
-    if request.run_on_materialization:
-        schedule_block['on_materialization'] = True
+    # A check always runs when its table or file is made. At its own time as well: a schedule that runs only the check.
+    from ..services.community_monitor import SCHEDULE_TYPE, own_time
+    cron = (request.schedule_cron or '').strip() or (f'*/{request.schedule_interval_minutes} * * * *' if 0 < (request.schedule_interval_minutes or 0) < 60 else '')
+    if cron and len(cron.split()) != 5:
+        raise HTTPException(status_code=400, detail=f"'{cron}' isn't a time Dagster understands. It needs five parts, such as 0 6 * * * for every day at 6:00.")
+    schedule = own_time(name, request.target_asset_key, cron, request.schedule_timezone) if cron else None
+
+    if is_cloud:
+        from ..services import drafts_service
+        from ..services.community_monitor import COMMUNITY_TYPE, advanced
+        node = next((n for n in project.graph.nodes if (n.data or {}).get('asset_key') == request.target_asset_key), None)
+        location = (node.data or {}).get('code_location') if node else None
+        if location and location != '__sandbox__':
+            checks = advanced(effective_kind, params, name=name, asset=request.target_asset_key, severity=request.severity or 'warn')
+            if checks is None:
+                raise HTTPException(status_code=400, detail="This kind of check can't be added to a live project yet. Pick another one. For how old something may get, use a late-data rule.")
+            drafts_service.add_checks(project_id, location, project.dagster_plus_deployment, COMMUNITY_TYPE, request.target_asset_key, checks, schedule)
+            return AddMonitorResponse(success=True, kind='enhanced_check', relative_path='', draft=True, detail='Saved as a draft. It runs on Dagster+ once its pull request is merged.')
 
     alerts_block: dict[str, Any] = {}
     if request.slack_channel:
@@ -8572,8 +8551,6 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     }
     if request.description:
         attributes['description'] = request.description
-    if schedule_block:
-        attributes['schedule'] = schedule_block
     if alerts_block:
         attributes['alerts'] = alerts_block
 
@@ -8630,8 +8607,8 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
     # has no equivalent for (freshness, advanced params_json) still use
     # Designer's own component, which needs its package copied into the
     # project first -- otherwise the whole project fails to load on that monitor.
-    from ..services.community_monitor import COMMUNITY_TYPE, build_attributes as _community_attributes
-    community_attrs = None if request.params_json is not None else _community_attributes(
+    from ..services.community_monitor import COMMUNITY_TYPE, advanced as _community_attributes
+    community_attrs = _community_attributes(
         effective_kind, params, name=name, asset=request.target_asset_key, severity=request.severity or 'warn',
     )
     if community_attrs is not None:
@@ -8652,6 +8629,10 @@ async def add_monitor(project_id: str, request: AddMonitorRequest):
         + f"# See docs: https://dagster.io/community-components/enhanced-asset-check\n"
     )
     defs_yaml_path.write_text(header + _yaml.dump(doc, sort_keys=False))
+    if schedule:
+        beside = defs_root.parent / schedule['schedule_name']
+        beside.mkdir(exist_ok=True)
+        (beside / 'defs.yaml').write_text(_yaml.safe_dump({'type': SCHEDULE_TYPE, 'attributes': schedule}, sort_keys=False, allow_unicode=True))
     return AddMonitorResponse(
         success=True,
         kind='enhanced_check',
@@ -9070,6 +9051,9 @@ async def suggest_auto_coverage(project_id: str, request: dict):
 
     d = node.data or {}
     columns: dict = d.get('columns') or {}
+    if project.is_dagster_plus and not columns:
+        known = request.get('columns')
+        columns = {c: {} for c in (known if known is not None else (await _columns_of(project, [asset_key])).get(asset_key, []))}
     schedules: list = d.get('schedules') or []
     existing_checks: list = d.get('checks') or []
     existing_kinds = {(c.get('check_kind') or c.get('kind') or '').lower() for c in existing_checks}
@@ -9097,16 +9081,16 @@ async def suggest_auto_coverage(project_id: str, request: dict):
     # If the asset has a schedule, suggest an SLA at 2x the perceived
     # cadence. Without cron parsing we use a heuristic tiered ceiling:
     # daily → 26h, hourly → 90m, weekly → 8d. Otherwise no suggestion.
-    if 'freshness' not in existing_kinds and schedules:
+    if 'freshness' not in existing_kinds and schedules and not project.is_dagster_plus:  # there, late data has its own rules
         cron = (schedules[0] or {}).get('cron') or ''
         max_age = _infer_freshness_max_age_seconds(cron)
         if max_age:
             suggestions.append(AutoCoverageSuggestion(
                 name=f"{safe_name}_freshness",
                 check_kind='freshness',
-                description=f"Alert if {asset_key} isn't materialized within the expected SLA window.",
+                description="It is made on time",
                 max_age_seconds=max_age,
-                rationale=f"Asset has schedule '{schedules[0].get('name')}' ({cron or 'no cron parsed'}); suggested SLA is 2x the cadence.",
+                rationale="It runs on a schedule. This fails when it was last made too long ago for that.",
                 confidence='high',
             ))
 
@@ -9136,9 +9120,9 @@ async def suggest_auto_coverage(project_id: str, request: dict):
         suggestions.append(AutoCoverageSuggestion(
             name=f"{safe_name}_{col}_unique",
             check_kind='uniqueness',
-            description=f"Ensure `{col}` is unique in {asset_key}.",
+            description=f"Every {col} appears once",
             target_column=col,
-            rationale=f"`{col}` looks like an identifier column (matches id/_id/_key/_pk shape).",
+            rationale="It looks like a number or code that tells the rows apart.",
             confidence='high',
         ))
 
@@ -9156,10 +9140,10 @@ async def suggest_auto_coverage(project_id: str, request: dict):
         suggestions.append(AutoCoverageSuggestion(
             name=f"{safe_name}_{col}_not_null",
             check_kind='null_ratio',
-            description=f"Alert if more than 1% of `{col}` rows are NULL.",
+            description=f"{col} is almost never empty",
             target_column=col,
             max_null_ratio=0.01,
-            rationale=f"`{col}` doesn't look like a nullable-by-design column.",
+            rationale="Fails when more than 1% of the rows have nothing there.",
             confidence='medium',
         ))
 
@@ -9221,6 +9205,7 @@ class ApplyCoverageRequest(BaseModel):
 class ApplyCoverageResponse(BaseModel):
     applied: int
     failed: list[dict] = []                  # [{name, error}]
+    drafts: int = 0                          # how many of them wait as a draft for Dagster+
 
 
 @router.post('/{project_id}/assets/coverage-apply', response_model=ApplyCoverageResponse)
@@ -9232,9 +9217,6 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    if getattr(project, 'is_dagster_plus', False):
-        raise HTTPException(status_code=400, detail="Auto Coverage can only be applied to local projects (Dagster+ is read-only).")
-
     from ..services import watch
     if watch.table_of(project, request.asset_key):
         from .watch import AddRequest, add, look_at
@@ -9244,7 +9226,7 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
             await add(project_id, AddRequest(asset=request.asset_key, checks=checks))
         return ApplyCoverageResponse(applied=len(checks), failed=[{'name': n, 'error': "It doesn't fit the data any more."} for n in chosen - {c['id'] for c in checks}])
 
-    applied = 0
+    applied = drafts = 0
     failed: list[dict] = []
     for s in request.suggestions:
         try:
@@ -9268,14 +9250,15 @@ async def apply_auto_coverage(project_id: str, request: ApplyCoverageRequest):
                 # in the enhanced form yet. But the add_monitor validator
                 # accepts 'uniqueness' as a kind, so pass through.
             )
-            await add_monitor(project_id, req)
+            made = await add_monitor(project_id, req)
             applied += 1
+            drafts += made.draft
         except HTTPException as e:
             failed.append({"name": s.name, "error": _safe(str(e.detail))})
         except Exception as e:
             failed.append({"name": s.name, "error": _safe(str(e))})
 
-    return ApplyCoverageResponse(applied=applied, failed=failed)
+    return ApplyCoverageResponse(applied=applied, failed=failed, drafts=drafts)
 
 
 # ---- Bulk versions -- used by the Monitors "Coverage gaps" flow ------
@@ -9294,15 +9277,17 @@ async def suggest_auto_coverage_bulk(project_id: str, request: BulkCoverageSugge
     """Fan-out the single-asset suggestion endpoint across a batch.
     Used by the Monitors page "Coverage gaps" flow so the user can
     review a fleet-wide baseline without N sequential round-trips."""
-    per_asset: list[AutoCoverageSuggestResponse] = []
-    for k in request.asset_keys or []:
-        try:
-            r = await suggest_auto_coverage(project_id, {"asset_key": k, "saved_only": True})
-            per_asset.append(r)
-        except HTTPException:
-            # Non-fatal: skip assets we can't analyze (missing from
-            # graph, cross-project refs, etc.). Keep going for the rest.
-            continue
+    project = project_service.get_project(project_id)
+    live = await _columns_of(project, request.asset_keys) if project and project.is_dagster_plus and request.asset_keys else None
+    at_once = asyncio.Semaphore(6)
+
+    async def one(k: str) -> AutoCoverageSuggestResponse | None:
+        async with at_once:
+            try:
+                return await suggest_auto_coverage(project_id, {"asset_key": k, "saved_only": True, "columns": live.get(k, []) if live is not None else None})
+            except HTTPException:
+                return None  # nothing to say about this one; the rest still counts
+    per_asset = [r for r in await asyncio.gather(*(one(k) for k in request.asset_keys or [])) if r]
     return BulkCoverageSuggestResponse(per_asset=per_asset)
 
 
@@ -9313,24 +9298,26 @@ class BulkApplyCoverageRequest(BaseModel):
 class BulkApplyCoverageResponse(BaseModel):
     applied: int
     failed: list[dict] = []
+    drafts: int = 0
 
 
 @router.post('/{project_id}/assets/coverage-apply-bulk', response_model=BulkApplyCoverageResponse)
 async def apply_auto_coverage_bulk(project_id: str, request: BulkApplyCoverageRequest):
     """Apply per-asset selections for several assets in one call."""
-    total_applied = 0
+    total_applied = drafts = 0
     all_failed: list[dict] = []
     for entry in (request.per_asset or []):
         try:
             r = await apply_auto_coverage(project_id, entry)
             total_applied += r.applied
+            drafts += r.drafts
             for f in (r.failed or []):
                 all_failed.append({**f, "asset_key": entry.asset_key})
         except HTTPException as e:
             all_failed.append({"name": "-", "asset_key": entry.asset_key, "error": _safe(str(e.detail))})
         except Exception as e:
             all_failed.append({"name": "-", "asset_key": entry.asset_key, "error": _safe(str(e))})
-    return BulkApplyCoverageResponse(applied=total_applied, failed=all_failed)
+    return BulkApplyCoverageResponse(applied=total_applied, failed=all_failed, drafts=drafts)
 
 
 @router.post('/{project_id}/monitors/{monitor_id:path}/ask', response_model=MonitorAskResponse)
@@ -10379,7 +10366,7 @@ class DeleteMonitorResponse(BaseModel):
     detail: str | None = None
 
 
-@router.post('/{project_id}/monitors/delete', response_model=DeleteMonitorResponse)
+@router.post('/{project_id}/monitors/delete', response_model=DeleteMonitorResponse, dependencies=[Depends(local_only)])
 async def delete_monitor(project_id: str, request: DeleteMonitorRequest):
     """Remove a monitor. Routes to the right file writer based on kind."""
     import shutil as _shutil
@@ -10423,6 +10410,15 @@ async def delete_monitor(project_id: str, request: DeleteMonitorRequest):
         if not target.exists():
             raise HTTPException(status_code=404, detail=f"No monitor found at defs/monitors/{candidate_name}.")
         _shutil.rmtree(target, ignore_errors=False)
+        _shutil.rmtree(target.parent / f'{candidate_name}_schedule', ignore_errors=True)  # what ran only this check
+        gone = False  # the map and the catalog count the checks the project remembers
+        for node in project.graph.nodes if project.graph else []:
+            checks = node.data.get("checks") or []
+            kept = [c for c in checks if f"/defs/monitors/{candidate_name}/" not in str(c.get("source") or "")]
+            if len(kept) != len(checks):
+                node.data["checks"], gone = kept, True
+        if gone:
+            project_service._save_project(project)
         return DeleteMonitorResponse(success=True, detail=f"Removed defs/monitors/{candidate_name}")
 
     if request.kind == 'asset_check':
@@ -11373,7 +11369,7 @@ class RunDbtModelResponse(BaseModel):
     stderr: str
 
 
-@router.post('/{project_id}/dbt/run', response_model=RunDbtModelResponse)
+@router.post('/{project_id}/dbt/run', response_model=RunDbtModelResponse, dependencies=[Depends(local_run_only)])
 async def run_dbt_model(project_id: str, request: RunDbtModelRequest):
     """Shell out to `dbt build --select <expr>` inside the project's
     dbt directory. Uses the project's venv so it inherits every adapter
@@ -11533,7 +11529,7 @@ class AddDbtModelRequest(BaseModel):
     tests: list[dict] | None = None # optional list of test blocks
 
 
-@router.post('/{project_id}/dbt-model')
+@router.post('/{project_id}/dbt-model', dependencies=[Depends(local_only)])
 async def add_dbt_model(project_id: str, request: AddDbtModelRequest):
     """Create a new dbt model file under `<dbt_project>/models/<subfolder>/<name>.sql`
     and optionally append a schema.yml entry for tests / description.
@@ -11640,7 +11636,7 @@ class AddDbtModelRemoteRequest(BaseModel):
     sql: str
 
 
-@router.post('/{project_id}/dbt-model/remote')
+@router.post('/{project_id}/dbt-model/remote', dependencies=[Depends(local_only)])
 async def add_dbt_model_remote(project_id: str, request: AddDbtModelRemoteRequest):
     """Like POST /{project_id}/dbt-model, for a dbt project in a repository of its own: opens a pull request there."""
     project = project_service.get_project(project_id)

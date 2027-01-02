@@ -4,6 +4,7 @@ import { ChevronRight, Play, Layers, Pencil, CheckCircle2, XCircle, Loader2 } fr
 import { runsApi, type IngestionEvent } from '@/services/api';
 import { columnChanges, failureReason, runDetails } from '@/lib/ingestionRunDetails';
 import { describeWhen, whenOf } from '@/lib/quickSchedule';
+import { LiveChange } from './LiveChange';
 import { BackButton } from './BackButton';
 import { KIND_META, Fact, formatRelative, type SourceKind } from './ingestionShared';
 import { BigTimeSeriesChart, BigPassFailStrip, type NumericPoint } from './MonitorDetailPage';
@@ -118,8 +119,8 @@ export function IngestionDetailPage({
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               onClick={onRun}
-              disabled={!target.configured || target.readOnly || running}
-              title={target.readOnly ? 'Read-only -- no local component to run' : undefined}
+              disabled={!target.configured || !!target.cantRun || running}
+              title={target.cantRun}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded disabled:opacity-40"
             >
               {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
@@ -136,6 +137,7 @@ export function IngestionDetailPage({
                 Backfill…
               </button>
             )}
+            {isCloud && <LiveChange projectId={projectId} deployment={currentProject?.dagster_plus_deployment} location={target.codeLocation} name={target.assetKey} kind="asset" />}
             {onEdit && (
               <button
                 onClick={onEdit}

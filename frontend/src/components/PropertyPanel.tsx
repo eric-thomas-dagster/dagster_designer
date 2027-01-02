@@ -12,7 +12,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { X, Save, Settings, Play, Trash2, Plus, Wand2, Database, Search, Package, ChevronDown, FileCode, Calendar, Table, Clock, Radar, CheckCircle, Timer, ShieldCheck, Globe } from 'lucide-react';
 import { askWhatGoesIn } from './AgentRun';
-import { Launchpad } from './Launchpad';
+import { RunDialog } from './RunDialog';
 import { PartitionBackfill } from './PartitionBackfill';
 import { PartitionConfig } from './PartitionConfig';
 import { Plain } from './Term';
@@ -21,6 +21,7 @@ import { lazyComponent } from '../lib/lazyComponent';
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
 import { notify, confirmDialog, promptDialog } from './Notifications';
 import { downstreamAssetLabels, summarizeNames } from '@/lib/dependents';
+import { LiveChange } from './LiveChange';
 import { assetsApi, pipelinesApi, projectsApi, primitivesApi, partitionsApi, API_BASE, SANDBOX_LOCATION_NAME, type BackfillRequest } from '@/services/api';
 import type { ComponentInstance } from '@/types';
 import { ScheduleNote } from './ScheduleNote';
@@ -444,14 +445,14 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [startingJob, setStartingJob] = useState(false);
   const [saveResult, setSaveResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showMaterializeMenu, setShowMaterializeMenu] = useState(false);
-  const [showLaunchpad, setShowLaunchpad] = useState(false);
-  const [simpleLaunchpad, setSimpleLaunchpad] = useState(false);
-  // Stable array reference for Launchpad's assetKeys prop -- see the
+  const [showRunDialog, setShowRunDialog] = useState(false);
+  const [runOptions, setRunOptions] = useState(false);
+  // Stable array reference for RunDialog's assetKeys prop -- see the
   // identical fix in GraphEditor.tsx for why an inline [assetKey] literal
-  // here breaks the picker: Launchpad's own partition-fetch effect depends
+  // here breaks the picker: RunDialog's own partition-fetch effect depends
   // on this array by reference, and a fresh one on every render restarts
   // that fetch before it can ever finish long enough to render the picker.
-  const launchpadAssetKeys = useMemo(
+  const runDialogAssetKeys = useMemo(
     () => [node?.data.asset_key || node?.id || ''],
     [node?.data.asset_key, node?.id],
   );
@@ -466,8 +467,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   // Compute asset key for API calls
   const assetKey = node?.data?.asset_key || node?.id || '';
   const [, setCheckingPartitions] = useState(false);
-  const [assetConfigSchema, setAssetConfigSchema] = useState<any>(null);
-  const [assetDefaultConfig, setAssetDefaultConfig] = useState<any>(null);
   const [editableMetadata, setEditableMetadata] = useState({
     description: '',
     group_name: '',
@@ -670,6 +669,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
     };
 
     const live = !!(currentProject as any)?.is_dagster_plus;
+    // Live on Dagster+, so what it is called and who owns it is in its code. Edit changes it there.
+    const inItsCode = live && !!(node.data as any).code_location && (node.data as any).code_location !== SANDBOX_LOCATION_NAME;
     // A task of a job writes it, so that job is what there is to run and to change.
     const ofJob = !live && sourceComponent && extractComponentId(sourceComponent.component_type) === 'task_graph_job' ? String(sourceComponent.attributes?.job_name ?? '') : '';
     const runJob = async () => {
@@ -691,10 +692,10 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       // isPartitioned is already kept in sync for the selected node (see
       // the effect above) -- materialize() with no partition fails
       // outright for a partitioned asset ("Asset has partitions, but no
-      // '--partition' option was provided"), so route to the Launchpad
+      // '--partition' option was provided"), so route to the run dialog
       // (which already handles picking one) instead of failing blind.
       if (isPartitioned) {
-        await handleOpenLaunchpad(true);
+        handleOpenRunDialog(false);
         return;
       }
 
@@ -729,33 +730,13 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       }
     };
 
-    const handleOpenLaunchpad = async (simple = false) => {
-      setSimpleLaunchpad(simple);
+    const handleOpenRunDialog = (withOptions = true) => {
+      setRunOptions(withOptions);
       setShowMaterializeMenu(false);
-
-      // Fetch config schema before opening
-      if (currentProject && node) {
-        const assetKey = node.data.asset_key || node.id;
-        try {
-          const configInfo = await partitionsApi.getConfigSchema(currentProject.id, assetKey);
-          if (configInfo.has_config) {
-            setAssetConfigSchema(configInfo.config_schema);
-            setAssetDefaultConfig(configInfo.default_config);
-          } else {
-            setAssetConfigSchema(null);
-            setAssetDefaultConfig(null);
-          }
-        } catch (err) {
-          console.error('[PropertyPanel] Failed to fetch config schema:', err);
-          setAssetConfigSchema(null);
-          setAssetDefaultConfig(null);
-        }
-      }
-
-      setShowLaunchpad(true);
+      setShowRunDialog(true);
     };
 
-    const handleLaunchpadSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
+    const handleRunDialogSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
       if (!currentProject) return;
 
       setMaterializeResult(null);
@@ -848,7 +829,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           <div className="mb-2">
             <div className="flex flex-wrap items-center gap-2">
               {/* Split button: the big part runs it (the obvious click used to only open a menu, so nothing ran);
-                  the arrow holds Launchpad, View Data and the rest. Partitioned assets open the backfill picker. */}
+                  the arrow holds RunDialog, View Data and the rest. Partitioned assets open the backfill picker. */}
               {ofJob && (
                 <button type="button" disabled={startingJob} onClick={() => void runJob()} title={`Runs every task of ${readable(ofJob)}`}
                   className="flex items-center space-x-1 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700 disabled:bg-gray-400">
@@ -900,11 +881,11 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                       </DropdownMenu.Item>
                     )}
                     <DropdownMenu.Item
-                      onSelect={() => void handleOpenLaunchpad()}
+                      onSelect={() => handleOpenRunDialog()}
                       className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
                     >
                       <FileCode className="w-4 h-4" />
-                      Run with settings
+                      Run with other settings…
                     </DropdownMenu.Item>
                     {isPartitioned && (
                       <DropdownMenu.Item
@@ -942,6 +923,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                   <span>Edit steps</span>
                 </button>
               )}
+              {live && currentProject && <LiveChange projectId={currentProject.id} deployment={currentProject.dagster_plus_deployment} location={(node.data as any).code_location} name={node.data.asset_key || node.id} kind="asset" icons />}
               {/* Prominent Add dropdown for attaching automation to this asset */}
               {onNewPrimitiveForAsset && (
                 <DropdownMenu.Root>
@@ -1093,7 +1075,13 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             </div>
           </div>
 
-          {/* Description (Editable) */}
+          {inItsCode ? (
+            <dl className="space-y-3 text-sm">
+              {([['Description', editableMetadata.description || stepAbout(node.data)], ['Group', editableMetadata.group_name], ['Owners', editableMetadata.owners.join(', ')], ['Tags', editableMetadata.tags]] as const).filter(([, said]) => said).map(([word, said]) => (
+                <div key={word}><dt className="font-medium text-gray-700">{word}</dt><dd className="mt-0.5 whitespace-pre-line break-words text-gray-900">{said}</dd></div>
+              ))}
+            </dl>
+          ) : (
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Description
@@ -1110,6 +1098,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               rows={4}
             />
           </div>
+          )}
 
           <MoreDetails collapsed={!advanced}>
           {/* Asset Key (Read-only) */}
@@ -1148,6 +1137,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
             </div>
           )}
 
+          {!inItsCode && (<>
           {/* Group Name (Editable) */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -1281,6 +1271,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
               </div>
             )}
           </div>
+          </>)}
 
           {/* Additional Metadata */}
           {node.data.metadata && Object.keys(node.data.metadata).length > 0 && (
@@ -1380,8 +1371,8 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
 
           {/* Source Component */}
           {sourceComponent && onConfigureComponent && (
-            <div className={advanced ? 'border-t border-gray-200 pt-4 mt-4' : ''}>
-              {advanced && (<>
+            <div className={advanced && !inItsCode ? 'border-t border-gray-200 pt-4 mt-4' : ''}>
+              {advanced && !inItsCode && (<>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Generated By Component
               </label>
@@ -2168,18 +2159,15 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           </div>
         )}
 
-        {/* Launchpad for asset materialization */}
+        {/* RunDialog for asset materialization */}
         {currentProject && (
-          <Launchpad
-            open={showLaunchpad}
-            onOpenChange={setShowLaunchpad}
+          <RunDialog
+            open={showRunDialog}
+            onOpenChange={setShowRunDialog}
             projectId={currentProject.id}
-            mode="materialize"
-            assetKeys={launchpadAssetKeys}
-            simple={simpleLaunchpad}
-            onLaunch={handleLaunchpadSubmit}
-            defaultConfig={assetDefaultConfig || {}}
-            configSchema={assetConfigSchema || {}}
+            assetKeys={runDialogAssetKeys}
+            withOptions={runOptions}
+            onLaunch={handleRunDialogSubmit}
           />
         )}
 

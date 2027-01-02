@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ setAssetFieldOverrides: vi.fn(), update: vi.fn(), validate: vi.fn(), get: vi.fn() }));
-vi.mock('./Launchpad', () => ({ Launchpad: () => null }));
+vi.mock('./RunDialog', () => ({ RunDialog: () => null }));
 vi.mock('@/services/api', async (real) => {
   const all = await real<Record<string, any>>();
   return { ...all, projectsApi: { ...all.projectsApi, ...api }, assetsApi: { ...all.assetsApi, knownSchemas: async () => ({}) }, partitionsApi: { ...all.partitionsApi, getPartitionInfo: async () => ({ is_partitioned: false }) }, primitivesApi: { ...all.primitivesApi, listAll: async () => ({ primitives: {} }) } };

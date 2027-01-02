@@ -1,3 +1,4 @@
+import { checkKind, checkName } from '@/lib/checkName';
 import { useEffect, useState } from 'react';
 import {
   ChevronRight, Bell, Loader2, ExternalLink,
@@ -9,6 +10,7 @@ import { projectsApi, metricsApi } from '@/services/api';
 import { checkWord, classifyStatus, outOfRange, resultOf, statusTextClass } from '@/lib/status';
 import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
+import { LiveChange } from './LiveChange';
 import { BackButton } from './BackButton';
 import { notify, confirmDialog } from './Notifications';
 
@@ -47,8 +49,7 @@ const bucket = (m: Monitor | { last_status: string | null }): Status => {
   return 'never_run';
 };
 
-/** "amount_not_negative" -> "Amount not negative". dbt's own test names stay as they are in dbt. */
-const nameOf = (m: Monitor) => (m.kind === 'dbt_test' ? m.label : readable(m.label));
+const nameOf = (m: Monitor) => checkName(m);
 /** What a number is, in words: "dagster/row_count" -> "Row count". */
 const metricName = (label: string) => readable((label.split('/').pop() ?? label).replace(/\./g, ' '));
 const seriousness = (severity: string | null | undefined) => (/^warn/i.test(severity ?? '') ? 'Only warns' : 'Counts as a problem');
@@ -129,7 +130,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
           </div>
           <div className="flex-1 min-w-0">
             <div className={`text-xs font-semibold uppercase tracking-wider ${Kind.accent}`}>
-              {monitor.check_kind ?? Kind.label}
+              {monitor.check_kind ? checkKind(monitor.check_kind) : Kind.label}
             </div>
             <div className="text-2xl font-semibold text-gray-900 mt-0.5 truncate" title={monitor.label}>
               {name}
@@ -157,6 +158,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
               ))}
             </div>
           </div>
+          {isDagsterPlus && <LiveChange projectId={projectId} location={monitor.code_location} name={monitor.label} kind="check" asset={monitor.target_asset_keys[0]} />}
         </div>
       </div>
 
@@ -189,7 +191,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
             <div className="px-4 pb-4 pt-1 border-t border-gray-100">
               <div className="grid grid-cols-4 gap-4 text-xs">
                 <Fact label="Kind" value={Kind.label} />
-                {monitor.check_kind && <Fact label="Check" value={readable(monitor.check_kind)} />}
+                {monitor.check_kind && <Fact label="Check" value={checkKind(monitor.check_kind)} />}
                 <Fact label="When it doesn't pass" value={seriousness(monitor.severity)} />
                 {monitor.source_project && <Fact label="Part of" value={readable(monitor.source_project)} />}
                 {monitor.source_location && (
@@ -435,7 +437,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
             </div>
             <div className="p-4 space-y-2 text-xs">
               <Fact label="Kind" value={Kind.label} />
-              {monitor.check_kind && <Fact label="Check" value={readable(monitor.check_kind)} />}
+              {monitor.check_kind && <Fact label="Check" value={checkKind(monitor.check_kind)} />}
               <Fact label="When it doesn't pass" value={seriousness(monitor.severity)} />
               <Fact label="Watches" value={monitor.target_asset_keys.join(', ') || '—'} mono />
               {monitor.schedule && <Fact label="Runs" value={cronToWords(monitor.schedule) ?? monitor.schedule} />}
@@ -451,7 +453,8 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
             </div>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-lg">
+          {/* With Dagster+ open, Remove at the top makes a draft. */}
+          {!isDagsterPlus && <div className="bg-white border border-gray-200 rounded-lg">
             <div className="px-4 py-3 border-b border-gray-100">
               <h3 className="text-sm font-semibold text-gray-900">Delete</h3>
             </div>
@@ -473,7 +476,7 @@ export function MonitorDetailPage({ monitor, projectId, isDagsterPlus = false, o
                     : 'Deletes only this monitor. The table it watches and your other monitors stay as they are.'}
               </p>
             </div>
-          </div>
+          </div>}
         </div>
       )}
     </div>

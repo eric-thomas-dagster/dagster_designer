@@ -412,37 +412,6 @@ query DagsterPlusAgents($keys: [AssetKeyInput!]) {
 """
 
 
-ASSET_CHECKS_QUERY = """
-query DagsterPlusAssetChecks {
-  assetChecksOrError {
-    __typename
-    ... on AssetChecks {
-      checks {
-        name
-        description
-        assetKey { path }
-        canExecuteIndividually
-        executionForLatestMaterialization {
-          id
-          status
-          evaluation {
-            timestamp
-            severity
-            targetMaterialization { runId storageId timestamp }
-            metadataEntries {
-              label
-              description
-            }
-          }
-        }
-      }
-    }
-    ... on PythonError { message stack }
-  }
-}
-"""
-
-
 DEPLOYMENTS_QUERY = """
 query DagsterPlusDeployments {
   fullDeployments {
@@ -473,8 +442,8 @@ query DagsterPlusRepositories {
 
 # Asset checks are best fetched through assetNodes, which lets us
 # also pull hasAssetChecks + jobNames + a cursor-friendly limit.
-# The top-level assetChecksOrError we were using earlier isn't the
-# documented shape at the deployment layer.
+# There is no top-level assetChecksOrError
+# at the deployment layer.
 ASSET_NODES_WITH_CHECKS_QUERY = """
 query DagsterPlusAssetNodes($checkLimit: Int) {
   assetNodes {
@@ -908,6 +877,42 @@ query DagsterPlusAssetPartitionStatus($assetKey: AssetKeyInput!) {
         }
       }
     }
+  }
+}
+"""
+
+
+# Which parts an asset is made in, and what its split is called.
+ASSET_PARTS_QUERY = """
+query DagsterPlusAssetParts($assetKey: AssetKeyInput!) {
+  assetNodeOrError(assetKey: $assetKey) {
+    __typename
+    ... on AssetNode { isPartitioned partitionKeys partitionDefinition { type description } }
+  }
+}
+"""
+
+
+# What each asset can be told for one run.
+ASSET_RUN_SETTINGS_QUERY = """
+fragment DesignerSettingType on ConfigType {
+  __typename
+  ... on RegularConfigType { givenName }
+  ... on EnumConfigType { values { value } }
+  ... on ScalarUnionConfigType { scalarType { __typename ... on RegularConfigType { givenName } } }
+}
+query DagsterPlusRunSettings($assetKeys: [AssetKeyInput!]) {
+  assetNodes(assetKeys: $assetKeys) {
+    assetKey { path }
+    opName
+    configField { configType { ... on CompositeConfigType { fields {
+      name description isRequired defaultValueAsJson
+      configType {
+        ...DesignerSettingType
+        ... on ArrayConfigType { ofType { ...DesignerSettingType } }
+        ... on NullableConfigType { ofType { ...DesignerSettingType ... on ArrayConfigType { ofType { ...DesignerSettingType } } } }
+      }
+    } } } }
   }
 }
 """

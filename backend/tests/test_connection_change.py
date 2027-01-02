@@ -52,14 +52,16 @@ def test_a_draft_has_the_file_as_it_will_be(monkeypatch):
         def __init__(self, name): ...
         async def __aenter__(self): return self
         async def __aexit__(self, *a): ...
+        async def files(self, ref): return ["src/shop/defs/orders/defs.yaml", "src/shop/defs/orders/notes.md"]
 
     class Home:
         owner_repo, default_branch, defs_subdir = "me/shop", "main", "src/shop/defs"
 
     async def home(*a): return Home()
     async def branch(*a): return "main"
-    async def steps(*a): return {"orders": {"path": "src/shop/defs/orders/defs.yaml", "text": FILE, "doc": None}}
-    async def manifest(): return {"components": [{"id": "postgres_resource", "category": "resource", "schema_url": "u", "component_type": "dagster_community_components.PostgresResourceComponent"}]}
+    files = {"orders": {"path": "src/shop/defs/orders/defs.yaml", "text": FILE, "doc": None}}
+    async def steps(*a): return files
+    async def manifest(): return {"components": [{"id": "postgres_resource", "category": "resource", "schema_url": "u", "component_type": "dagster_community_components.PostgresResourceComponent"}, {"id": "rows", "component_type": "dagster_community_components.RowsComponent"}]}
     async def schema(url): return {"attributes": {"port": {"default": 5432}}}
     for where, name, what in ((plus_change, "home_of", home), (plus_change, "GitHub", Repo), (promotion_service, "_resolve_target_git_branch", branch), (plus_live, "_steps", steps),
                               (genie_service, "fetch_manifest", manifest), (genie_service, "_fetch_schema", schema), (dagster_plus_token, "project_token", lambda p: "x")):
@@ -74,3 +76,14 @@ def test_a_draft_has_the_file_as_it_will_be(monkeypatch):
             asyncio.run(connection_change.draft(project, "shop", "orders_db", settings))
     with pytest.raises(plus_change.ChangeError, match="written in Python"):
         asyncio.run(connection_change.look(project, "shop", "other"))
+
+    # Anything else that is live goes the same way, and can be taken out.
+    for path, text in {"raw": "type: dagster_community_components.RowsComponent\nattributes: {asset_name: raw, rows: 5}\n", "mine": "type: shop.Mine\nattributes: {asset_name: clean, upstream_asset_key: raw}\n"}.items():
+        files[path] = {"path": f"src/shop/defs/{path}/defs.yaml", "text": text, "doc": None}
+    own = asyncio.run(connection_change.look(project, "shop", "clean", "asset"))
+    assert own["component"] is None and own["type"] == "shop.Mine"
+    with pytest.raises(plus_change.ChangeError, match="mine still uses the name raw"):
+        asyncio.run(connection_change.draft(project, "shop", "raw", {"asset_name": "raw2", "rows": 5}, "asset"))
+    gone = asyncio.run(connection_change.removal(project, "shop", "clean", "asset"))
+    assert gone["edit"]["files"] == [{"path": "src/shop/defs/mine/defs.yaml", "before": files["mine"]["text"], "after": None}]
+    assert "Still used by mine" in asyncio.run(connection_change.removal(project, "shop", "raw", "asset"))["edit"]["why"]

@@ -2,6 +2,7 @@ import { LiveAgent } from './lib/liveAgent';
 import { startDagster } from './lib/dagsterUp';
 import { StillRunningNotice } from './components/StillRunning';
 import { expectsTask } from './lib/agentLink';
+import { ADD_LIVE } from './lib/addLive';
 import { focusOnMap } from './lib/mapFocus';
 import { SearchBox } from './components/SearchBox';
 import { IS_MAC } from './lib/platform';
@@ -67,6 +68,7 @@ import { pickTourAsset } from './lib/tour';
 import { cycleTab } from './lib/shortcuts';
 import { LocalFilePickerHost } from './components/LocalFilePicker';
 import { PreferencesHost, openPreferences } from './components/PreferencesDialog';
+import { EDIT_LIVE_EVENT } from './components/LiveChange';
 import { useProjectStore } from './hooks/useProject';
 import { useRunNotifications } from './hooks/useRunNotifications';
 import { useMapAfterRuns } from './hooks/useMapAfterRuns';
@@ -87,7 +89,7 @@ import type { WarehouseDialect } from './lib/recipeOps';
 import type { ComponentInstance } from './types';
 import { API_BASE, type LateRule, type PrimitiveCategory } from '@/services/api';
 import { dbg } from '@/lib/debug';
-import { lazyComponent, lazyPage } from './lib/lazyComponent';
+import { lazyComponent, lazyPage, loadPagesAhead } from './lib/lazyComponent';
 import { DropImportOverlay } from './components/DropImportOverlay';
 import { DeepLinkHost } from './components/DeepLinkHost';
 import { LiveRefreshHost } from './components/LiveRefreshHost';
@@ -629,12 +631,23 @@ function App() {
   const [primitiveToOpen, setPrimitiveToOpen] = useState<{ category: string; name: string; assetKey?: string } | null>(null);
   const [addComponentOpen, setAddComponentOpen] = useState(false);
   const [addComponentProducesFilter, setAddComponentProducesFilter] = useState<any[] | undefined>(undefined);
+  const [addComponentPicked, setAddComponentPicked] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const add = (e: Event) => { setAddComponentProducesFilter(undefined); setAddComponentPicked((e as CustomEvent<string>).detail); setAddComponentOpen(true); };
+    window.addEventListener(ADD_LIVE, add);
+    return () => window.removeEventListener(ADD_LIVE, add);
+  }, []);
   const [draftsPanelOpen, setDraftsPanelOpen] = useState(false);
   useEffect(() => {
     const show = () => { refreshDrafts(); setDraftsPanelOpen(true); };
     window.addEventListener('designer:open-drafts', show);
     return () => window.removeEventListener('designer:open-drafts', show);
   });
+  useEffect(() => {
+    const open = (e: Event) => setDraftAuthoring((e as CustomEvent<ConfigureAuthoringPayload>).detail);
+    window.addEventListener(EDIT_LIVE_EVENT, open);
+    return () => window.removeEventListener(EDIT_LIVE_EVENT, open);
+  }, []);
   // Header-level "Deploy"/"Push to GitHub" — reported as hidden when
   // buried in ProjectManager's "..." Actions menu (local projects) and
   // inside the Sandbox pill's popover (Dagster+ serverless publish).
@@ -850,7 +863,8 @@ function App() {
       if (id === 'app:search') { setSearching(true); return; }
       if (id === 'ai:focus') {
         // The AI bar lives on the Assets canvas: get there first, then let it mount before focusing.
-        setActiveMainTab('assets');
+        // It makes things on this computer. With Dagster+ open, questions go to the assistant on Ingestions, which can look things up there.
+        setActiveMainTab((currentProject as any)?.is_dagster_plus ? 'ingestions' : 'assets');
         setTimeout(() => window.dispatchEvent(new Event('designer:focus-ai')), 80);
         return;
       }
@@ -1571,6 +1585,13 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each project that is opened
   }, [currentProject?.id]);
 
+  // Once the project is on screen. It loads nothing the second time.
+  useEffect(() => {
+    if (!currentProject?.id) return;
+    const t = setTimeout(() => void loadPagesAhead(), 300);
+    return () => clearTimeout(t);
+  }, [currentProject?.id]);
+
   const navItems = [
     { value: 'home', label: 'Today', icon: Sun },
     { value: 'assets', label: 'Assets', icon: Network },
@@ -1722,7 +1743,7 @@ function App() {
                 <Search className="h-4 w-4 flex-shrink-0" />
                 {!navCollapsed && <><span className="flex-1 text-left">Search</span><kbd className="font-sans text-xs opacity-70">{keyParts('mod+k', IS_MAC).join(IS_MAC ? '' : '+')}</kbd></>}
               </button>
-              <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto" aria-label="Main navigation">
+              <Tabs.List className="flex-1 flex flex-col gap-0.5 px-2 py-3 overflow-y-auto [color-scheme:dark]" aria-label="Main navigation">
                 {navGroups.map((group, gi) => (
                   <div key={group.id} role="presentation" className={`flex flex-col gap-0.5 ${gi > 0 && simpleMode ? (navCollapsed ? 'mt-1 pt-1 border-t border-current/10' : 'mt-3') : ''}`}>
                   {group.heading && !navCollapsed && (
@@ -2153,6 +2174,7 @@ function App() {
               <GraphEditor
                 onNodeSelect={setSelectedNodeId}
                 onAddDataSource={setIngestionWizardType}
+                onAddCloudDataSource={setDraftAuthoring}
                 viewMode={assetsViewMode}
                 onViewModeChange={setAssetsViewMode}
                 onOpenAssetDetail={(id, tab) => { setDetailInitialTab(tab); setDetailNodeId(id); }}
@@ -2193,7 +2215,7 @@ function App() {
               onAddDataSource={setIngestionWizardType}
               onAddCloudDataSource={setDraftAuthoring}
               onEditComponent={setEditingComponent}
-              onOpenAsset={(assetKey) => { setActiveMainTab('assets'); setDetailNodeId(assetKey); }}
+              onOpenAsset={(assetKey, tab) => { setActiveMainTab('assets'); setDetailInitialTab(tab); setDetailNodeId(assetKey); }}
               onOpenRun={handleOpenRun}
               onNewPrimitiveForAsset={(category, assetKey) => openNewPrimitive(category, assetKey)}
             />
@@ -2365,7 +2387,7 @@ function App() {
           {/* Resources Tab Content */}
           <Tabs.Content value="resources" className="flex-1 overflow-hidden">
             <div className="h-full">
-              <ResourcesManager key={currentProject.id} onAddLive={() => { setAddComponentProducesFilter(['resource']); setAddComponentOpen(true); }} onEditLive={setDraftAuthoring} onOpenFile={handleOpenFile} onComponentInstalled={addFromElsewhere} onEditComponent={setEditingComponent}
+              <ResourcesManager key={currentProject.id} onAddLive={() => { setAddComponentProducesFilter(['resource']); setAddComponentOpen(true); }} onOpenFile={handleOpenFile} onComponentInstalled={addFromElsewhere} onEditComponent={setEditingComponent}
                 onAddStep={(type, category, attributes) => (category === 'ingestion' ? setIngestionWizardType(type, { attributes }) : setAddingComponentType(type, attributes))} />
             </div>
           </Tabs.Content>
@@ -2933,10 +2955,11 @@ function App() {
         <>
           <AddComponentModal
             open={addComponentOpen}
-            onOpenChange={setAddComponentOpen}
+            onOpenChange={(o) => { setAddComponentOpen(o); if (!o) setAddComponentPicked(undefined); }}
             projectId={currentProject.id}
             onConfigure={setDraftAuthoring}
             initialProducesFilter={addComponentProducesFilter}
+            picked={addComponentPicked}
           />
           {draftAuthoring && (
             <LiveAgent.Provider value={draftAuthoring.isAgent ? draftAuthoring.location : null}>
@@ -2956,8 +2979,8 @@ function App() {
               onSaveDraft={async (attributes) => {
                 if (draftAuthoring.changes) {
                   const { agentsApi, connectionsApi } = await import('./services/api');
-                  if (draftAuthoring.isAgent) await agentsApi.draftDeployed(currentProject.id, { code_location: draftAuthoring.location, agent: draftAuthoring.changes, attributes });
-                  else await connectionsApi.draftLive(currentProject.id, { code_location: draftAuthoring.location, name: draftAuthoring.changes, attributes });
+                  if (draftAuthoring.isAgent && !draftAuthoring.live) await agentsApi.draftDeployed(currentProject.id, { code_location: draftAuthoring.location, agent: draftAuthoring.changes, attributes });
+                  else if (draftAuthoring.live) await connectionsApi.draftLive(currentProject.id, { ...draftAuthoring.live, attributes });
                   notify.success('Saved as a draft. It changes on Dagster+ once its pull request is merged.');
                   refreshDrafts();
                   setDraftsPanelOpen(true);

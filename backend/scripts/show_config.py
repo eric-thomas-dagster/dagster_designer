@@ -1,189 +1,68 @@
 #!/usr/bin/env python3
-"""
-Helper script to extract config schema and defaults for a Dagster asset.
+"""The run settings each asset takes, as plain fields: `python -m scripts.show_config <project_module> <asset_key>...`
 
-Usage:
-    python -m scripts.show_config <project_module> <asset_key>
-
-Example:
-    python -m scripts.show_config project_abc123_my_project my_asset_key
+Prints one line of JSON: {"steps": [{"asset_key", "op_name", "fields": [{"name", "kind", "description", "required",
+"default", "choices"}]}]}. Assets without run settings are left out. `kind` is text, whole, number, yes_no, choice, list or other.
 """
-import sys
-import json
 import importlib
-from dagster._config import ConfigType
+import json
+import sys
+
+SCALARS = {"String": "text", "Int": "whole", "Float": "number", "Bool": "yes_no"}
 
 
-def serialize_config_type(config_type: ConfigType, max_depth=10, current_depth=0):
-    """Convert a ConfigType to JSON-serializable format."""
-    if current_depth >= max_depth:
-        return {"error": "Max depth reached"}
-
-    result = {
-        "kind": config_type.kind.name if hasattr(config_type, 'kind') else None,
-        "description": config_type.description if hasattr(config_type, 'description') else None,
-    }
-
-    # Handle different config type kinds
-    if hasattr(config_type, 'fields'):
-        # Shape/Permissive config with fields
-        fields_info = {}
-        for field_name, field_def in config_type.fields.items():
-            field_info = {
-                "is_required": field_def.is_required,
-                "description": field_def.description if hasattr(field_def, 'description') else None,
-            }
-
-            if hasattr(field_def, 'config_type'):
-                field_info["config_type"] = serialize_config_type(
-                    field_def.config_type,
-                    max_depth,
-                    current_depth + 1
-                )
-
-            # Get default value if available
-            if hasattr(field_def, 'default_value'):
-                try:
-                    field_info["default_value"] = serialize_default(field_def.default_value)
-                except Exception:
-                    pass
-
-            fields_info[field_name] = field_info
-
-        result["fields"] = fields_info
-
-    elif hasattr(config_type, 'inner_type'):
-        # Array or Noneable
-        result["inner_type"] = serialize_config_type(
-            config_type.inner_type,
-            max_depth,
-            current_depth + 1
-        )
-
-    elif hasattr(config_type, 'key_type') and hasattr(config_type, 'value_type'):
-        # Map
-        result["key_type"] = serialize_config_type(
-            config_type.key_type,
-            max_depth,
-            current_depth + 1
-        )
-        result["value_type"] = serialize_config_type(
-            config_type.value_type,
-            max_depth,
-            current_depth + 1
-        )
-
-    return result
+def kind_of(config_type) -> tuple[str, list | None]:
+    """What to ask for, and the choices when it is one of a few."""
+    kind = getattr(config_type.kind, "name", "")
+    if kind == "NONEABLE":
+        return kind_of(config_type.inner_type)
+    if kind == "SCALAR_UNION":  # text that may also be read from an environment variable
+        return kind_of(config_type.scalar_type)
+    if kind == "ENUM":
+        return "choice", list(config_type.config_values)
+    if kind == "ARRAY":
+        return ("list" if kind_of(config_type.inner_type)[0] == "text" else "other"), None
+    return SCALARS.get(getattr(config_type, "given_name", None) or "", "other"), None
 
 
-def serialize_default(config):
-    """Convert dagster config default values into JSON serializable objects."""
-    if isinstance(config, dict):
-        return {k: serialize_default(v) for k, v in config.items()}
-    if isinstance(config, list):
-        return [serialize_default(v) for v in config]
-    if isinstance(config, (str, int, float, bool, type(None))):
-        return config
-    # For other types, convert to string
-    return str(config)
+def plain(value):
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    return value if isinstance(value, (str, int, float, bool, type(None))) else str(value)
+
+
+def fields_of(config_type) -> list[dict]:
+    asked = []
+    for name, field in (getattr(config_type, "fields", None) or {}).items():
+        kind, choices = kind_of(field.config_type)
+        asked.append({"name": name, "kind": kind, "description": field.description, "required": field.is_required,
+                      "default": plain(field.default_value) if field.default_provided else None, "choices": choices})
+    return asked
+
+
+def settings_of(defs, asset_keys: list[str]) -> list[dict]:
+    from dagster import AssetKey, OpDefinition
+    wanted = {AssetKey(k.split("/")): k for k in asset_keys}
+    steps, seen = [], set()
+    for asset in defs.assets or []:
+        op = getattr(asset, "node_def", None)
+        found = [wanted[k] for k in getattr(asset, "keys", []) if k in wanted]
+        if not found or not isinstance(op, OpDefinition) or op.name in seen or op.config_schema is None:
+            continue
+        seen.add(op.name)  # one op can make several assets, and is set once
+        fields = fields_of(op.config_schema.config_type)
+        if fields:
+            steps.append({"asset_key": sorted(found)[0], "op_name": op.name, "fields": fields})
+    return steps
 
 
 def main():
-    if len(sys.argv) != 3:
-        print(json.dumps({
-            "error": "Usage: python -m scripts.show_config <project_module> <asset_key>"
-        }))
-        sys.exit(1)
-
-    project_module = sys.argv[1]
-    asset_key = sys.argv[2]
-
-    try:
-        # Import the project's definitions module
-        definitions_module = importlib.import_module(f"{project_module}.definitions")
-        defs = definitions_module.defs
-
-        # Modern dg/component-based projects commonly export defs via the
-        # @definitions decorator, which wraps the real Definitions in a
-        # callable LazyDefinitions rather than the Definitions object
-        # itself (a real Definitions is never callable) -- see the same
-        # fix in preview_asset.py for how this was confirmed live.
-        if callable(defs):
-            defs = defs()
-
-        # Get the asset - iterate through asset definitions
-        from dagster import AssetKey
-
-        target_asset_key = AssetKey(asset_key.split("/"))
-        assets_def = None
-        op_def = None
-
-        # Search through all asset definitions
-        if hasattr(defs, 'assets') and defs.assets:
-            for asset in defs.assets:
-                if hasattr(asset, 'keys'):
-                    # Multi-asset
-                    if target_asset_key in asset.keys:
-                        assets_def = asset
-                        op_def = asset.node_def if hasattr(asset, 'node_def') else None
-                        break
-                elif hasattr(asset, 'key'):
-                    # Single asset
-                    if asset.key == target_asset_key:
-                        assets_def = asset
-                        op_def = asset.node_def if hasattr(asset, 'node_def') else None
-                        break
-
-        if assets_def is None:
-            print(json.dumps({
-                "asset_key": asset_key,
-                "has_config": False,
-                "error": "Asset not found"
-            }))
-            sys.exit(0)
-
-        # Get the config schema from the op definition
-        config_schema = None
-        if op_def and hasattr(op_def, 'config_schema'):
-            config_schema = op_def.config_schema
-
-        if config_schema is None:
-            print(json.dumps({
-                "asset_key": asset_key,
-                "has_config": False,
-                "config_schema": None,
-                "default_config": None
-            }))
-        else:
-            # Serialize the config schema
-            schema_info = serialize_config_type(config_schema.config_type)
-
-            # Extract default config
-            default_config = None
-            try:
-                default_value = config_schema.default_value
-                if default_value is not None:
-                    default_config = serialize_default(default_value)
-            except Exception as e:
-                schema_info["default_value_error"] = str(e)
-
-            result = {
-                "asset_key": asset_key,
-                "has_config": True,
-                "config_schema": schema_info,
-                "default_config": default_config
-            }
-
-            print(json.dumps(result, indent=2))
-
-    except Exception as e:
-        import traceback
-        print(json.dumps({
-            "error": str(e),
-            "error_type": type(e).__name__,
-            "traceback": traceback.format_exc()
-        }))
-        sys.exit(1)
+    defs = importlib.import_module(f"{sys.argv[1]}.definitions").defs
+    if callable(defs):  # the @definitions decorator gives a function that makes them
+        defs = defs()
+    print(json.dumps({"steps": settings_of(defs, sys.argv[2:])}))
 
 
 if __name__ == "__main__":

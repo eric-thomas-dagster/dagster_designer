@@ -1,6 +1,6 @@
 """API endpoints for community component templates."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 import asyncio
 import httpx
@@ -18,6 +18,7 @@ from ..core.uv_binary import find_uv_binary, env_with_bundled_uv_on_path, projec
 from ..services.genie_service import fetch_manifest
 from ..core import offline_bundle
 from ..services import branding, system_tools
+from ..services.local_only import local_only
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 
@@ -631,6 +632,7 @@ class UndoSaveRequest(BaseModel):
 @router.post("/undo-save")
 async def undo_save(request: UndoSaveRequest):
     """Puts a step back to what it was before a `check_later` save. A step that was changed again since is left alone."""
+    local_only(request.project_id)
     kept = _undos.pop(request.token, None)
     project = project_service.get_project(request.project_id)
     if not kept or kept[0] != request.project_id or not project:
@@ -658,6 +660,7 @@ async def configure_component(
     request: InstallComponentRequest
 ):
     """Configure an installed community component by updating its YAML file."""
+    local_only(request.project_id)
     await project_service.wait_until_installed(request.project_id)
     try:
         # Get project
@@ -1019,7 +1022,7 @@ async def _latest_library_release(at_least: str | None = None) -> str | None:
         return None
 
 
-@router.post("/library-version/{project_id}/upgrade")
+@router.post("/library-version/{project_id}/upgrade", dependencies=[Depends(local_only)])
 async def upgrade_library_version(project_id: str):
     """Upgrade the project's dagster-community-components to the latest release (the same `uv add` path a component
     install uses when the package lacks it). A `==` pin is moved to the latest release, so the project stays pinned."""
@@ -1388,6 +1391,7 @@ async def install_component(
     3. Install requirements.txt dependencies
     4. Use dg scaffold defs to register component instance
     """
+    local_only(request.project_id)
     try:
         print(f"[Install] Starting installation of component: {component_id}")
         print(f"[Install] Request config: {request.dict()}")
@@ -1625,6 +1629,7 @@ async def install_component_via_cli(
     """One install per project at a time. Every install runs the CLI, which writes a stub into a folder named after the
     component id and then moves it to the instance's name; two installs of the same component (an Agent Builder plan
     with three `openai_agent` reviewers sent them all at once) collided there and all but one failed with a 500."""
+    local_only(request.project_id)
     import asyncio
     if project_service.still_installing(request.project_id) and request.template_only and request.packages_later:
         project = project_service.get_project(request.project_id)
@@ -2280,6 +2285,7 @@ async def install_components_batch(request: BatchInstallRequest):
     instance_name, ok, component_type, defs_yaml, dropped_attributes, error}], dependencies, missing_system_deps,
     warnings, timings}. `valid` is True/False when the load settled it and None when it couldn't (timeout, no venv): a
     confirmed failure removes the instances this call added again (`rolled_back`); an inconclusive one leaves them."""
+    local_only(request.project_id)
     lock = _install_endpoint_locks.setdefault(request.project_id, asyncio.Lock())
     async with lock:
         _install_progress[request.project_id] = "Getting ready…"
@@ -2657,6 +2663,7 @@ async def update_component_instance_attributes(instance_id: str, request: Update
     an LLM-authored edit (Dagster AI's "edit" picks) doesn't land
     near-miss field names that fail component validation.
     """
+    local_only(request.project_id)
     project = project_service.get_project(request.project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")

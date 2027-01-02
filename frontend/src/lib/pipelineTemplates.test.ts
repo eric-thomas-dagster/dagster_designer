@@ -170,3 +170,14 @@ describe('a list nobody filled in', () => {
     expect(fillIn('{{hide||none}}', { hide: '' })).not.toEqual([]);
   });
 });
+
+describe('a report in its own currency', () => {
+  const t = PIPELINE_TEMPLATES.find((x) => x.id === 'site_report')!;
+  const page = (more: object) => buildPipeline(t, { ...firstAnswers(t, 'report'), file: 'a.csv', title: 'T', date: 'd', value: 'v', group: 'g', ...more }, 'report', { provider: 'anthropic', model: 'm' } as any, [] as any).find((i) => i.component_id === 'static_site')!;
+  const money = (i: any) => [i.attributes.pages[0].summary.currency, i.attributes.pages[1].dashboard.currency];
+  it('goes to both pages, with a library that knows it', () => {
+    expect(money(page({ format: 'currency', currency: 'EUR' }))).toEqual(['EUR', 'EUR']);
+    expect(money(page({ format: 'compact' }))).toEqual(['USD', 'USD']);
+    expect(page({}).needs_version).toBe('0.10.353');
+  });
+});

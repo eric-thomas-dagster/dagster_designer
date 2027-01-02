@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..core.project_files import SKIP_DIRS, find_files
 from ..services import dbt_edit, dbt_mesh, dbt_on_dagster, dbt_outside, dbt_suggest
 from ..services.project_service import project_service
+from ..services.local_only import local_only
 from .projects import _load_dbt_artifact, _resolve_dbt_root_for_write
 
 router = APIRouter(prefix="/projects", tags=["dbt"])
@@ -83,7 +84,7 @@ class Save(BaseModel):
     models: list[SaveModel]
 
 
-@router.post("/{project_id}/dbt/describe")
+@router.post("/{project_id}/dbt/describe", dependencies=[Depends(local_only)])
 async def describe(project_id: str, body: Save) -> dict:
     """Writes descriptions and tests into the project's yml files. All of it, or nothing when dbt can't read the result."""
     _, root, dbt_root = _places(project_id, body.dbt_relative_path)
@@ -134,7 +135,7 @@ def _component_of(root: Path, dbt_root: Path) -> Path | None:
     return None
 
 
-@router.post("/{project_id}/dbt/on-map")
+@router.post("/{project_id}/dbt/on-map", dependencies=[Depends(local_only)])
 async def on_map(project_id: str, body: OnMap) -> dict:
     """Makes every model of a dbt project an asset here, so it runs, is scheduled and keeps its history like everything else."""
     from .dagster import InstallComponentRequest, install_component

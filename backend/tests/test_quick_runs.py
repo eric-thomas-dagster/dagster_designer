@@ -94,3 +94,18 @@ def test_steps_that_share_a_duckdb_file_take_turns(tmp_path):
     for n in p.graph.nodes[:2]:
         n.data["component_id"] = "one_dbt_project"  # its models are one step
     assert quick_runs.in_one_process(p, tmp_path, ["a", "b", "c"], None) is None
+
+
+def test_a_job_lets_steps_that_share_a_duckdb_file_take_turns(tmp_path):
+    p = project([], "a", "b", "c")
+    for n in p.graph.nodes[:2]:
+        n.data["kinds"] = ["duckdb"]
+    for job, keys in (("both", "[a, b]"), ("one", "[a, c]"), ("by_group", "['group:x']")):
+        (tmp_path / "src" / job).mkdir(parents=True)
+        (tmp_path / "src" / job / "defs.yaml").write_text(f"type: x.AssetJobComponent\nattributes: {{job_name: {job}, asset_keys: {keys}}}\n", encoding="utf-8")
+    turns = {"execution": {"config": {"multiprocess": {"max_concurrent": 1}}}}
+    of = lambda job, config=None: quick_runs.job_config(p, tmp_path, job, config)  # noqa: E731
+    assert of("both", {"ops": {}}) == {"ops": {}, **turns}
+    assert of("one") is None
+    assert of("by_group") == of("written_in_python") == turns  # what it runs can't be told, so it might be both
+    assert of("both", {"execution": {"config": {}}}) == {"execution": {"config": {}}}

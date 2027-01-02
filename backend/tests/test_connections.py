@@ -216,3 +216,10 @@ def test_a_slack_bot_that_only_posts_works(project, monkeypatch, tmp_path):
     assert "bottom of its details" in str(e.value) and "channels:read permission" in str(e.value) and "groups:read" not in str(e.value)
     said["error"] = "token_revoked"
     assert not asyncio.run(api.test_connection("p", "slack"))["ok"]
+
+
+def test_one_thing_is_not_said_as_many():
+    assert connections.counted(1, "tables in a database") == "1 table in a database"
+    assert connections.counted(1, "people in Slack") == "1 person in Slack"
+    assert connections.counted(1, "columns of a table") == "1 column of a table"
+    assert connections.counted(2, "GitHub repositories") == "2 GitHub repositories"

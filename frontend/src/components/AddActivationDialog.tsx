@@ -9,6 +9,7 @@ import {
 import { useProjectStore } from '@/hooks/useProject';
 import { API_BASE } from '@/services/api';
 import { current } from '../lib/ingestionCatalog';
+import { addLive } from '../lib/addLive';
 import { sayNotAdded, installViaCli } from '../lib/installViaCli';
 
 interface ManifestComponent {
@@ -73,6 +74,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
   const install = useMutation({
     mutationFn: async (componentId: string) => {
       if (!currentProject) throw new Error('No project selected');
+      if (currentProject.is_dagster_plus) { addLive(componentId); return null; }
       setInstallingId(componentId);
       const res = await installViaCli(componentId, {
         method: 'POST',
@@ -84,6 +86,7 @@ export function AddActivationDialog({ open, onOpenChange, onTargetPicked }: AddA
       return body as { component_type: string };
     },
     onSuccess: async (data) => {
+      if (!data) { onOpenChange(false); return; }
       if (currentProject) {
         void queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject.id] });
       }

@@ -1,5 +1,6 @@
 import { FoldedPanel, HidePanel } from './SidePanel';
 import { CellValue } from './CellValue';
+import { columnTypeWord } from '@/lib/columnType';
 import { expectSteps } from '@/lib/stepEdits';
 import React, { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -53,11 +54,11 @@ interface DataPreviewModalProps {
   /** Optional initial mode. AssetIOPanel's "Transform" button opens the modal
       pre-flipped to transform mode instead of view. */
   initialMode?: 'view' | 'transform' | 'profile';
-  /** Open the Launchpad for a partitioned asset -- only wired up where the
+  /** Open the run dialog for a partitioned asset -- only wired up where the
    *  caller already has one available (GraphEditor). Where it's not, Run
    *  to here just tells the user where to go instead of materializing
    *  blind and failing. */
-  onOpenLaunchpad?: (assetKey: string) => void;
+  onOpenRunDialog?: (assetKey: string) => void;
   /** Offer to train a model on the transformer asset just created/updated.
    *  This is the "ML handoff" -- the moment you've just cleaned up a
    *  DataFrame in the real Transform UI is exactly when you'd want to
@@ -118,7 +119,7 @@ export function DataPreviewModal({
   existingComponentId,
   existingPipeline,
   initialMode = 'view',
-  onOpenLaunchpad,
+  onOpenRunDialog,
   onHandoffToAutoML,
   onHandoffToJoin,
 }: DataPreviewModalProps) {
@@ -567,8 +568,8 @@ export function DataPreviewModal({
   // preview came back with "not materialized". Keeps the click count low.
   const handleRunToHere = async (target: string = assetKey) => {
     if (await partitionsApi.isPartitioned(projectId, target)) {
-      if (onOpenLaunchpad) {
-        onOpenLaunchpad(target);
+      if (onOpenRunDialog) {
+        onOpenRunDialog(target);
       } else {
         notify.info(`${target} runs one part at a time, such as a day. Run it from the map, where you can choose which.`);
       }
@@ -2410,7 +2411,7 @@ export function DataPreviewModal({
                                     <span className="w-4 h-4 flex-shrink-0" title="Derived / aggregation output" />
                                   )}
                                   <span className="text-sm text-gray-700 flex-1 truncate" title={col}>{col}</span>
-                                  {dtype && <span className="text-[10px] text-gray-500">{dtype}</span>}
+                                  {dtype && <span className="text-[10px] text-gray-500" title={dtype}>{columnTypeWord(dtype) ?? dtype}</span>}
                                 </div>
                                 {displayData?.data && (
                                   <div className="pl-6">
@@ -4415,8 +4416,8 @@ export function DataPreviewModal({
                                   <span className="truncate">{col}</span>
                                   {/* Collapsed: fill bar + "text · 2 blank"; expanded: the full profile */}
                                   {statsExpanded && displayData.dtypes && displayData.dtypes[col] && (
-                                    <span className="text-[10px] text-gray-500 font-normal mt-0.5">
-                                      {displayData.dtypes[col]}
+                                    <span className="text-[10px] text-gray-500 font-normal mt-0.5" title={displayData.dtypes[col]}>
+                                      {columnTypeWord(displayData.dtypes[col]) ?? displayData.dtypes[col]}
                                     </span>
                                   )}
                                   {displayData.data && (statsExpanded ? (

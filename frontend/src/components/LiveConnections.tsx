@@ -1,35 +1,13 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { KeyRound, Loader2, Pencil, Plug, Plus } from 'lucide-react';
-import { authoredApi, connectionsApi, type LiveConnection } from '@/services/api';
+import { KeyRound, Plug, Plus } from 'lucide-react';
+import { connectionsApi, type LiveConnection } from '@/services/api';
 import { readable } from '@/lib/agentFlow';
 import { usedBy } from '@/lib/liveConnections';
-import type { ConfigureAuthoringPayload } from './AddComponentModal';
+import { LiveChange } from './LiveChange';
 import { RefreshButton } from './RefreshButton';
 
-/** What is wrong, with an address in it as a link. */
-const linked = (text: string) => text.split(/(https:\/\/\S+)/).map((t, i) => (i % 2 ? <a key={i} href={t} target="_blank" rel="noreferrer" className="break-all underline">{t.replace('https://github.com/', '')}</a> : t));
-
-function Card({ c, projectId, deployment, onKeys, onEdit }: { c: LiveConnection; projectId: string; deployment?: string | null; onKeys: () => void; onEdit?: (change: ConfigureAuthoringPayload) => void }) {
-  const [opening, setOpening] = useState(false);
-  const [problem, setProblem] = useState('');
-  const edit = async () => {
-    setOpening(true);
-    setProblem('');
-    try {
-      const now = await connectionsApi.liveSettings(projectId, c.code_location, c.name);
-      const { type, schema } = await authoredApi.libraryType(projectId, now.component);
-      onEdit!({
-        componentType: type, displayName: c.name, changes: c.name, initialAttributes: now.attributes, location: c.code_location, deployment: deployment ?? null, target: 'cloud_draft',
-        schema: { type, name: c.name, module: '', description: c.about, category: 'resource', attributes: {}, schema } as ConfigureAuthoringPayload['schema'],
-        availableAssets: [], availableJobs: [], availableSchedules: [], availableSensors: [],
-      });
-    } catch (e: any) {
-      setProblem(e?.response?.data?.detail || 'Its settings could not be read. Try again.');
-    } finally {
-      setOpening(false);
-    }
-  };
+function Card({ c, projectId, deployment, onKeys }: { c: LiveConnection; projectId: string; deployment?: string | null; onKeys: () => void }) {
   return (
     <li className="rounded-lg border border-gray-200 bg-white p-4">
       <div className="flex items-start gap-3">
@@ -51,20 +29,15 @@ function Card({ c, projectId, deployment, onKeys, onEdit }: { c: LiveConnection;
               ))}
             </ul>
           )}
-          {problem && <p role="alert" className="mt-2 text-xs text-amber-800">{linked(problem)}</p>}
         </div>
-        {onEdit && (
-          <button type="button" onClick={() => void edit()} disabled={opening} aria-label={`Edit ${c.name}`} title="Edit. The change becomes a pull request." className="shrink-0 rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50">
-            {opening ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Pencil className="h-4 w-4" aria-hidden />}
-          </button>
-        )}
+        <LiveChange projectId={projectId} deployment={deployment} location={c.code_location} name={c.name} kind="connection" icons />
       </div>
     </li>
   );
 }
 
 /** What a Dagster+ deployment connects to, by the project it belongs to. */
-export function LiveConnections({ projectId, deployment, onKeys, onAdd, onEdit }: { projectId: string; deployment?: string | null; onKeys: () => void; onAdd?: () => void; onEdit?: (change: ConfigureAuthoringPayload) => void }) {
+export function LiveConnections({ projectId, deployment, onKeys, onAdd }: { projectId: string; deployment?: string | null; onKeys: () => void; onAdd?: () => void }) {
   const [only, setOnly] = useState('');
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['live-connections', projectId, deployment],
@@ -99,10 +72,10 @@ export function LiveConnections({ projectId, deployment, onKeys, onAdd, onEdit }
             return (
               <section key={l} aria-label={l} className="mt-6">
                 <h3 className="text-sm font-semibold text-gray-900">{l}</h3>
-                {logins.length > 0 && <ul className="mt-2 grid gap-3 lg:grid-cols-2">{logins.map((c) => <Card key={c.name} c={c} projectId={projectId} deployment={deployment} onKeys={onKeys} onEdit={onEdit} />)}</ul>}
+                {logins.length > 0 && <ul className="mt-2 grid gap-3 lg:grid-cols-2">{logins.map((c) => <Card key={c.name} c={c} projectId={projectId} deployment={deployment} onKeys={onKeys} />)}</ul>}
                 {tools.length > 0 && <>
                   <h4 className="mb-1.5 mt-3 text-xs font-medium text-gray-700">Tools for agents</h4>
-                  <ul className="grid gap-3 lg:grid-cols-2">{tools.map((c) => <Card key={c.name} c={c} projectId={projectId} deployment={deployment} onKeys={onKeys} onEdit={onEdit} />)}</ul>
+                  <ul className="grid gap-3 lg:grid-cols-2">{tools.map((c) => <Card key={c.name} c={c} projectId={projectId} deployment={deployment} onKeys={onKeys} />)}</ul>
                 </>}
               </section>
             );

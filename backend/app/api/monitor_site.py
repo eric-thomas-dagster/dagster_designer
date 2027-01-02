@@ -21,10 +21,11 @@ import re
 from typing import Any, Literal, Optional
 
 import yaml
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.services.project_service import project_service
+from app.services.local_only import local_only
 
 router = APIRouter(prefix="/monitor-site", tags=["monitor-site"])
 
@@ -373,7 +374,7 @@ async def preview_monitor_site(project_id: str, req: MonitorSiteRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.post("/{project_id}")
+@router.post("/{project_id}", dependencies=[Depends(local_only)])
 async def create_monitor_site(project_id: str, req: MonitorSiteRequest):
     """Install both components (template only) and write each instance through /templates/configure."""
     from app.api.templates_registry import InstallComponentRequest, configure_component, install_component_via_cli

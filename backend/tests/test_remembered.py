@@ -57,3 +57,35 @@ def test_something_made_without_a_run_counts_too(tmp_path):
     conn.commit()
     conn.close()
     assert before and remembered.runs_mark(home) != before
+
+
+def test_the_last_run_of_each_asset_is_only_read_again_after_a_run(tmp_path, monkeypatch):
+    import asyncio
+    import subprocess
+    from types import SimpleNamespace as NS
+
+    from app.api import projects
+
+    home = tmp_path / ".designer_dagster_home"
+    home.mkdir()
+    home_with_runs(home, "SUCCESS")
+    python = projects.venv_bin_path(tmp_path / ".venv", "python")
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    reads = []
+
+    def read(*a, **k):
+        reads.append(1)
+        return NS(returncode=0, stdout='{"sales": {"status": "%s"}}' % ("success" if len(reads) == 1 else "failure"))
+
+    monkeypatch.setattr(subprocess, "run", read)
+    monkeypatch.setattr(projects.project_service, "_get_project_dir", lambda p: tmp_path)
+
+    def status():
+        node = NS(node_kind="asset", data={"asset_key": "sales"})
+        asyncio.run(projects._merge_local_last_run_status(NS(id="p", graph=NS(nodes=[node]))))
+        return node.data["last_run_status"]
+
+    assert [status(), status(), len(reads)] == ["success", "success", 1]
+    home_with_runs(home, "FAILURE")
+    assert [status(), len(reads)] == ["failure", 2]

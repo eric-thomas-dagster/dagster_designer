@@ -60,8 +60,11 @@ const told = new Map<string, number>();
 /** Whether the click that ran these has just said "Done", so nothing needs to say it a second time. */
 export const justAnnounced = (assetKeys: string[]): boolean => assetKeys.some((k) => Date.now() - (told.get(k) ?? 0) < 60_000);
 
+/** A click here ran these, and says itself how that went. */
+export const willTell = (assetKeys: string[]): void => assetKeys.forEach((k) => told.set(k.replace(/^\++|\++$/g, ''), Date.now()));
+
 export function announceRan(assetKeys: string[]): void {
-  assetKeys.forEach((k) => told.set(k, Date.now()));
+  willTell(assetKeys);
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(ASSETS_RAN_EVENT, { detail: { assetKeys } }));
 }
 

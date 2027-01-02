@@ -230,6 +230,7 @@ async def deployments(project_id: str):
             project.dagster_plus_deployment or "",
             project_dagster_plus_token(project),
             DEPLOYMENTS_LIST_QUERY,
+            region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
@@ -361,6 +362,7 @@ async def _location_has_app_managed_types(project, location_name: str, deploymen
             project_dagster_plus_token(project),
             CLOUD_COMPONENT_TYPES_QUERY,
             {"locationName": location_name},
+            region=project.dagster_plus_region,
         )
     except DagsterPlusError:
         return False
@@ -407,6 +409,7 @@ async def component_types(
             project_dagster_plus_token(project),
             CLOUD_COMPONENT_TYPES_QUERY,
             {"locationName": location},
+            region=project.dagster_plus_region,
         )
         return _shape_component_types({"data": data}, list_field="componentTypes")
     except DagsterPlusError as e:
@@ -464,6 +467,7 @@ async def assets(
             dep,
             project_dagster_plus_token(project),
             ASSET_NODES_QUERY,
+            region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))
@@ -509,6 +513,7 @@ async def primitives(
             dep,
             project_dagster_plus_token(project),
             PRIMITIVES_QUERY,
+            region=project.dagster_plus_region,
         )
     except DagsterPlusError as e:
         raise HTTPException(status_code=502, detail=str(e))

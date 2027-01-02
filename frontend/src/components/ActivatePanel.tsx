@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Send, Plus, CheckCircle2, XCircle, Clock, AlertTriangle, Play, Loader2, TrendingUp, Activity } from 'lucide-react';
 import { useProjectStore } from '@/hooks/useProject';
+import { runLive } from '@/lib/liveRun';
+import { liveSends } from '@/lib/liveSends';
 import { assetsApi, projectsApi, API_BASE } from '@/services/api';
 import { EmptyPage } from './EmptyPage';
 import { PageHeader } from './PageHeader';
@@ -54,6 +56,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
     staleTime: 15 * 60 * 1000,
   });
 
+  const onPlus = !!currentProject?.is_dagster_plus;
   const reverseEtlIds = useMemo(
     () => new Set((manifest?.components ?? []).filter((c) => (c.category || '').toLowerCase() === 'reverse_etl').map((c) => c.id)),
     [manifest],
@@ -67,8 +70,17 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
     staleTime: 15_000,
   });
 
+  const { data: made, refetch: reloadMade } = useQuery({ queryKey: ['last-made', currentProject?.id], queryFn: () => projectsApi.lastMade(currentProject!.id), enabled: onPlus, staleTime: 30_000 });
+
   const activations = useMemo(() => {
     if (!currentProject) return [];
+    if (onPlus) return liveSends(currentProject.graph.nodes, [...reverseEtlIds]).map(({ key, tool }) => {
+      const last = made?.assets[key];
+      return {
+        component: { id: key, label: key.split('/').pop()!, component_type: tool, attributes: {}, is_asset_factory: false } as ComponentInstance, assetKey: key, configured: true,
+        lastRun: last && { ts: last.at ? new Date(last.at * 1000).toISOString() : null, status: last.ok ? 'success' : 'failure' },
+      };
+    });
     return currentProject.components
       .filter((c) => reverseEtlIds.has(extractComponentId(c.component_type)))
       .map((c) => {
@@ -80,7 +92,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
         );
         return { component: c, assetKey, lastRun, configured };
       });
-  }, [currentProject, reverseEtlIds, history]);
+  }, [currentProject, reverseEtlIds, history, onPlus, made]);
 
   // KPI band + trend, mirroring IngestionsPanel's "state of your fleet"
   // treatment -- same shared event log (assetsApi.ingestionHistory is
@@ -138,6 +150,12 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
   const handleRun = async (assetKey: string, componentId: string) => {
     if (!currentProject) return;
     setRunningId(componentId);
+    if (onPlus) {
+      const node = currentProject.graph.nodes.find((n) => n.data.asset_key === assetKey);
+      await runLive(currentProject, { ...(node?.data as any), asset_key: assetKey }, { pickPart: () => onOpenAsset(assetKey), done: () => void reloadMade() });
+      setRunningId(null);
+      return;
+    }
     try {
       const r = await projectsApi.materialize(currentProject.id, [assetKey]);
       if (!r.success) {
@@ -173,7 +191,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
           Put a finished table to work: update your CRM, add rows to a Google Sheet, or fill a list in your email tool, each time it is made.
         </EmptyPage>
       ) : <>
-      <AiAssistantPanel
+      {!onPlus && <AiAssistantPanel
         key={currentProject.id}
         subtitle="What sends data out, what fails, and what else you could send."
         suggestions={['Is anything failing?', 'What has never run?', 'What else could I send out?', 'What still needs filling in?']}
@@ -181,10 +199,10 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
         ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'activate', { question: q, history: h }).then((r) => ({ answer: r.answer, toolsUsed: r.tools_used }))}
         onOpenRef={onOpenAsset}
         refIcon={Send}
-      />
+      />}
 
       <div className="px-8 py-6 space-y-4">
-        <div className="flex items-center justify-between">
+        {!onPlus && <><div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-gray-900">Overview</h2>
           <div className="flex items-center gap-0.5 bg-gray-100 rounded p-0.5">
             {(['24h', '7d', '30d'] as const).map((w) => (
@@ -232,7 +250,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
           />
         </div>
 
-        <TrendChart trend={trend} window={window} title="Activation activity" rowsLegendLabel="rows synced" emptyHint="Sync an activation target to start populating this chart." />
+        <TrendChart trend={trend} window={window} title="Activation activity" rowsLegendLabel="rows synced" emptyHint="Sync an activation target to start populating this chart." /></>}
 
         <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-100 flex items-center gap-2">
@@ -264,7 +282,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
                     onClick={(e) => {
                       const target = e.target as HTMLElement;
                       if (target.closest('button')) return;
-                      onEditComponent(component);
+                      if (onPlus) onOpenAsset(assetKey); else onEditComponent(component);
                     }}
                   >
                     <td className="px-4 py-2.5">
@@ -273,7 +291,7 @@ export function ActivatePanel({ onAddActivationTarget, onEditComponent, onOpenAs
                     </td>
                     <td className="px-4 py-2.5 text-xs text-gray-500 font-mono">{extractComponentId(component.component_type)}</td>
                     <td className="px-4 py-2.5 text-xs text-gray-700">
-                      {lastRun ? new Date(lastRun.ts).toLocaleString() : <span className="text-gray-400 italic">{noRuns ?? 'never run'}</span>}
+                      {lastRun ? (lastRun.ts ? new Date(lastRun.ts).toLocaleString() : 'never worked') : <span className="text-gray-400 italic">{noRuns ?? 'never run'}</span>}
                     </td>
                     <td className="px-4 py-2.5">
                       {!configured ? (

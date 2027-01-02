@@ -311,3 +311,8 @@ def test_a_connected_ai_hears_that_a_try_reads_only_the_first_rows(helper, monke
     mcp_tools._project("p").components[0].attributes["source"] = {"kind": "upstream_asset", "upstream_asset_key": "messages"}
     assert asyncio.run(mcp_tools.try_agent("p", "helper"))["read"].startswith("The first 5 rows of messages")
     assert "read" not in asyncio.run(mcp_tools.try_agent("p", "helper", "hi"))
+
+
+def test_a_folder_of_the_project_is_found_by_a_try(tmp_path):
+    steps = {"steps": [{"op": "claude_code", "working_directory": "{{ project_root }}/shop", "prompt": "Say \"hi\""}]}
+    assert agent_try.at_home(steps, tmp_path)["steps"][0] == {**steps["steps"][0], "working_directory": f"{tmp_path.as_posix()}/shop"}

@@ -55,7 +55,7 @@ export function counts(models: ModelLike[]) {
     described: only.filter(described).length,
     tested: only.filter((m) => m.tests?.length).length,
     worked, failed, skipped,
-    lastRun: worked + failed + skipped === 0 ? 'nothing has run yet' : listed([failed ? `${failed} failed` : '', skipped ? `${skipped} skipped` : '', never ? `${never} not run yet` : ''].filter(Boolean)) || 'all of them',
+    lastRun: worked + failed + skipped === 0 ? 'nothing has run yet' : listed([worked < ran.length ? `of ${ran.length.toLocaleString()}` : '', failed ? `${failed} failed` : '', skipped ? `${skipped} skipped` : '', never ? `${never} not run yet` : ''].filter(Boolean)) || 'all of them',
   };
 }
 

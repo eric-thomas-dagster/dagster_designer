@@ -9,12 +9,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services import dbt_edit, dbt_on_dagster, dbt_outside, dbt_steps
 from ..services.project_service import project_service
 from ..services.warehouse_recipe_service import _DBT_ADAPTER_DIALECT
+from ..services.local_only import local_only
 from .projects import _find_dbt_projects, _load_dbt_artifact, dbt_show_rows
 
 router = APIRouter(prefix="/projects", tags=["dbt"])
@@ -208,7 +209,7 @@ def _new_file(place: _Place, start: str, name: str) -> str:
     return f"{beside}/{name}.sql"
 
 
-@router.post("/{project_id}/dbt-steps/save")
+@router.post("/{project_id}/dbt-steps/save", dependencies=[Depends(local_only)])
 async def save(project_id: str, body: Save) -> dict:
     """Writes the steps as a dbt model: in the dbt project's folder, or as a pull request when it lives in a repository of its own."""
     place = await asyncio.to_thread(_Place, project_id, body.dbt_path)

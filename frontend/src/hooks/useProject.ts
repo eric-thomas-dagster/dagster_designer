@@ -69,7 +69,7 @@ type LazySlice = { nodes: GraphNode[]; edges: GraphEdge[] };
 /** Node data as the server last gave it to us, minus live-status fields -- lets a large-project save send only
  *  the nodes that really changed (a position-only edit in group view must not rewrite a 30k-asset project). */
 const _lazyBaseline = new Map<string, string>();
-const _EPHEMERAL = ['last_run_status', 'stale_status', 'freshness_status', 'lens'];
+const _EPHEMERAL = ['last_run_status', 'stale_status', 'freshness_status', 'lens', 'is_dagster_plus']; // the Map puts the last one on every box
 function stableNodeData(n: GraphNode): string {
   const d: Record<string, unknown> = { ...(n.data || {}) };
   for (const f of _EPHEMERAL) delete d[f];
@@ -80,6 +80,15 @@ function stableNodeData(n: GraphNode): string {
 export function onlyMoved(before: GraphNode[], after: GraphNode[]): boolean {
   const was = new Map(before.map((n) => [n.id, n] as const));
   return before.length === after.length && after.every((n) => { const o = was.get(n.id); return !!o && (o.data === n.data || stableNodeData(o) === stableNodeData(n)); });
+}
+/** Nothing to save: opening the Map lays it out and measures its boxes, which reads as an edit. The ends of a line (its handles)
+ *  are worked out again each time the Map opens. */
+export function sameGraph(before: { nodes: GraphNode[]; edges: GraphEdge[] }, after: { nodes: GraphNode[]; edges: GraphEdge[] }): boolean {
+  const was = new Map(before.nodes.map((n) => [n.id, n.position] as const));
+  const lines = (edges: GraphEdge[]) => edges.map((e) => JSON.stringify([e.id, e.source, e.target, !!e.is_custom])).sort().join();
+  return onlyMoved(before.nodes, after.nodes)
+    && after.nodes.every((n) => { const at = was.get(n.id); return at?.x === n.position?.x && at?.y === n.position?.y; })
+    && lines(before.edges) === lines(after.edges);
 }
 function rememberBaseline(nodes: GraphNode[]) {
   for (const n of nodes) _lazyBaseline.set(n.id, stableNodeData(n));
@@ -533,6 +542,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       const graphBeforeBurst = _graphBeforeBurst;
       _graphBeforeBurst = null;
       try {
+        if (graphBeforeBurst && sameGraph(graphBeforeBurst, latest.graph)) return;
         // Strip fields GET /projects/{id} re-derives fresh every request
         // (_merge_local_asset_status / _merge_local_last_run_status /
         // _hydrate_cloud_graph in projects.py) -- live status, never

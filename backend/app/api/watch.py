@@ -5,11 +5,12 @@ from collections.abc import Callable
 from typing import Any
 
 import yaml
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services import connections, step_undo, watch, watch_more
 from ..services.project_service import project_service
+from ..services.local_only import local_only
 
 router = APIRouter(prefix="/watch", tags=["watch"])
 MOST_AT_ONCE = 200
@@ -146,7 +147,7 @@ def _write(project, project_dir, step: str, attributes: dict[str, Any] | None) -
         f.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
-@router.post("/{project_id}/save")
+@router.post("/{project_id}/save", dependencies=[Depends(local_only)])
 async def save(project_id: str, request: SaveRequest) -> dict[str, Any]:
     """Everything watched through one connection, replacing what was there. No tables: stop watching it."""
     return await _save(project_id, request.connection, lambda now: request)
@@ -158,7 +159,7 @@ class AddRequest(BaseModel):
     timezone: str = "UTC"
 
 
-@router.post("/{project_id}/add")
+@router.post("/{project_id}/add", dependencies=[Depends(local_only)])
 async def add(project_id: str, request: AddRequest) -> dict[str, Any]:
     """More checks on one watched table; everything else stays."""
     project = _project(project_id)

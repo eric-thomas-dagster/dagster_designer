@@ -1,3 +1,4 @@
+import { saidAsDraft } from '@/lib/draftedChecks';
 import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,6 +15,7 @@ import { readable } from '@/lib/agentFlow';
 import { cronToWords } from '@/lib/planSummary';
 import { scheduleName, statusWord } from '@/lib/runName';
 import { materializeFailure } from '@/lib/materializeError';
+import { LiveChange } from './LiveChange';
 import { runLive } from '@/lib/liveRun';
 import { seeResultAction } from '@/lib/runResult';
 import { askWhatGoesIn } from './AgentRun';
@@ -287,6 +289,7 @@ export function AssetDetailPage({ nodeId, onClose, onNewPrimitiveForAsset, onNav
             <span className="text-xs text-gray-500">Filled outside this project</span>
           )}
           {madeHere && <Term name="materialize" side="bottom" className="text-xs text-gray-500">What is this?</Term>}
+          {isCloud && <LiveChange projectId={currentProject.id} deployment={currentProject.dagster_plus_deployment} location={(node?.data as any)?.code_location} name={assetKey} kind="asset" />}
         </div>
       </div>
 
@@ -1393,7 +1396,7 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
           title={`Checks (${checks.length})`}
           icon={<CheckCircle2 className="w-4 h-4 text-gray-500" />}
           headerRight={
-            !isCloud ? (
+            (
               <button
                 onClick={() => setCoverageOpen(true)}
                 className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
@@ -1402,13 +1405,13 @@ function OverviewTab({ node, isCloud, lastBuilt, onNewPrimitiveForAsset, onNavig
                 <Zap className="w-3 h-3" />
                 Suggest checks
               </button>
-            ) : null
+            )
           }
         >
           {checks.length === 0 ? (
             <p className="text-sm text-gray-500 italic">
               Nothing checks this yet.
-              {!isCloud && ' "Suggest checks" shows some that would suit it.'}
+              {' "Suggest checks" shows some that would suit it.'}
             </p>
           ) : (
             <ul className="divide-y divide-gray-100">
@@ -2321,6 +2324,7 @@ export function AutoCoverageModal({ assetKey, onClose, onAdded }: { assetKey: st
     try {
       const picked = suggestions.filter((s: any) => selected.has(s.name));
       const r = await assetsApi.coverageApply(currentProject.id, assetKey, picked);
+      if (saidAsDraft(r)) { onClose(); return; }
       const failedNames = new Set((r.failed || []).map((f: any) => f.name));
       const appliedNames = picked.map((p: any) => p.name).filter((n: string) => !failedNames.has(n));
 

@@ -58,7 +58,7 @@ import { MapUseLine, MapUseList, MapUseMenu, showPicker, type PickedUse } from '
 import { definedBy, mapUses, usesForLayout } from '@/lib/mapUses';
 import { useDrafts } from '@/hooks/useDrafts';
 import { usePreviews } from '@/hooks/usePreviews';
-import { Launchpad } from './Launchpad';
+import { RunDialog } from './RunDialog';
 import { lazyComponent } from '../lib/lazyComponent';
 // Loaded the first time it is shown, not at startup.
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
@@ -98,6 +98,7 @@ import { isWatchedTable } from '@/lib/watchDatabase';
 import { IS_MAC } from '@/lib/platform';
 import { keyParts } from '@/lib/shortcuts';
 import { takePendingAddData } from './WelcomeScreen';
+import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { Term, Plain } from './Term';
 
 // Node for the "collapse to groups" mode. Fixed width (so edges hit
@@ -445,6 +446,8 @@ interface GraphEditorProps {
    *  dialog after the CLI install completes. Wire the same way ComponentPalette
    *  passes the component_type up so App can open the config modal. */
   onAddDataSource?: (componentType: string, prefill?: IngestionPrefill) => void;
+  /** The same with Dagster+ open, where it becomes a draft. */
+  onAddCloudDataSource?: (payload: ConfigureAuthoringPayload) => void;
   /** Notifies parent when the user toggles between graph / catalog view.
    *  App uses this to hide the Project Components sidebar when the
    *  catalog is showing (no per-asset editing surface for a table). */
@@ -478,7 +481,7 @@ function nodeById<T extends { id: string }>(nodes: T[], id: string): T | undefin
 
 interface PartRun { tags?: Record<string, string>; openResult?: boolean; before?: 'all' | 'missing' }
 
-function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, viewMode, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
+function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onAddCloudDataSource, viewMode, onViewModeChange, onOpenAssetDetail, onDropComponent, onEditComponent, ribbonHost }: GraphEditorProps) {
   const { advanced: advancedView } = useSimpleMode();
   const [addDataOpen, setAddDataOpen] = useState(false);
   const [addDataQuery, setAddDataQuery] = useState<string | undefined>(undefined);
@@ -836,29 +839,29 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const hasTriggeredRegeneration = useRef(false);
   const lastSavedNodesHash = useRef<string>('');
 
-  // Launchpad state
-  const [showLaunchpad, setShowLaunchpad] = useState(false);
+  // RunDialog state
+  const [showRunDialog, setShowRunDialog] = useState(false);
   // What the run was asked for, kept while they pick the day: what goes into it, whether to open what it made,
   // and whether to run every step before it or only those with nothing to read yet.
   const partRunRef = useRef<PartRun>({});
-  const [launchpadAssetKey, setLaunchpadAssetKey] = useState<string>('');
-  // Stable array reference for Launchpad's assetKeys prop -- passing a
-  // fresh `[launchpadAssetKey]` literal inline recreates the array on
-  // every render of this component, and Launchpad's own partition-info
+  const [runDialogAssetKey, setRunDialogAssetKey] = useState<string>('');
+  // Stable array reference for RunDialog's assetKeys prop -- passing a
+  // fresh `[runDialogAssetKey]` literal inline recreates the array on
+  // every render of this component, and RunDialog's own partition-info
   // fetch effect depends on that array by reference. Every re-render
   // (this component has several unrelated reasons to re-render while the
   // dialog is open) would restart that fetch from scratch -- resetting
   // partitionDef to null each time -- so it could lose the race against
   // its own next restart and never actually finish long enough to render
-  // the picker. Reproduced as "Launchpad opens but no partition picker"
+  // the picker. Reproduced as "RunDialog opens but no partition picker"
   // even once the fetch itself was confirmed to return correct data.
-  const launchpadAssetKeys = React.useMemo(() => [launchpadAssetKey], [launchpadAssetKey]);
+  const runDialogAssetKeys = React.useMemo(() => [runDialogAssetKey], [runDialogAssetKey]);
 
   /** A step that is made one day (or week, region, ...) at a time: ask which one, then run that. */
   const askWhichPart = useCallback((assetKey: string, run: PartRun = {}) => {
     partRunRef.current = run;
-    setLaunchpadAssetKey(assetKey);
-    setShowLaunchpad(true);
+    setRunDialogAssetKey(assetKey);
+    setShowRunDialog(true);
   }, []);
 
   // "Run to here" — materializes an asset + all upstream (via `+asset` selection)
@@ -914,11 +917,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       // partition -- `dg launch` (what materialize ultimately shells out
       // to) rejects it outright: "Asset has partitions, but no
       // '--partition' option was provided". Run to here never had a way to
-      // supply one (unlike the full Launchpad flow, which does), so it
+      // supply one (unlike the full RunDialog flow, which does), so it
       // failed for every partitioned asset with no clear signal why.
       // Reproduced live: an imported project where every dbt asset,
       // including a static seed, turned out to be partitioned. Checking
-      // first and handing off to the Launchpad (already supports picking a
+      // first and handing off to the run dialog (already supports picking a
       // partition) beats materializing the wrong one silently or just
       // failing with an error easy to miss.
       try {
@@ -1092,24 +1095,24 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   }, [currentProject, loadProject, beginRun, askWhichPart]);
 
   // The preview panels open this from "Run to see the result", which runs every step before it too.
-  const handleOpenLaunchpad = useCallback((assetKey: string) => askWhichPart(assetKey, { openResult: true, before: 'all' }), [askWhichPart]);
+  const handleOpenRunDialog = useCallback((assetKey: string) => askWhichPart(assetKey, { openResult: true, before: 'all' }), [askWhichPart]);
 
-  const handleLaunchpadSubmit = useCallback(async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
-    if (!currentProject || !launchpadAssetKey) return;
+  const handleRunDialogSubmit = useCallback(async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
+    if (!currentProject || !runDialogAssetKey) return;
     const { tags: said, openResult, before = 'missing' } = partRunRef.current;
-    const finished = beginRun(launchpadAssetKey);
+    const finished = beginRun(runDialogAssetKey);
     if (!finished) return;
-    const name = partition ? `${launchpadAssetKey} (${partition})` : launchpadAssetKey;
+    const name = partition ? `${runDialogAssetKey} (${partition})` : runDialogAssetKey;
     try {
-      const { keys, leftOut } = partition ? await stepsForPart(currentProject.id, currentProject.graph, launchpadAssetKey, partition, before) : { keys: [launchpadAssetKey], leftOut: [] };
-      if (leftOut.length) notify.info(leftOutNote(leftOut, launchpadAssetKey));
+      const { keys, leftOut } = partition ? await stepsForPart(currentProject.id, currentProject.graph, runDialogAssetKey, partition, before) : { keys: [runDialogAssetKey], leftOut: [] };
+      if (leftOut.length) notify.info(leftOutNote(leftOut, runDialogAssetKey));
       const result = await projectsApi.materialize(currentProject.id, keys, config, { ...said, ...tags }, partition);
       if (result.success) {
         await loadProject(currentProject.id);
         if (openResult) {
-          tellWhatItMade(launchpadAssetKey);
+          tellWhatItMade(runDialogAssetKey);
         } else {
-          notify.success(`Done: ${stepTitle(name)} ran.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
+          notify.success(`Done: ${stepTitle(name)} ran.`, { action: seeResultAction([runDialogAssetKey]), durationMs: 10000 });
         }
       } else {
         const { excerpt, details } = materializeFailure(result);
@@ -1122,7 +1125,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
     } finally {
       finished();
     }
-  }, [currentProject, launchpadAssetKey, loadProject, beginRun]);
+  }, [currentProject, runDialogAssetKey, loadProject, beginRun]);
 
   // Load component schemas for IO validation
   useEffect(() => {
@@ -1473,7 +1476,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
             // project's own files on this computer.
             ...(node.node_kind === 'asset' && !(currentProject as any).is_dagster_plus ? {
               onMaterialize: handleMaterializeAsset,
-              onOpenLaunchpad: handleOpenLaunchpad,
+              onOpenRunDialog: handleOpenRunDialog,
               onPrimitiveClick,
               onRunToHere: handleRunToHere,
               onRunForResult: handleRunForResult,
@@ -2332,6 +2335,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
   const isMaterializing = useAnyRunning(currentProject?.id, selectedKeys);
   const handleMaterializeSelected = async () => {
     if (!currentProject || selectedAssets.length === 0) return;
+    if (readOnlyMode) {
+      if (selectedKeys.length > 1) notify.info('On Dagster+, run one step at a time.');
+      else await handleRunToHere(selectedKeys[0]);
+      return;
+    }
 
     try {
       // Get asset keys for selected assets
@@ -2352,8 +2360,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
       // Single partitioned asset selected -- same redirect
       // handleMaterializeAsset's own context-menu entry point already uses
       // (this toolbar button had the identical gap, just not routed
-      // through that one). The Launchpad modal here is wired for exactly
-      // one asset at a time (`launchpadAssetKey` is a single string, not a
+      // through that one). The run dialog modal here is wired for exactly
+      // one asset at a time (`runDialogAssetKey` is a single string, not a
       // list), so this only applies when there's nothing else in the
       // selection to lose by redirecting instead of materializing.
       if (assetKeys.length === 1 && partitioned.length === 1) {
@@ -3367,10 +3375,9 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               "Include orphaned externals" checkbox above. */}
           <button
             onClick={() => setAddDataOpen(true)}
-            disabled={readOnlyMode}
             tabIndex={inGraph ? 0 : -1}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary ${inGraph ? '' : 'invisible pointer-events-none'}`}
-            title={readOnlyMode ? 'Not available on Dagster+ (read-only)' : 'Connect a database, warehouse, SaaS app, file, or API'}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-md hover:bg-accent ${inGraph ? '' : 'invisible pointer-events-none'}`}
+            title={readOnlyMode ? 'Starts a draft. Nothing live changes until you send it.' : 'Connect a database, warehouse, SaaS app, file, or API'}
           >
             <Plus className="w-4 h-4" />
             <span>Add data</span>
@@ -3603,33 +3610,27 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{groupTitle(n.data?.group_name || '') || '—'}</td>
               {columns.kinds && <td className="px-4 py-2"><Few all={shownKinds(n.data?.kinds, !advancedView)} show={2} mono /></td>}
               <td className="whitespace-nowrap px-4 py-2 text-xs text-gray-700" title={made?.at ? new Date(made.at * 1000).toLocaleString() : undefined}>
-                {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : <span className="text-gray-400">—</span>}
+                {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : lastMade?.ready === false ? <span className="text-gray-400" title="Dagster is still starting. This fills in by itself.">…</span> : <span className="text-gray-400">—</span>}
                 {made && !made.ok && <button type="button" onClick={(e) => { e.stopPropagation(); if (made.run_id) openRun(made.run_id); }} className={`text-red-700 hover:underline ${made.at ? 'ml-1.5' : ''}`}>{made.at ? '· last try failed' : 'Failed'}</button>}
               </td>
               <td className="px-4 py-2 text-xs tabular-nums text-gray-700">{checks > 0 ? checks : <span className="text-gray-400">—</span>}</td>
               {columns.owners && <td className="px-4 py-2"><Few all={owners} show={1} /></td>}
               {columns.tags && <td className="px-4 py-2"><Few all={ownTags((n.data?.tags || []) as string[]).map(tagWords)} show={1} /></td>}
-              {!readOnlyMode && <td className="px-2 py-2 text-right whitespace-nowrap">
-                {/* Auto coverage per-row shortcut. Hidden when the
-                    project is read-only (control-plane view). Enable
-                    Cloud Dev to unlock. stopPropagation so the click
-                    doesn't also open the detail page. */}
-                {!readOnlyMode && (
+              <td className="px-2 py-2 text-right whitespace-nowrap">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setAutoCoverageAssetKey((n.data?.asset_key as string) || n.id);
                     }}
                     className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
-                    title="Suggest a monitoring baseline (freshness / row count / uniqueness / null checks) for this asset"
+                    title="See which checks would suit it, and pick the ones to add"
                   >
                     <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
                     </svg>
                     Suggest checks
                   </button>
-                )}
-              </td>}
+              </td>
             </tr>
           );
         };
@@ -3644,7 +3645,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               <SortableTh label="Checks" col="checks" sortColumn={catalogSortColumn} sortDirection={catalogSortDirection} onSort={toggleCatalogSort} />
               {columns.owners && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Owners</th>}
               {columns.tags && <th className="text-left px-4 py-2 text-xs font-medium text-gray-700">Tags</th>}
-              {!readOnlyMode && <th className="px-2 py-2"><span className="sr-only">Actions</span></th>}
+              <th className="px-2 py-2"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
         );
@@ -3853,24 +3854,20 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
               setPreviewInitialMode(mode);
               setPreviewAssetKey(assetKey);
             }}
-            onOpenLaunchpad={handleOpenLaunchpad}
+            onOpenRunDialog={handleOpenRunDialog}
             onClose={() => setIoPanelAssetKey(null)}
           />
         );
       })()}
 
-      {/* Launchpad for single asset materialization */}
-      {currentProject && launchpadAssetKey && (
-        <Launchpad
-          open={showLaunchpad}
-          onOpenChange={setShowLaunchpad}
+      {/* RunDialog for single asset materialization */}
+      {currentProject && runDialogAssetKey && (
+        <RunDialog
+          open={showRunDialog}
+          onOpenChange={setShowRunDialog}
           projectId={currentProject.id}
-          mode="materialize"
-          simple
-          assetKeys={launchpadAssetKeys}
-          onLaunch={handleLaunchpadSubmit}
-          defaultConfig={{}}
-          configSchema={{}}
+          assetKeys={runDialogAssetKeys}
+          onLaunch={handleRunDialogSubmit}
         />
       )}
 
@@ -3888,7 +3885,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
           assetKey={previewAssetKey}
           assetName={previewAssetKey}
           initialMode={previewInitialMode}
-          onOpenLaunchpad={handleOpenLaunchpad}
+          onOpenRunDialog={handleOpenRunDialog}
           onTransformerCreated={(updatedProject) => {
             // Response from create-transformer includes the freshly-generated
             // nodes/edges. Sync into the graph store so the new node appears
@@ -3911,6 +3908,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, vie
         onSourcePicked={(componentType, prefill) => {
           onAddDataSource?.(componentType, prefill);
         }}
+        onCloudSourcePicked={onAddCloudDataSource}
       />
 
       {/* Auto coverage modal -- opened from the per-row shortcut in

@@ -362,6 +362,14 @@ WATCHABLE = {"Postgres", "Snowflake", "DuckDB"}
 KINDS = {**DATABASE, **{k: s.label for k, s in SERVICES.items()}}
 
 
+def counted(n: int, what: str) -> str:
+    """"1 table in a database", "3 tables in a database"."""
+    if n == 1:
+        what = re.sub(r"\b(people|repositories|(?:table|column|channel|database|base|team|model)s)\b",
+                      lambda m: {"people": "person", "repositories": "repository"}.get(m[0], m[0][:-1]), what, count=1)
+    return f"{n} {what}"
+
+
 def service_of(component: Any) -> str | None:
     """The service a general login (service_login_resource) is for. None for every other kind of connection."""
     return str((component.attributes or {}).get("service") or "") or None if _type(component) == "ServiceLoginResourceComponent" else None

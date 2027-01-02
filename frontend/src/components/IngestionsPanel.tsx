@@ -6,7 +6,7 @@ import { PageHeader } from './PageHeader';
 import { SortableTh } from './SortableTh';
 import { KpiCard } from './KpiCard';
 import { useProjectStore } from '@/hooks/useProject';
-import { assetsApi, projectsApi, partitionsApi, type IngestionEvent, type BackfillRequest } from '@/services/api';
+import { assetsApi, communityTemplatesApi, projectsApi, partitionsApi, type IngestionEvent, type BackfillRequest } from '@/services/api';
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { notify } from './Notifications';
 import { AddDataDialog } from './AddDataDialog';
@@ -17,6 +17,8 @@ import type { ConfigureAuthoringPayload } from './AddComponentModal';
 import { PartitionBackfill } from './PartitionBackfill';
 import type { ComponentInstance, GraphNode } from '@/types';
 import { describeWhen, whenOf } from '@/lib/quickSchedule';
+import { bringsDataIn, categoriesOf, isFed } from '@/lib/sources';
+import { runLive } from '@/lib/liveRun';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 
@@ -31,7 +33,7 @@ interface IngestionsPanelProps {
   onEditComponent: (component: ComponentInstance) => void;
   /** AI Assistant insight chips reference asset keys -- lets a click jump
    * to that asset in the graph instead of doing nothing. */
-  onOpenAsset?: (assetKey: string) => void;
+  onOpenAsset?: (assetKey: string, tab?: 'partitions') => void;
   /** Opens a run in the Runs tab's own detail view (RunDetailPage) --
    *  lets the "Recent runs" drawer list be more than a dead end now that
    *  local materializes/backfills carry a real run_id. */
@@ -87,32 +89,6 @@ function isConfigured(attrs: Record<string, any>): boolean {
     return true;
   });
   return anyReal;
-}
-
-// Rough heuristic to detect ingestion components in a project. We match on
-// component_type substrings that the manifest categorizes as ingestion|source
-// PLUS common built-in ingestion shapes (synthetic_data_generator, dbt seeds,
-// csv_file, etc.). Anything downstream of a transformation is skipped.
-const INGESTION_TYPE_PATTERNS = [
-  /synthetic_data_generator/i,
-  /ingest/i,
-  /_reader\b/i,
-  /file_reader/i,
-  /csv_file/i,
-  /parquet_file/i,
-  /json_file/i,
-  /_from_sql/i,
-  /database_query/i,
-  /_query_reader/i,
-  /rest_api/i,
-  /webhook_/i,
-  /salesforce|hubspot|servicenow|workday|adobe|google_analytics|shopify|stripe|zendesk|jira|slack|marketo|mailchimp/i,
-  /\bs3_?(reader|source|table|extract)/i,
-];
-
-function isIngestionType(componentType: string): boolean {
-  const snake = toSnakeCase(componentType);
-  return INGESTION_TYPE_PATTERNS.some((rx) => rx.test(componentType) || rx.test(snake));
 }
 
 // For cloud-hydrated / manually-tagged assets that have no real local
@@ -357,6 +333,8 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
     return map;
   }, [events]);
 
+  const { data: manifest } = useQuery({ queryKey: ['community-templates-manifest'], staleTime: 15 * 60_000, queryFn: () => communityTemplatesApi.manifest() });
+  const categories = useMemo(() => categoriesOf(manifest?.components), [manifest]);
   const ingestions = useMemo(() => {
     if (!currentProject) return [];
     const seen = new Set<string>();
@@ -366,7 +344,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
     // projects only ever have one code location, so there's nothing to
     // tag these with.
     for (const c of currentProject.components) {
-      if (!isIngestionType(c.component_type)) continue;
+      if (!bringsDataIn(c.component_type, categories, isFed(c, currentProject.graph))) continue;
       const assetKey = (c.attributes?.asset_name as string) || c.id;
       if (seen.has(assetKey)) continue;
       seen.add(assetKey);
@@ -382,7 +360,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       for (const n of currentProject.graph.nodes) {
         if (n.node_kind !== 'asset') continue;
         const data = n.data as any;
-        if (!isIngestionType((data.component_type as string) || '')) continue;
+        if (!bringsDataIn((data.component_type as string) || '', categories)) continue;
         const assetKey = (data.asset_key as string) || n.id;
         if (seen.has(assetKey)) continue;
         seen.add(assetKey);
@@ -417,6 +395,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
       });
     }
 
+    const filledElsewhere = new Set(currentProject.graph.nodes.filter((n) => (n.data as any)?.is_materializable === false).map((n) => (n.data as any).asset_key));
     return candidates.map(({ component: c, assetKey, readOnly, manuallyTagged, codeLocation }) => {
       const kind = classifyType(c.component_type, c.label || c.id);
       const configured = readOnly ? true : isConfigured(c.attributes || {});
@@ -436,6 +415,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
         kind,
         configured,
         readOnly,
+        cantRun: !readOnly ? undefined : !isCloud ? 'There is nothing to run on this computer' : filledElsewhere.has(assetKey) ? 'Filled outside Dagster, so there is nothing to run' : undefined,
         manuallyTagged,
         codeLocation,
         columnCount: schema?.columns?.length ?? null,
@@ -451,7 +431,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
         latestStatus: lastRun?.status ?? null,
       };
     });
-  }, [currentProject, schemas, eventsByAssetKey, partitionByAssetKey, scheduleByAssetKey, sensorByAssetKey, jobByAssetKey, isCloud, manualTagSet]);
+  }, [currentProject, schemas, eventsByAssetKey, partitionByAssetKey, scheduleByAssetKey, sensorByAssetKey, jobByAssetKey, isCloud, manualTagSet, categories]);
 
   const kpis = useMemo(() => {
     const total = ingestions.length;
@@ -729,6 +709,13 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
 
   const handleRun = async (assetKey: string, componentId: string) => {
     if (!currentProject) return;
+    if (isCloud) {
+      const node = currentProject.graph.nodes.find((n) => (n.data as any)?.asset_key === assetKey);
+      setRunningId(componentId);
+      await runLive(currentProject as any, { ...node?.data, asset_key: assetKey }, { pickPart: () => onOpenAsset?.(assetKey, 'partitions'), done: () => void loadEvents() });
+      setRunningId(null);
+      return;
+    }
     // Flip to "Running…" immediately on click rather than after the
     // partition check below resolves -- that round-trip (plus the
     // subsequent materialize call, which can legitimately take 30-70s+ for
@@ -872,7 +859,8 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
           ]}
           fetchInsights={() => projectsApi.pageInsights(currentProject.id, 'ingestions') as any}
           ask={(q, h) => projectsApi.pageAsk(currentProject.id, 'ingestions', { question: q, history: h }).then(r => ({ answer: r.answer, toolsUsed: r.tools_used }))}
-          onOpenRef={onOpenAsset}
+          onOpenRef={(key) => onOpenAsset?.(key)}
+          takesAsks={isCloud}
           refIcon={Layers}
         />
       )}
@@ -1154,7 +1142,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                   </tr>
                 )}
                 {group.rows.map((row) => {
-                  const { component, assetKey, kind, configured, readOnly, manuallyTagged, materializes, lastRun, partition, schedules, sensors } = row;
+                  const { component, assetKey, kind, configured, readOnly, manuallyTagged, materializes, lastRun, partition, schedules, sensors, cantRun } = row;
                   const KindIcon = KIND_META[kind].icon;
                   const isSelected = selectedIds.has(component.id);
                   return (
@@ -1176,7 +1164,7 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                           onChange={() => toggleSelect(component.id)}
                           disabled={!configured || readOnly}
                           className="w-3.5 h-3.5"
-                          title={readOnly ? 'Read-only -- no local component to run' : configured ? 'Select for bulk actions' : 'Configure first'}
+                          title={isCloud ? 'Run these one at a time' : readOnly ? 'There is nothing to run on this computer' : configured ? 'Select for bulk actions' : 'Configure first'}
                         />
                       </td>
                       <td className="px-4 py-2.5">
@@ -1279,9 +1267,9 @@ export function IngestionsPanel({ onAddDataSource, onAddCloudDataSource, onEditC
                         <div className="inline-flex items-center gap-1">
                           <button
                             onClick={() => handleRun(assetKey, component.id)}
-                            disabled={!configured || readOnly || runningId === component.id}
+                            disabled={!configured || !!cantRun || runningId === component.id}
                             className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-primary text-primary-foreground rounded hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed"
-                            title={readOnly ? 'Read-only -- no local component to run' : configured ? 'Run it now' : 'Configure required fields first'}
+                            title={cantRun ?? (configured ? 'Run it now' : 'Configure required fields first')}
                           >
                             <Play className="w-3 h-3" />
                             {runningId === component.id ? 'Running…' : 'Run'}

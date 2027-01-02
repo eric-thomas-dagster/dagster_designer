@@ -4,6 +4,7 @@ import { ChevronRight, ExternalLink, Loader2, Package, Plus, Search, X } from 'l
 import { useProjectStore } from '@/hooks/useProject';
 import { cardText, findComponents, groupOf, groupsOf, commonFirst, isCommon, plainData, setUpOn } from '@/lib/componentGroups';
 import { API_BASE } from '@/services/api';
+import { addLive } from '../lib/addLive';
 import { installViaCli } from '../lib/installViaCli';
 import { componentVersionNote, useLibraryVersion, type LibraryVersionStatus } from '../lib/libraryVersion';
 import { fieldWords } from '../lib/stepForm';
@@ -189,6 +190,7 @@ export function CommunityTemplates({ onComponentInstalled }: { onComponentInstal
   const add = useMutation({
     mutationFn: async (item: LibraryItem) => {
       if (!currentProject) throw new Error('Open a project first.');
+      if (currentProject.is_dagster_plus) { addLive(item.id); return null; }
       const response = await installViaCli(item.id, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -200,6 +202,7 @@ export function CommunityTemplates({ onComponentInstalled }: { onComponentInstal
       return body as { component_type: string };
     },
     onSuccess: (data, item) => {
+      if (!data) return;
       if (onComponentInstalled) onComponentInstalled(data.component_type);
       else notify.success(`${item.name} is ready to use in this project.`);
       void queryClient.invalidateQueries({ queryKey: ['installed-components', currentProject?.id] });

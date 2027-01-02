@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { aiApi } from '@/services/api';
+import { takeAskAi } from '@/lib/askAi';
+import { emitMenuAction } from '@/services/tauri';
 import {
   Sparkles, Loader2, Send, MessageSquare, Lightbulb, ChevronRight,
   AlertTriangle, Radio,
@@ -53,10 +55,12 @@ interface AiAssistantPanelProps {
   onOpenRef?: (ref: string) => void;   // click a chip → open the entity
   refIcon?: any;                       // icon for ref chips
   refLabel?: (ref: string) => string;  // what a chip says, when not the ref itself
+  /** "Ask Dagster AI" from the search box and the keyboard ends here. */
+  takesAsks?: boolean;
 }
 
 export function AiAssistantPanel({
-  subtitle, suggestions, fetchInsights, ask, onOpenRef, refIcon, refLabel = (r) => r,
+  subtitle, suggestions, fetchInsights, ask, onOpenRef, refIcon, refLabel = (r) => r, takesAsks = false,
 }: AiAssistantPanelProps) {
   const [insights, setInsights] = useState<AiInsightsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -68,6 +72,18 @@ export function AiAssistantPanel({
   const [turns, setTurns] = useState<Array<{ role: 'user' | 'assistant'; content: string; toolsUsed?: string[] }>>([]);
   const [input, setInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+
+  const [asked, setAsked] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!takesAsks) return;
+    const open = (words: string | null) => { setAsked(true); setCollapsed(false); setMode('chat'); if (words) setInput(words); setTimeout(() => box.current?.focus(), 0); };
+    const words = takeAskAi();
+    if (words) open(words);
+    const onFocus = () => open(takeAskAi());
+    window.addEventListener('designer:focus-ai', onFocus);
+    return () => window.removeEventListener('designer:focus-ai', onFocus);
+  }, [takesAsks]);
 
   const { data: ai } = useQuery({ queryKey: ['ai-providers'], queryFn: () => aiApi.providers(), staleTime: 30_000 });
 
@@ -84,7 +100,9 @@ export function AiAssistantPanel({
   }, [wanted]);
 
   // Without an AI there is nothing it could say.
-  if (ai && !ai.any_available) return null;
+  if (ai && !ai.any_available) return asked ? (
+    <p role="status" className="px-8 pb-2 text-sm text-gray-700">To ask questions, set up an AI first. <button type="button" onClick={() => emitMenuAction('app:settings')} className="text-primary underline">Open Settings</button></p>
+  ) : null;
 
   const handleAsk = async (q: string) => {
     if (!q.trim() || chatLoading) return;
@@ -247,6 +265,7 @@ export function AiAssistantPanel({
               )}
               <div className="flex items-center gap-2">
                 <input
+                  ref={box}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleAsk(input); } }}

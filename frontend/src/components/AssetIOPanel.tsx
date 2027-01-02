@@ -34,10 +34,10 @@ interface AssetIOPanelProps {
   /** Open the full-screen DataPreviewModal on a specific asset in view /
    *  transform / profile mode. */
   onOpenPreview: (assetKey: string, mode: 'view' | 'transform' | 'profile') => void;
-  /** Open the Launchpad for a partitioned asset -- Run handles this itself
+  /** Open the run dialog for a partitioned asset -- Run handles this itself
    *  for unpartitioned assets, but a partitioned one needs a partition
-   *  picked, which only the Launchpad offers. */
-  onOpenLaunchpad: (assetKey: string) => void;
+   *  picked, which only the run dialog offers. */
+  onOpenRunDialog: (assetKey: string) => void;
   /** User closed / dismissed the panel. */
   onClose: () => void;
 }
@@ -54,7 +54,7 @@ export function AssetIOPanel({
   selectedAssetKey,
   upstreamKeys,
   onOpenPreview,
-  onOpenLaunchpad,
+  onOpenRunDialog,
   onClose,
 }: AssetIOPanelProps) {
   const [activeSide, setActiveSide] = useState<'input' | 'output'>('output');
@@ -231,7 +231,7 @@ export function AssetIOPanel({
           assetKey={currentAssetKey}
           view={ownView ?? activeView}
           sampleLimit={sampleLimit}
-          onOpenLaunchpad={onOpenLaunchpad}
+          onOpenRunDialog={onOpenRunDialog}
         />
       </div>
     </div>
@@ -250,13 +250,13 @@ function PreviewTable({
   assetKey,
   view,
   sampleLimit,
-  onOpenLaunchpad,
+  onOpenRunDialog,
 }: {
   projectId: string;
   assetKey: string;
   view: 'table' | 'profile' | 'picture' | 'knowledge' | 'answer';
   sampleLimit: number;
-  onOpenLaunchpad: (assetKey: string) => void;
+  onOpenRunDialog: (assetKey: string) => void;
 }) {
   // Drawn from its own data, so the rows aren't read for it.
   const ownView = view === 'picture' || view === 'knowledge' || view === 'answer';
@@ -317,7 +317,7 @@ function PreviewTable({
   const files = (result?.files ?? []).filter((f) => f.exists);
   const showDetails = () => openRunResult([assetKey], { popup: true });
 
-  // A run started elsewhere (the toolbar's Materialize, the launchpad) succeeded: show its rows, not the cached error.
+  // A run started elsewhere (the toolbar's Materialize, the run dialog) succeeded: show its rows, not the cached error.
   useEffect(() => {
     const onRan = (e: Event) => {
       const keys: string[] = (e as CustomEvent).detail?.assetKeys ?? [];
@@ -352,7 +352,7 @@ function PreviewTable({
     setMaterializeError(null);
     try {
       if (await partitionsApi.isPartitioned(projectId, assetKey)) {
-        onOpenLaunchpad(assetKey);
+        onOpenRunDialog(assetKey);
         return;
       }
       const r = await projectsApi.materialize(projectId, [`+${assetKey}`]);
@@ -540,8 +540,8 @@ function PreviewTable({
                 <div className="flex flex-col">
                   <span>{c}</span>
                   {statsExpanded && data.dtypes?.[c] && (
-                    <span className="text-[9px] text-gray-400 font-normal">
-                      {data.dtypes[c]}
+                    <span className="text-[9px] text-gray-400 font-normal" title={data.dtypes[c]}>
+                      {columnTypeWord(data.dtypes[c]) ?? data.dtypes[c]}
                     </span>
                   )}
                   {data.data && (statsExpanded ? (
@@ -596,3 +596,4 @@ function PreviewTable({
     </>
   );
 }
+import { columnTypeWord } from '@/lib/columnType';

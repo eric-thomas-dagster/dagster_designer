@@ -78,7 +78,7 @@ export function useRunNotifications() {
           const made = runs.find((r) => r.run_id === finished.runId)?.assets ?? [];
           const own = !showName && (justAnnounced(made) || made.some((k) => isRunning(projectId, k)));
           if (finished.status === 'SUCCESS') { if (!own) notify.success(`${text} finished`); }
-          else if (finished.status === 'FAILURE') notify.error(`${text} failed`);
+          else if (finished.status === 'FAILURE') { if (!own) notify.error(`${text} failed`); }
           else notify.warning(`${text} was canceled`);
           if (alert) sendNativeNotification(title, body, { id: finished.runId, onClick: showName ? undefined : () => openRun(finished.runId) });
         }

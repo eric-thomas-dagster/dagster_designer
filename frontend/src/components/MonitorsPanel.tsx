@@ -1,3 +1,4 @@
+import { saidAsDraft } from '@/lib/draftedChecks';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck, TestTube2, Zap, Sparkles, AlertTriangle, CheckCircle2, XCircle,
@@ -22,6 +23,7 @@ import { Plain } from './Term';
 import { checkWord, classifyStatus, passedOf, statusTextClass } from '@/lib/status';
 import { resolveSimpleMode } from '@/lib/simpleMode';
 import { groupTitle, shownKinds, stepTitle } from '@/lib/stepTitle';
+import { checkKind, checkName } from '@/lib/checkName';
 import { useGroupByCodeLocation } from '@/hooks/useGroupByCodeLocation';
 import { GroupByLocationToggle } from './GroupByLocationToggle';
 import { SortableTh, nextSortState } from './SortableTh';
@@ -72,7 +74,7 @@ interface MonitorsPanelProps {
 }
 
 export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenMonitorQueryConsumed, onOpenAsset }: MonitorsPanelProps) {
-  const { currentProject } = useProjectStore();
+  const { currentProject, loadProject } = useProjectStore();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<Awaited<ReturnType<typeof projectsApi.listMonitors>> | null>(null);
@@ -181,7 +183,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     if (locationFilter !== 'all' && m.code_location !== locationFilter) return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
-      const hay = `${m.label} ${m.target_asset_keys.join(' ')} ${m.kind} ${m.check_kind ?? ''} ${m.source_project ?? ''}`.toLowerCase();
+      const hay = `${checkName(m)} ${m.label} ${m.target_asset_keys.join(' ')} ${m.kind} ${m.check_kind ?? ''} ${m.source_project ?? ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -220,7 +222,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     ...(isCloud ? [] : [{ id: 'watch', label: 'Watch a Database…', handler: () => setShowWatch(true) }]),
     { id: 'generate', label: 'Generate with AI…', handler: () => setShowGenerate(true) },
     { id: 'new', label: 'New Monitor…', accelerator: 'CmdOrCtrl+Shift+N', handler: () => setShowAddMonitor(true) },
-    { id: 'publish-site', label: 'Publish Monitor Site…', handler: () => setShowPublishSite(true) },
+    ...(isCloud ? [] : [{ id: 'publish-site', label: 'Publish the monitor page…', handler: () => setShowPublishSite(true) }]),
   ]);
 
   if (!currentProject) {
@@ -240,7 +242,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
         onOpenFile={onOpenFile}
         onOpenRun={onOpenRun}
         onOpenAsset={onOpenAsset}
-        onDeleted={() => { setSelected(null); refresh(); }}
+        onDeleted={() => { setSelected(null); refresh(); if (currentProject) void loadProject(currentProject.id); }}
       />
     );
   }
@@ -249,13 +251,13 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     <div className="h-full overflow-y-auto overflow-x-hidden bg-gray-50">
       <PageHeader title="Monitors" about="Every check on your data, in one place.">
           <RefreshButton onClick={refresh} busy={loading} />
-          <button
+          {!isCloud && <button
             onClick={() => setShowPublishSite(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50"
             title="Build and host a live monitoring site for these assets"
           >
             <Globe className="w-4 h-4" /> Publish site
-          </button>
+          </button>}
           <button
             onClick={() => setShowGenerate(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white rounded-md bg-gradient-to-br from-indigo-500 to-violet-500 hover:from-indigo-600 hover:to-violet-600"
@@ -326,7 +328,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
                   {failing.length} {failing.length === 1 ? 'monitor needs' : 'monitors need'} a look
                 </div>
                 <div className="text-xs text-rose-700 truncate">
-                  {failing.slice(0, 6).map((f) => (f.description && f.description.length < 90 ? `${f.target_asset_keys[0]?.split('/').pop() ?? ''}: ${f.description}` : f.label)).join(' · ')}
+                  {failing.slice(0, 6).map((f) => `${f.target_asset_keys[0] ? `${stepTitle(f.target_asset_keys[0])}: ` : ''}${f.description && f.description.length < 90 ? f.description : checkName(f)}`).join(' · ')}
                   {failing.length > 6 && ` +${failing.length - 6} more`}
                 </div>
               </div>
@@ -341,15 +343,13 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
 
           {/* Coverage gaps -- assets with zero monitors. Bulk Auto
               Coverage entry point lives here. */}
-          {!(currentProject as any)?.is_dagster_plus && (
-            <CoverageGapsSection monitors={monitors} onAdded={refresh} />
-          )}
+          <CoverageGapsSection monitors={monitors} onAdded={refresh} />
 
           {/* Filter bar */}
           <div className="bg-white border border-gray-200 rounded-lg px-3 py-2 flex items-center gap-2 flex-wrap">
             <div className="relative flex-1 min-w-[240px]">
               <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2 top-1/2 -translate-y-1/2" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, asset, kind, source…"
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, table, kind…"
                 className="w-full pl-7 pr-2 py-1.5 text-xs border border-gray-300 rounded" />
             </div>
             <FilterPill label="Status" value={statusFilter} onChange={(v) => setStatusFilter(v as any)}
@@ -365,14 +365,14 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
               options={[
                 { value: 'all', label: 'All kinds' },
                 { value: 'dbt_test', label: 'dbt tests' },
-                { value: 'asset_check', label: 'Native asset checks' },
-                { value: 'enhanced_check', label: 'Enhanced checks' },
+                { value: 'asset_check', label: 'Part of a step' },
+                { value: 'enhanced_check', label: 'Added in Designer' },
               ]}
             />
             <FilterPill label="Asset" value={assetFilter} onChange={setAssetFilter}
               options={[
-                { value: 'all', label: 'All assets' },
-                ...targets.map((t) => ({ value: t, label: t })),
+                { value: 'all', label: 'All tables and files' },
+                ...targets.map((t) => ({ value: t, label: stepTitle(t) })),
               ]}
             />
             {locationOptions.length > 1 && (
@@ -512,7 +512,7 @@ function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: 
                           <StatusIcon status={b} />
                         </td>
                         <td className="px-2 py-2.5 max-w-[280px]">
-                          <div className="text-xs font-medium text-gray-900 truncate" title={m.label}>{stepTitle(m.label)}</div>
+                          <div className="text-xs font-medium text-gray-900 truncate" title={m.label}>{checkName(m)}</div>
                           {m.description && (
                             <div className="text-[11px] text-gray-500 truncate" title={m.description}>{m.description}</div>
                           )}
@@ -546,7 +546,7 @@ function MonitorRowGroup({ group, trendsState, onSelect }: { group: { location: 
                         <td className="px-4 py-2.5 whitespace-nowrap">
                           <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded border whitespace-nowrap ${Kind.tone}`}>
                             <Kind.icon className="w-3 h-3 flex-shrink-0" />
-                            {m.check_kind ?? Kind.label}
+                            {m.check_kind ? checkKind(m.check_kind) : Kind.label}
                           </span>
                         </td>
                         <td className="px-4 py-2.5">
@@ -680,7 +680,7 @@ function MonitorDrawer({ monitor, onClose, onOpenFile }: { monitor: Monitor; onC
         <div className="p-4 space-y-4 overflow-y-auto flex-1">
           <div className="grid grid-cols-2 gap-2 text-xs">
             <Fact label="Kind" value={Kind.label} />
-            <Fact label="Check" value={monitor.check_kind ?? '—'} mono />
+            <Fact label="Check" value={monitor.check_kind ? checkKind(monitor.check_kind) : '—'} />
             <Fact label="Severity" value={monitor.severity} />
             <Fact label="Source" value={monitor.source_project ?? '—'} mono />
           </div>
@@ -1074,7 +1074,8 @@ function CoverageGapsSection({ monitors, onAdded }: { monitors: Monitor[]; onAdd
     );
   }
 
-  const visibleUncovered = expanded ? uncovered : uncovered.slice(0, 8);
+  const few = coveredKeys.size ? 3 : 8; // the checks there are come first
+  const visibleUncovered = expanded ? uncovered : uncovered.slice(0, few);
   const allSelected = visibleUncovered.length > 0 && visibleUncovered.every((u) => selected.has(u.asset_key));
 
   const toggle = (k: string) => setSelected((prev) => {
@@ -1125,7 +1126,7 @@ function CoverageGapsSection({ monitors, onAdded }: { monitors: Monitor[]; onAdd
             onClick={() => setExpanded(!expanded)}
             className="text-xs font-medium text-amber-700 hover:text-amber-900"
           >
-            {expanded ? 'Show fewer' : uncovered.length > 8 ? `Show all ${uncovered.length}` : ''}
+            {expanded ? 'Show fewer' : uncovered.length > few ? `Show all ${uncovered.length}` : ''}
           </button>
         </div>
       </div>
@@ -1293,9 +1294,10 @@ function BulkAutoCoverageModal({ assetKeys, onClose, onAdded }: { assetKeys: str
         }))
         .filter((p) => p.suggestions.length > 0);
       const r = await assetsApi.coverageApplyBulk(currentProject.id, payload);
-      if (r.applied > 0) notify.success(`Applied ${r.applied} check${r.applied === 1 ? '' : 's'} across ${payload.length} asset${payload.length === 1 ? '' : 's'}.`);
+      if (saidAsDraft(r)) { onClose(); return; }
+      if (r.applied > 0) notify.success(`Added ${r.applied} check${r.applied === 1 ? '' : 's'} to ${payload.length} ${payload.length === 1 ? 'table or file' : 'tables and files'}.`);
       if (r.failed && r.failed.length > 0) {
-        notify.error(`${r.failed.length} check${r.failed.length === 1 ? '' : 's'} failed to apply.`);
+        notify.error(`${r.failed.length} check${r.failed.length === 1 ? '' : 's'} couldn't be added.`);
       }
       if (r.applied > 0) await projectsApi.regenerateAssets(currentProject.id, false).catch(() => {});
       await loadProject(currentProject.id);
@@ -1315,9 +1317,9 @@ function BulkAutoCoverageModal({ assetKeys, onClose, onAdded }: { assetKeys: str
           <div>
             <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
               <Zap className="w-4 h-4 text-blue-600" />
-              Suggest coverage for {assetKeys.length} asset{assetKeys.length === 1 ? '' : 's'}
+              Checks for {assetKeys.length === 1 ? stepTitle(assetKeys[0]) : `${assetKeys.length} tables and files`}
             </h2>
-            <p className="text-xs text-gray-500 mt-0.5">Review and pick which checks to apply. Recommended items are pre-selected.</p>
+            <p className="text-xs text-gray-500 mt-0.5">Pick the ones to add. The recommended ones are ticked already.</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="p-1 text-gray-400 hover:text-gray-700 rounded"><X className="w-5 h-5" /></button>
         </div>
@@ -1326,12 +1328,12 @@ function BulkAutoCoverageModal({ assetKeys, onClose, onAdded }: { assetKeys: str
           {loading && (
             <div className="text-center py-8 text-gray-500">
               <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2" />
-              <p className="text-sm">Analyzing {assetKeys.length} asset{assetKeys.length === 1 ? '' : 's'}…</p>
+              <p className="text-sm">Looking at {assetKeys.length === 1 ? 'it' : `${assetKeys.length} tables and files`}…</p>
             </div>
           )}
           {error && <div className="p-3 bg-rose-50 border border-rose-200 rounded text-sm text-rose-800">{error}</div>}
           {!loading && !error && perAsset.length === 0 && (
-            <div className="text-center py-8 text-gray-500 text-sm">No suggestions returned for these assets.</div>
+            <div className="text-center py-8 text-gray-500 text-sm">Nothing to suggest for these.</div>
           )}
           {!loading && !error && perAsset.length > 0 && (
             <>
@@ -1404,7 +1406,7 @@ function BulkAutoCoverageModal({ assetKeys, onClose, onAdded }: { assetKeys: str
               className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               {applying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
-              {applying ? 'Applying…' : (totalSelected === 1 ? 'Apply check' : `Apply ${totalSelected} checks`)}
+              {applying ? 'Adding…' : (totalSelected === 1 ? 'Add 1 check' : `Add ${totalSelected || ''} checks`)}
             </button>
           </div>
         </div>

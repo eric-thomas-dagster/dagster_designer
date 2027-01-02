@@ -2738,7 +2738,7 @@ export function ComponentConfigModal({
               nothing functionally, the node still shows a description, just
               sourced from the one place that's now authoritative instead of
               asking for the same text twice. */}
-          {!onKeep && !hasRealDescriptionElsewhere && (
+          {!onKeep && !heading && !hasRealDescriptionElsewhere && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Description

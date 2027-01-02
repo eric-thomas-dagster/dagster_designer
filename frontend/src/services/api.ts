@@ -7,7 +7,7 @@ import { trackRun } from '@/lib/runningAssets';
 import axios from 'axios';
 import { notify } from '@/components/Notifications';
 import { openRun, openRunsList } from '@/lib/runLink';
-import { RUN_ENDED_EVENT } from '@/lib/runResult';
+import { RUN_ENDED_EVENT, willTell } from '@/lib/runResult';
 import type {
   GraphEdge,
   GraphNode,
@@ -373,6 +373,7 @@ export const projectsApi = {
       );
       return response.data;
     } finally {
+      willTell(assetKeys ?? []);
       finished();
       watcher.stop();
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(RUN_ENDED_EVENT));
@@ -558,6 +559,8 @@ export const projectsApi = {
     /** Assets of this project that load a source, and that read a model. */
     made_by?: DbtNeighbour[];
     used_by?: DbtNeighbour[];
+    /** False when Dagster+ didn't say how the last runs went. */
+    runs_known?: boolean;
   }> => {
     const response = await api.get(`/projects/${projectId}/dbt-models`, {
       params: dbtRelativePath ? { dbt_relative_path: dbtRelativePath } : {},
@@ -877,46 +880,6 @@ export const projectsApi = {
     return response.data as any;
   },
 
-  getDagsterPlusAssets: async (
-    projectId: string,
-  ): Promise<{
-    assets: Array<{
-      id: string;
-      asset_key: string;
-      group_name: string | null;
-      description: string | null;
-      compute_kind: string | null;
-      is_source: boolean;
-      is_partitioned: boolean;
-      partition_definition: any;
-      upstream: string[];
-      downstream: string[];
-    }>;
-    total: number;
-  }> => {
-    const response = await api.get(`/projects/${projectId}/dagster-plus/assets`);
-    return response.data as any;
-  },
-
-  getDagsterPlusAssetChecks: async (
-    projectId: string,
-  ): Promise<{
-    checks: Array<{
-      name: string;
-      description: string | null;
-      asset_key: string;
-      can_execute: boolean;
-      last_status: string | null;
-      last_run_id: string | null;
-      last_timestamp: number | null;
-      last_severity: string | null;
-    }>;
-    total: number;
-  }> => {
-    const response = await api.get(`/projects/${projectId}/dagster-plus/asset-checks`);
-    return response.data as any;
-  },
-
   listDagsterPlusDeployments: async (
     projectId: string,
   ): Promise<{ current: string | null; deployments: Array<{ deployment_name: string; deployment_id: string | null; deployment_type: string | null; deployment_status: string | null }>; default_deployment: string | null }> => {
@@ -1124,6 +1087,7 @@ export const projectsApi = {
       custom_python?: string | null;
       schedule_cron?: string | null;
       schedule_interval_minutes?: number | null;
+      schedule_timezone?: string | null;
       run_on_materialization?: boolean;
       slack_channel?: string | null;
       email?: string | null;
@@ -1132,10 +1096,14 @@ export const projectsApi = {
       params_json?: Record<string, any> | null;
       check_kind_override?: string | null;
     },
-  ): Promise<{ success: boolean; kind: string; relative_path: string; detail: string | null }> => {
+  ): Promise<{ success: boolean; kind: string; relative_path: string; detail: string | null; draft?: boolean }> => {
     const response = await api.post(`/projects/${projectId}/monitors`, body);
     return response.data as any;
   },
+
+  /** The columns of a table or file, as Dagster knows them. */
+  assetColumns: async (projectId: string, assetKey: string): Promise<string[]> =>
+    (await api.get<{ columns: string[] }>(`/projects/${projectId}/asset-columns`, { params: { asset_key: assetKey } })).data.columns,
 
   /** Waits until what the server knows about a Dagster+ deployment is up to date; a large one takes half a minute. */
   refreshDagsterPlus: async (projectId: string): Promise<void> => {
@@ -2863,25 +2831,20 @@ export interface PartitionInfoResponse {
   partitions_def?: PartitionDef | null;
 }
 
-export interface ConfigField {
-  is_required: boolean;
-  description?: string;
-  config_type?: any;
-  default_value?: any;
+/** One thing a step can be told for a single run. */
+export interface RunSetting {
+  name: string;
+  kind: 'text' | 'whole' | 'number' | 'yes_no' | 'choice' | 'list' | 'other';
+  description?: string | null;
+  required: boolean;
+  default?: unknown;
+  choices?: string[] | null;
 }
 
-export interface ConfigSchema {
-  kind?: string;
-  description?: string;
-  fields?: Record<string, ConfigField>;
-  inner_type?: any;
-}
-
-export interface ConfigSchemaResponse {
+export interface StepRunSettings {
   asset_key: string;
-  has_config: boolean;
-  config_schema?: ConfigSchema | null;
-  default_config?: Record<string, any> | null;
+  op_name: string;
+  fields: RunSetting[];
 }
 
 export interface BackfillRequest {
@@ -2947,12 +2910,9 @@ export const partitionsApi = {
     return response.data.assets;
   },
 
-  getConfigSchema: async (projectId: string, assetKey: string): Promise<ConfigSchemaResponse> => {
-    const response = await api.get<ConfigSchemaResponse>(
-      `/projects/${projectId}/assets/${encodeURIComponent(assetKey)}/config-schema`
-    );
-    return response.data;
-  },
+  /** What can be set for one run of these assets. Steps that take no run settings are left out. */
+  getRunSettings: async (projectId: string, assetKeys: string[]): Promise<{ steps: StepRunSettings[] }> =>
+    (await api.post<{ steps: StepRunSettings[] }>(`/projects/${projectId}/run-settings`, { asset_keys: assetKeys })).data,
 
   launchBackfill: async (projectId: string, request: BackfillRequest): Promise<BackfillResponse> => {
     const response = await api.post<BackfillResponse>(
@@ -3485,7 +3445,7 @@ export const assetsApi = {
     projectId: string,
     assetKey: string,
     suggestions: any[],
-  ): Promise<{ applied: number; failed: Array<{ name: string; error: string }> }> => {
+  ): Promise<{ applied: number; drafts?: number; failed: Array<{ name: string; error: string }> }> => {
     const response = await api.post(`/projects/${projectId}/assets/coverage-apply`, {
       asset_key: assetKey,
       suggestions,
@@ -3506,7 +3466,7 @@ export const assetsApi = {
   coverageApplyBulk: async (
     projectId: string,
     perAsset: Array<{ asset_key: string; suggestions: any[] }>,
-  ): Promise<{ applied: number; failed: Array<{ asset_key: string; name: string; error: string }> }> => {
+  ): Promise<{ applied: number; drafts?: number; failed: Array<{ asset_key: string; name: string; error: string }> }> => {
     const response = await api.post(`/projects/${projectId}/assets/coverage-apply-bulk`, {
       per_asset: perAsset,
     });
@@ -3939,7 +3899,7 @@ export interface Draft {
   title?: string | null;
   pieces?: Array<{ component_id: string; name: string }>;
   /** A change to a file that is there already; `attributes` then holds the lines that change. */
-  edit?: { path: string } | null;
+  edit?: { path?: string; files?: Array<{ path: string; after: string | null }> } | null;
   status: 'draft' | 'promoted';
   promoted_pr_url: string | null;
   created_at: number;
@@ -5124,16 +5084,22 @@ export const emailsApi = {
   test: async (projectId: string, email: EmailToDraw & { to: string }): Promise<{ ok: boolean; message: string }> => (await api.post(`/emails/${projectId}/test`, email, { timeout: 60_000 })).data,
 };
 
+export type LiveKind = 'connection' | 'asset' | 'check' | 'schedule' | 'sensor' | 'job';
+/** Something live on Dagster+, by its name. `asset`: the one a check looks at. */
+export interface LiveThing { code_location: string; name: string; kind: LiveKind; asset?: string }
+
 export const connectionsApi = {
   tableNotes: async (projectId: string, body: { connection: string; repository: string; branch?: string; folder: string }): Promise<TableNotes> =>
     (await api.post(`/connections/${projectId}/table-notes`, body, { timeout: 120_000 })).data,
   saveTableNotes: async (projectId: string, body: { connection: string; repository: string; branch: string; folder: string; tables: unknown[]; metrics: unknown[]; gone: string[]; version: string; pull_request: boolean }): Promise<{ files: number; version: string; pull_request?: string }> =>
     (await api.put(`/connections/${projectId}/table-notes`, body, { timeout: 180_000 })).data,
-  /** What a live connection's repository says about it. */
-  liveSettings: async (projectId: string, code_location: string, name: string): Promise<{ component: string; attributes: Record<string, any>; url: string; repository: string }> =>
-    (await api.get(`/connections/${projectId}/live/settings`, { params: { code_location, name }, timeout: 90_000 })).data,
-  draftLive: async (projectId: string, body: { code_location: string; name: string; attributes: Record<string, unknown> }): Promise<Draft> =>
+  /** What its repository says about something live. */
+  liveSettings: async (projectId: string, thing: LiveThing): Promise<{ component: string | null; type: string; attributes: Record<string, any>; url: string; repository: string; used_by: string[]; together: boolean; path: string }> =>
+    (await api.get(`/connections/${projectId}/live/settings`, { params: thing, timeout: 90_000 })).data,
+  draftLive: async (projectId: string, body: LiveThing & { attributes: Record<string, unknown> }): Promise<Draft> =>
     (await api.post(`/connections/${projectId}/live/draft`, body, { timeout: 90_000 })).data,
+  removeLive: async (projectId: string, thing: LiveThing): Promise<Draft> =>
+    (await api.post(`/connections/${projectId}/live/removal`, thing, { timeout: 90_000 })).data,
   live: async (projectId: string): Promise<{ connections: LiveConnection[] }> => (await api.get(`/connections/${projectId}/live`, { timeout: 90_000 })).data,
   /** Opens the service's sign-in page in the browser; ask `signInStatus` how it went. */
   signIn: async (projectId: string, form: string, url?: string, forDagsterPlus = false, google?: GoogleClient): Promise<{ id: string }> =>
