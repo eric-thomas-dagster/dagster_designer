@@ -7,7 +7,7 @@ describe('the dbt page in words', () => {
   it('counts models apart from seed files, and a skipped one as neither', () => {
     const c = counts([m('a', { description: 'x', tests: ['t'], last_run_status: 'success' }), m('b', { last_run_status: 'error' }), m('c', { last_run_status: 'skipped' }), m('part', { materialization: 'ephemeral' }), m('d'),
       { unique_id: 'seed.s.r', name: 'r', resource_type: 'seed', last_run_status: 'success' }]);
-    expect(c).toMatchObject({ models: 5, besides: '1 seed file', described: 1, tested: 1, worked: 2, failed: 1, skipped: 1, lastRun: '1 failed, 1 skipped and 1 not run yet' });
+    expect(c).toMatchObject({ models: 5, besides: '1 seed file', described: 1, tested: 1, worked: 2, failed: 1, skipped: 1, lastRun: 'of 5, 1 failed, 1 skipped and 1 not run yet' });
     expect(counts([m('a')]).lastRun).toBe('nothing has run yet');
   });
   it('keeps a warning, a failure and a test that could not run apart', () => {
