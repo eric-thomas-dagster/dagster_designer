@@ -264,7 +264,7 @@ async def suggest(project: Any, code_location: str, add: list[dict[str, Any]], u
                                           gh=gh, number=pull_request)
     except (plus_change.ChangeError, DagsterPlusError) as e:
         raise _said(e) from None
-    return {"pull_request": sent["pull_request"], "number": sent["number"], "branch": sent["branch"], "files": list(files),
+    return {"pull_request": sent["pull_request"], "number": sent["number"], "branch": sent["branch"], "files": list(files), **({"also": sent["library"]} if sent.get("library") else {}),
             "live": "Unchanged until the user merges the pull request", "next": f"Call check_change with pull_request {sent['number']} to see whether it runs on Dagster+."}
 
 

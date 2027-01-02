@@ -1296,6 +1296,11 @@ class ProjectService:
 
     def _save_project(self, project: Project):
         """Save a project to disk."""
+        from ..api.designer_version import this_version
+        from .library_versions import is_newer
+        version = this_version()
+        if version and (not project.saved_with or is_newer(version, project.saved_with)):
+            project.saved_with = version
         _replace_file(self._get_project_file(project.id), json.dumps(project.model_dump(mode="json"), indent=2, default=str))
 
         # NOTE: We no longer write a root defs.yaml file because we use the modern

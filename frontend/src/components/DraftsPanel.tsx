@@ -145,6 +145,7 @@ export function DraftsPanel({ open, onOpenChange, projectId, refreshKey, onDraft
         x.id === draftId ? { ...x, status: 'promoted', promoted_pr_url: r.pr_url } : x
       )));
       const bits = ['Pull request opened. Dagster+ is building a copy to try your change in, often in 5 to 10 minutes the first time.'];
+      if (r.library) bits.push(r.library);
       if (r.cleared_state?.cleared) {
         bits.push(`Preview state cleared from ${r.cleared_state.deployment} — the PR branch is now the single source of truth.`);
       } else if (r.cleared_state && !r.cleared_state.cleared) {

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from datetime import datetime
 from .graph import PipelineGraph
 from .component import ComponentInstance
@@ -81,6 +81,15 @@ class AssetPostProcessingRule(BaseModel):
 class Project(BaseModel):
     """A pipeline project."""
 
+    # What a newer Designer wrote here stays when this one saves the project.
+    model_config = ConfigDict(extra="allow")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _leave_behind(cls, data):
+        """What Designer itself used to save and no longer does."""
+        return {k: v for k, v in data.items() if k != "dagster_plus_location"} if isinstance(data, dict) else data
+
     id: str = Field(..., description="Unique project ID")
     name: str = Field(..., description="Project name")
     description: str | None = Field(None, description="Project description")
@@ -111,6 +120,7 @@ class Project(BaseModel):
     # cloud projects.
     manual_ingestion_asset_keys: list[str] = Field(default_factory=list, description="Asset keys manually tagged as ingestion sources, overriding the automatic heuristic")
     discovered_primitives: dict = Field(default_factory=dict, description="Discovered schedules/sensors/jobs from dg list defs")
+    saved_with: str | None = Field(None, description="The newest Designer that saved this project, so that an older one can say that it may not show everything")
     created_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)
     git_repo: str | None = Field(None, description="Git repository URL")

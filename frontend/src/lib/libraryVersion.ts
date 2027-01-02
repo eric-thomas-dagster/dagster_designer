@@ -117,7 +117,11 @@ export function useUpgradeLibrary(projectId?: string) {
     mutationFn: async () => {
       const res = await fetch(`${API_BASE}/templates/library-version/${projectId}/upgrade`, { method: 'POST' });
       const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body.detail || 'Upgrade failed');
+      if (!res.ok) {
+        // The old version is back when the project didn't load with the new one; what Dagster said goes under "Details".
+        const { message, details } = typeof body.detail === 'object' ? body.detail : { message: body.detail, details: null };
+        throw Object.assign(new Error(message || 'Upgrade failed'), { details, undone: res.status === 409 });
+      }
       return body as { previous: string | null; installed: string | null; latest: string | null };
     },
     onSettled: async () => {

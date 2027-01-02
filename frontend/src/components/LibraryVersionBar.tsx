@@ -86,7 +86,8 @@ export function LibraryVersionBar({ components, onSelectComponent, compact, clas
       notify.success(`Component library upgraded to v${r.installed ?? r.latest}.`);
       if (projectId) await loadProject(projectId);
     } catch (e) {
-      notify.error(`Upgrade failed: ${(e as Error).message}`);
+      const { message, details, undone } = e as Error & { details?: string | null; undone?: boolean };
+      notify.problem(message, { title: undone ? 'The upgrade was undone' : 'Upgrade failed', details: details || undefined, kind: undone ? 'warning' : 'error' });
     }
   };
 

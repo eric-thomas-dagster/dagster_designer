@@ -127,6 +127,8 @@ export interface Project {
   components: ComponentInstance[];
   created_at: string;
   updated_at: string;
+  /** The newest Designer that saved it. */
+  saved_with?: string | null;
   git_repo?: string;
   git_branch: string;
   custom_lineage?: any;

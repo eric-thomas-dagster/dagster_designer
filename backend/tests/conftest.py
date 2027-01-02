@@ -15,6 +15,14 @@ def _isolated_definitions_disk_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
 
 
+@pytest.fixture(autouse=True)
+def _no_setting_is_too_new(monkeypatch):
+    """Which version each setting came in with is read from GitHub. Tests about it bring their own."""
+    from app.services import setting_versions
+
+    monkeypatch.setattr(setting_versions, "_kept", {"at": float("inf"), "history": {}})
+
+
 @pytest.fixture
 def links(tmp_path_factory):
     """For tests that make links: Windows only lets administrators and developer mode do that."""
