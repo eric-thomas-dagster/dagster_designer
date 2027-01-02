@@ -882,6 +882,17 @@ query DagsterPlusAssetPartitionStatus($assetKey: AssetKeyInput!) {
 """
 
 
+# Which parts an asset is made in, and what its split is called.
+ASSET_PARTS_QUERY = """
+query DagsterPlusAssetParts($assetKey: AssetKeyInput!) {
+  assetNodeOrError(assetKey: $assetKey) {
+    __typename
+    ... on AssetNode { isPartitioned partitionKeys partitionDefinition { type description } }
+  }
+}
+"""
+
+
 # Everything a "materialize this one partition" launch needs to resolve
 # a fully-qualified job selector, plus the two fields that answer "what
 # happened to this partition last" without re-fetching the whole matrix.

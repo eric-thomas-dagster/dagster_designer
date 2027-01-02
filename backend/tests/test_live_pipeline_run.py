@@ -47,3 +47,17 @@ def test_it_never_guesses(asked, job, code):
     with pytest.raises(HTTPException) as e:
         start(job)
     assert e.value.status_code == code and not asked
+
+
+def test_a_live_asset_says_which_parts_it_is_made_in(monkeypatch):
+    from app.api import projects
+    from app.services import dagster_plus_client
+    node = {"__typename": "AssetNode", "isPartitioned": True, "partitionKeys": [f"d{i}" for i in range(300)], "partitionDefinition": {"type": "TIME_WINDOW", "description": "Daily, starting 2026-01-01 UTC."}}
+    async def query(*a, variables=None, **k):
+        return {"assetNodeOrError": node if variables["assetKey"]["path"] == ["shop", "orders"] else {"__typename": "AssetNode", "isPartitioned": False}}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    monkeypatch.setattr(projects, "project_dagster_plus_token", lambda _: "")
+    monkeypatch.setattr(project_service, "get_project", lambda _: N(is_dagster_plus=True, dagster_plus_org="o", dagster_plus_deployment="prod", dagster_plus_region=None))
+    parts = asyncio.run(projects.get_asset_partitions("p", "shop/orders")).partitions_def
+    assert (parts["type"], parts["partition_count"], len(parts["partition_keys"]), parts["partition_keys"][-1]) == ("daily", 300, 200, "d299")
+    assert not asyncio.run(projects.get_asset_partitions("p", "other")).is_partitioned

@@ -118,7 +118,7 @@ export function PrimitivesManager({
   const [selectedPrimitive, setSelectedPrimitive] = useState<PrimitiveItem | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
-  const [selectedJob, setSelectedJob] = useState<{ name: string; location?: string } | null>(null);
+  const [selectedJob, setSelectedJob] = useState<{ name: string; location?: string; plain?: boolean } | null>(null);
   // Threaded into Launchpad's assetKeys prop so it can check whether the
   // job's own assets are partitioned -- a job targeting partitioned
   // assets needs a --partition just like materializing one directly
@@ -296,7 +296,7 @@ export function PrimitivesManager({
     const keys = jobAssetKeys(primitive).length ? jobAssetKeys(primitive) : Array.isArray(own) ? (own as string[]) : [];
     const inParts = currentProject.graph.nodes.some((n) => (n.data as any)?.is_partitioned && keys.includes(String(n.data.asset_key)) && (!location || (n.data as any).code_location === location));
     if (settings || inParts) {
-      setSelectedJob({ name: primitive.name, location });
+      setSelectedJob({ name: primitive.name, location, plain: !settings });
       setSelectedJobAssetKeys(keys);
       setShowLaunchpad(true);
       return;
@@ -1005,6 +1005,7 @@ export function PrimitivesManager({
           projectId={currentProject.id}
           mode="job"
           jobName={selectedJob.name}
+          simple={selectedJob.plain}
           assetKeys={selectedJobAssetKeys}
           onLaunch={handleLaunchpadSubmit}
           defaultConfig={{}}

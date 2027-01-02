@@ -8,6 +8,8 @@ import { partitionsApi, type PartitionDef } from '@/services/api';
 import { useIsDarkMode } from '@/hooks/useIsDarkMode';
 import { canRunPart, partQuestion } from '@/lib/whichPart';
 import { promptDialog } from './Notifications';
+import { useProjectStore } from '@/hooks/useProject';
+import { pipelineName } from '@/lib/pipelines';
 
 interface LaunchpadProps {
   open: boolean;
@@ -36,6 +38,7 @@ export function Launchpad({
   simple = false,
 }: LaunchpadProps) {
   const isDark = useIsDarkMode();
+  const live = useProjectStore((s) => { const p = s.currentProject as any; return p?.is_dagster_plus ? p.dagster_plus_deployment || 'Dagster+' : ''; });
   const [configYaml, setConfigYaml] = useState<string>('');
   const [tags, setTags] = useState<Record<string, string>>({});
   const [showTagEditor, setShowTagEditor] = useState(false);
@@ -175,7 +178,7 @@ export function Launchpad({
               <Dialog.Close aria-label="Close" className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"><X className="h-5 w-5" /></Dialog.Close>
             </div>
             <Dialog.Description className="mt-1 text-sm text-gray-600">
-              {!lookedUp ? 'Looking up what can be run.' : <><span className="font-medium">{assetKeys[0]}</span> runs one {ask.label.toLowerCase()} at a time.</>}
+              {!lookedUp ? 'Looking up what can be run.' : <><span className="font-medium">{jobName ? pipelineName(jobName) : assetKeys[0]}</span> runs one {ask.label.toLowerCase()} at a time.{live ? ` It runs now in ${live}, with the live data.` : ''}</>}
             </Dialog.Description>
             <form onSubmit={(e) => { e.preventDefault(); if (ready) void handleLaunch(); }}>
               {!lookedUp ? (
@@ -212,7 +215,7 @@ export function Launchpad({
 
   const title = mode === 'materialize'
     ? `Run with settings`
-    : `Run ${jobName || 'a job'} with settings`;
+    : `Run ${jobName ? pipelineName(jobName) : 'a pipeline'} with settings`;
 
   const buttonText = 'Run';
 

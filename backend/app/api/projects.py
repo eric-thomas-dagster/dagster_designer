@@ -5061,6 +5061,24 @@ def _mentions_partitions(project_dir: Path) -> bool:
     return False
 
 
+async def _live_parts(project: Project, asset_key: str) -> PartitionInfoResponse:
+    """The parts a live asset is made in, in the shape scripts/show_partitions.py gives for one on this computer."""
+    from ..services.dagster_plus_client import ASSET_PARTS_QUERY, DagsterPlusError, query as dp_query
+    try:
+        data = await dp_query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_dagster_plus_token(project), ASSET_PARTS_QUERY,
+                              variables={"assetKey": {"path": [s for s in asset_key.split("/") if s]}}, region=project.dagster_plus_region)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=f"Dagster+ didn't say which parts {asset_key} is made in: {e}")
+    node = data.get("assetNodeOrError") or {}
+    if not node.get("isPartitioned"):
+        return PartitionInfoResponse(asset_key=asset_key, is_partitioned=False)
+    how, keys = node.get("partitionDefinition") or {}, node.get("partitionKeys") or []
+    # Dagster describes a split by time as "Daily, starting 2026-01-01 UTC."
+    kind = (how.get("description") or "").split(",")[0].strip().lower() if how.get("type") == "TIME_WINDOW" else (how.get("type") or "").lower()
+    return PartitionInfoResponse(asset_key=asset_key, is_partitioned=True, partitions_def={
+        "type": kind, "partition_keys": keys if len(keys) <= 200 else keys[:100] + keys[-100:], "partition_count": len(keys)})
+
+
 @router.get("/{project_id}/assets/{asset_key:path}/partitions", response_model=PartitionInfoResponse)
 async def get_asset_partitions(project_id: str, asset_key: str):
     """Get partition definition for an asset.
@@ -5078,6 +5096,8 @@ async def get_asset_partitions(project_id: str, asset_key: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    if project.is_dagster_plus:  # nothing of it is on this computer, so only Dagster+ knows
+        return await _live_parts(project, asset_key)
     project_dir = project_service._get_project_dir(project)
     if not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
