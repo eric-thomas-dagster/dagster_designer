@@ -18,6 +18,8 @@ import { AgentAdviceCard } from './AgentAdviceCard';
 import { AgentDetailPage } from './AgentDetailPage';
 import { AgentLine, AgentsSummary, PeriodPicker, useAgentHistory } from './AgentStats';
 import { DeployedWarnings } from './AgentWarnings';
+import { AgentApprovals } from './AgentApprovals';
+import { DeployedMemory } from './DeployedMemory';
 import { ChatDeployed, DeployedRules, ReceiptsLink, RunDeployed, useCantRate } from './DeployedParts';
 import { DeployedKnowledge } from './DeployedKnowledge';
 import { PageHeader } from './PageHeader';
@@ -86,6 +88,7 @@ export function DeployedAgents({ projectId, onShowOnMap, onEdit, start, windows 
     <AgentDetailPage name={readable(one.name)} about={`Agent with ${one.steps.length} step${one.steps.length === 1 ? '' : 's'}, in ${one.code_location}`} steps={one.steps as Step[]} history={history?.[idOf(one)]} reading={reading}
       problem={noHistory ? friendlyError((noHistory as Error).message).summary : undefined} days={days} onDays={setDays} onBack={() => setOpen(null)} inOrder={one.complete}
       rules={<><DeployedRules projectId={projectId} agent={one} /><ReceiptsLink projectId={projectId} agent={one} /></>}
+      memory={<DeployedMemory key={`memory ${idOf(one)}`} projectId={projectId} agent={one} />}
       warnings={<DeployedWarnings />} cantRate={cantRate}
       actions={<>{onEdit && <EditLiveAgent key={`edit ${idOf(one)}`} projectId={projectId} agent={one} onEdit={onEdit} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50" />}{one.assets[0] && <LiveChange key={`remove ${idOf(one)}`} projectId={projectId} location={one.code_location} name={one.assets[0]} kind="asset" only="remove" />}<ChatDeployed key={`chat ${idOf(one)}`} projectId={projectId} agent={one} /><RunDeployed key={idOf(one)} projectId={projectId} agent={one} /><ShareAgent projectId={projectId} name={readable(one.name)} attributes={{ asset_name_prefix: one.name, source: one.source ?? {}, steps: one.steps }} assets={one.assets} history={history?.[idOf(one)]} days={days} readLast={() => agentsApi.deployedLastRun(projectId, one.assets)} />{onMap(one)}</>}
       receipts={{ projectId, assets: one.assets, given: givenTo({ source: one.source ?? { kind: 'unknown' } }),
@@ -122,6 +125,7 @@ export function DeployedAgents({ projectId, onShowOnMap, onEdit, start, windows 
           {start && agents.length > 0 && <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-accent"><Plus className="h-4 w-4" /> New agent</button>}
         </PageHeader>
         {agents.length > 0 && <AgentsSummary agents={saves} history={history} reading={reading} days={days} />}
+        {agents.length > 0 && <AgentApprovals projectId={projectId} />}
         {isLoading && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Asking Dagster+…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{friendlyError((error as Error).message).summary} <button type="button" onClick={() => void refetch()} className="text-primary underline">Try again</button></p>}
         {data && !agents.length && <><p className="text-sm text-gray-600">There are no agents in this deployment yet. Make one here, and it goes to Dagster+ as a pull request.</p>{start}</>}

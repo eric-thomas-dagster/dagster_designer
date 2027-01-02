@@ -84,3 +84,58 @@ def forget(components: list[Any], python: Path, folder: Path, person: str, fact:
     if has is None or not re.fullmatch(r"[0-9a-f]{32}", person) or (fact is not None and not re.fullmatch(r"\w{1,40}", fact)):
         raise ValueError("That isn't remembered any more.")
     return int(_run(python, folder, has.attributes or {}, "forget", person, *([fact] if fact else []))["deleted"])
+
+
+# What each kind of address needs to be read, on Dagster+.
+_PACKAGES = {"s3": "s3fs", "gs": "gcsfs", "gcs": "gcsfs", "az": "adlfs", "abfs": "adlfs", "abfss": "adlfs"}
+
+
+def _there(files: dict[str, str]) -> dict[str, Any] | None:
+    from .agent_change import _parts
+    from .plus_receipts import _a, _kind as kind
+    return next((_a(d) for text in files.values() for _, d in _parts(text) if isinstance(d, dict) and kind(d) == "AgentMemoryToolsComponent" and _a(d).get("mcp_server_resource_key")), None)
+
+
+async def deployed(project: Any, location: str) -> dict[str, Any]:
+    """The memory of a project on Dagster+, as its repository has it. What is in it can't be read from here."""
+    from .plus_receipts import files_of
+    has = _there(await files_of(project, location))
+    return {"server": has["mcp_server_resource_key"] if has else SERVER, "where": str(has.get("storage_uri") or "") if has else None}
+
+
+def together(files: dict[str, str], agent: str, steps: list[Any], where: str, keys: list[str]) -> tuple[dict[str, str], dict[str, tuple[str, dict[str, Any]]], list[str]]:
+    """(files that change, steps to add, what it does in words): the agent with these steps, and the memory itself when there is none yet."""
+    from .agent_change import in_file
+    from .plus_change import ChangeError
+    after: dict[str, str] = {}
+    for path, text in files.items():
+        if new := in_file(text, agent, [], lambda a: {**a, "steps": steps}):
+            if new[0] != text:
+                after[path] = new[0].replace("\n", "\r\n") if "\r\n" in text else new[0]
+            break
+    else:
+        raise ChangeError(f"No file in this repository sets up '{agent}' on its own, so it can't be changed from here.")
+    if _there(files) or not where:
+        return after, {}, [f"Changes what {agent} remembers about the people it talks to."] if after else []
+    return after, {SERVER: (COMPONENT, {"resource_key": f"{SERVER}_tools", "mcp_server_resource_key": SERVER, "person": _ME, "storage_uri": where, **({"mcp_extra_env_vars": keys} if keys else {})})}, [
+        f"Lets {agent} remember the people it talks to. Each person has their own memory, kept in {where}."]
+
+
+async def draft(project: Any, location: str, agent: str, steps: list[Any], where: str = "") -> dict[str, Any]:
+    from .dagster_plus_client import SECRETS_QUERY, DagsterPlusError, query
+    from .dagster_plus_token import project_token
+    from .plus_change import ChangeError
+    from .plus_receipts import drafted
+    where = where.strip()
+    kind = where.split("://")[0].lower() if "://" in where else None
+    if where and kind not in _KEYS:
+        raise ChangeError("Use an address that starts with s3://, gs:// or az://. A folder on Dagster+ is gone after each run.")
+    keys: list[str] = []
+    if kind:
+        try:
+            said = await query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_token(project), SECRETS_QUERY, region=project.dagster_plus_region)
+            keys = sorted({s["secretName"] for s in (said.get("secretsOrError") or {}).get("secrets") or []
+                           if s["secretName"].startswith(_KEYS[kind]) and (not s.get("locationNames") or location in s["locationNames"])})
+        except DagsterPlusError:
+            pass  # without their names it can still sign in the way the deployment itself does
+    return await drafted(project, location, lambda files: together(files, agent, steps, where, keys), packages=[_PACKAGES[kind]] if kind else None)

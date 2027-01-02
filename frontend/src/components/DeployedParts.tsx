@@ -5,6 +5,7 @@ import { cantChat, live } from '@/lib/agentChat';
 import { readable } from '@/lib/agentFlow';
 import { INPUT_TAG, isAsked } from '@/lib/agentTriggers';
 import { friendlyError } from '@/lib/friendlyError';
+import { openDrafts } from '@/lib/livePlace';
 import { openRun } from '@/lib/runLink';
 import { agentsApi, automationsApi, type DeployedAgent } from '@/services/api';
 import type { ComponentInstance } from '@/types';
@@ -17,16 +18,21 @@ const said = (e: any): string => e?.response?.data?.detail ?? friendlyError(e?.m
 const BUTTON = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50';
 
 /** A live agent's settings as its repository has them. They take a few seconds, and an agent written in Python has none. */
-const useSettings = (projectId: string, agent: DeployedAgent) => useQuery({
+export const useSettings = (projectId: string, agent: DeployedAgent) => useQuery({
   queryKey: ['deployed-agent-settings', projectId, agent.code_location, agent.name], queryFn: () => agentsApi.deployedSettings(projectId, agent.code_location, agent.name), staleTime: 5 * 60_000, retry: false,
 });
 
-/** What it may spend, reach and do by itself: to read, because changing it goes through its repository. */
+/** What it may spend, reach and do by itself. A change goes through its repository, so it becomes a draft. */
 export function DeployedRules({ projectId, agent }: { projectId: string; agent: DeployedAgent }) {
   const { data, isLoading, error } = useSettings(projectId, agent);
   if (isLoading) return <p role="status" className="text-sm text-gray-500">Reading its limits from its repository…</p>;
   if (!data) return error ? <p className="text-sm text-gray-600">Its limits couldn’t be read from its repository. {said(error)}</p> : null;
-  return <AgentRules components={[]} agent={{ id: agent.name, attributes: data } as unknown as ComponentInstance} />;
+  const save = async (policy: Record<string, any>) => {
+    const { policy: _before, ...rest } = data;
+    await agentsApi.draftDeployed(projectId, { code_location: agent.code_location, agent: agent.name, attributes: Object.keys(policy).length ? { ...rest, policy } : rest });
+    openDrafts();
+  };
+  return <AgentRules components={[]} agent={{ id: agent.name, attributes: data } as unknown as ComponentInstance} onSave={save} saves="Save as a draft" />;
 }
 
 /** Runs the live agent, on what you type if it takes that. Only for one whose settings are known: something else, like a message in Slack, may have to start it. */

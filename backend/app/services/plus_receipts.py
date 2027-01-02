@@ -178,7 +178,7 @@ async def files_of(project: Any, location: str) -> dict[str, str]:
         return {s["path"]: s["text"] for s in (await _steps(gh, home.defs_subdir, ref)).values()}
 
 
-async def drafted(project: Any, location: str, change: Any, after_that: str = "") -> dict[str, Any]:
+async def drafted(project: Any, location: str, change: Any, after_that: str = "", packages: list[str] | None = None) -> dict[str, Any]:
     """`change`: the repository's step files → (files that change, steps to add, what it does in words)."""
     from .plus_live import _steps
     home, ref = await _repository(project, location)
@@ -188,7 +188,7 @@ async def drafted(project: Any, location: str, change: Any, after_that: str = ""
         after, add, says = change(before)
         # Never over a folder that has something else in it.
         named = {next(n for n in (name, *(f"{name}_{i}" for i in range(2, 100))) if n not in steps): what for name, what in add.items()}
-        needs = _driver(before, after, add)
+        needs = [*_driver(before, after, add), *(packages or [])]
         if named or needs:
             made = await plus_change.files_for_steps(gh, home, ref, named, needs)
             for path in made:

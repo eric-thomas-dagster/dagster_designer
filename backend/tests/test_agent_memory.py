@@ -116,3 +116,42 @@ def test_it_is_told_in_words_and_before_publishing(shop, tmp_path):
     step = lambda where: [("agent_memory", {**shop.project.components[0].attributes, "storage_uri": where})]
     assert ["What it remembers is gone after the run"] == [f["title"] for f in plus_ready._in_steps(step(memory.HERE), tmp_path, {})]
     assert list(plus_ready._in_steps(step("s3://bucket/people"), tmp_path, {})) == []
+
+
+LIVE = """type: dagster_community_components.AgenticPipelineComponent
+attributes:
+  asset_name_prefix: helper  # ours
+  steps:
+  - id: answer
+    op: llm_call
+"""
+
+
+def test_a_live_agent_gets_a_memory_in_cloud_storage():
+    import yaml
+
+    from app.services import agent_memory
+    from app.services.plus_change import ChangeError
+    steps = [{"id": "answer", "op": "tool_use_loop", "mcp_servers": [{"server_resource_key": "agent_memory"}]}]
+    after, add, says = agent_memory.together({"a/defs.yaml": LIVE}, "helper", steps, "s3://b/m", ["AWS_KEY"])
+    assert "asset_name_prefix: helper  # ours" in after["a/defs.yaml"] and yaml.safe_load(after["a/defs.yaml"])["attributes"]["steps"] == steps
+    component, settings = add["agent_memory"]
+    assert component == "agent_memory_tools" and settings["storage_uri"] == "s3://b/m" and settings["mcp_extra_env_vars"] == ["AWS_KEY"]
+    assert "s3://b/m" in says[0]
+    # One that is there already is shared.
+    has = {"a/defs.yaml": LIVE, "m/defs.yaml": yaml.safe_dump({"type": "dagster_community_components.AgentMemoryToolsComponent", "attributes": settings})}
+    assert agent_memory.together(has, "helper", steps, "", [])[1] == {}
+    with pytest.raises(ChangeError):
+        agent_memory.together({"a/defs.yaml": LIVE}, "other", steps, "", [])
+
+
+def test_live_agents_that_ask_a_person_are_found_in_their_repository():
+    from app.services.plus_approvals import agents_in, stand_in
+    asks = LIVE + "  - id: ok\n    op: approve\n    approval_dir: s3://b/ok\n"
+    [one] = agents_in({"a/defs.yaml": asks, "b/defs.yaml": LIVE}, "shop")
+    assert one.id == "shop::helper" and one.attributes["steps"][1]["approval_dir"] == "s3://b/ok"
+
+    async def nobody():
+        return [{"code_location": "shop", "steps": [{"op": "llm_call"}]}]
+    project = SimpleNamespace(id="no-asking", dagster_plus_deployment="prod")
+    assert asyncio.run(stand_in(project, nobody)).components == []
