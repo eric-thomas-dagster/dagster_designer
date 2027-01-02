@@ -6,6 +6,7 @@ import { agentToolsApi, envVarsApi, projectsApi, type GitHubPublish, type SentKe
 import { notify, confirmDialog } from './Notifications';
 import { DagsterPlusSignIn, useDagsterPlusSession } from './DagsterPlusSignIn';
 import { GitHubSignIn } from './GitHubSignIn';
+import { MakeRepository, repositoryToMake } from './MakeRepository';
 import { PlusReady, usePlusReady } from './PlusReady';
 
 interface PublishServerlessDialogProps {
@@ -32,6 +33,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
   const [publishing, setPublishing] = useState(false);
   const [sent, setSent] = useState<GitHubPublish | null>(null);
   const [sendKeys, setSendKeys] = useState(true);
+  const [toMake, setToMake] = useState<string | null>(null);
 
   const suggested = projectName.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
   const { session } = useDagsterPlusSession();
@@ -54,7 +56,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, session?.signed_in, session?.organization]);
   useEffect(() => { if (open && keys?.location_name) setName((n) => n || keys.location_name!); }, [open, keys?.location_name]);
-  useEffect(() => { if (!open) { setSent(null); setApiToken(''); setDeployment(''); } }, [open]);
+  useEffect(() => { if (!open) { setSent(null); setToMake(null); setApiToken(''); setDeployment(''); } }, [open]);
 
   const usingSignIn = !apiToken.trim() && !!session?.signed_in && (session.organization || '').toLowerCase() === organization.trim().toLowerCase();
   // The names, when it's the organization of the sign-in. Of another one, somebody has to type it.
@@ -72,6 +74,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
 
   const publish = async () => {
     setPublishing(true);
+    setToMake(null);
     const to = { organization: organization.trim(), api_token: apiToken.trim(), deployment: deployment.trim(), location_name: name.trim() || suggested };
     try {
       if (way === 'here') {
@@ -92,7 +95,9 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
         if (await confirmDialog(`${e.response.data.detail} Is that this same project?`, { title: 'That name is in use', confirmLabel: 'Replace it', destructive: true })) setSent(await go(true));
       }
     } catch (e: any) {
-      notify.problem(e, { title: "It wasn't published" });
+      const page = repositoryToMake(e);
+      if (page) setToMake(page);
+      else notify.problem(e, { title: "It wasn't published" });
     } finally {
       setPublishing(false);
     }
@@ -165,6 +170,7 @@ export function PublishServerlessDialog({ open, onOpenChange, projectId, project
               )}
               {missing.length > 0 && <p className="text-xs text-amber-800">{found?.there ? 'Neither on this computer nor on Dagster+' : 'Not filled in on this computer'}: {missing.join(', ')}</p>}
               {way === 'github' && !ways?.set_up && <p className="text-xs text-gray-500">This also gives the repository a Dagster+ token, kept as a GitHub secret, so that it may deploy. Your own keys and passwords never go to GitHub.</p>}
+              {way === 'github' && toMake && <MakeRepository url={toMake} then="Publish" />}
               {staysHere.length > 0 && <p className="rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">Agents can't use {staysHere.join(', ')} once published: signed in on this computer only. To change that, open Connections and choose “Use it on Dagster+”.</p>}
             </div>
           )}

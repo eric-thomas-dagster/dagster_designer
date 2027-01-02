@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
+from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 
@@ -11900,6 +11901,25 @@ class GitCreateRemoteResponse(BaseModel):
     detail: str | None = None
 
 
+async def _empty_repository(client: httpx.AsyncClient, headers: dict, name: str, private: bool) -> dict:
+    """The repository somebody made for this project. One with something in it is another project's. Without one, 428 with the
+    page that makes it, filled in."""
+    try:
+        me = await client.get("https://api.github.com/user", headers=headers)
+        owner = me.json().get("login", "") if me.status_code == 200 else ""
+        there = await client.get(f"https://api.github.com/repos/{owner}/{name}", headers=headers)
+        if there.status_code == 200:
+            branches = await client.get(f"https://api.github.com/repos/{owner}/{name}/branches", headers=headers)
+            if branches.status_code == 200 and branches.json() == []:
+                return there.json()
+            raise HTTPException(status_code=400 if branches.status_code == 200 else 502, detail=f"There is already a repository called '{name}' on GitHub, with something in it. "
+                                "Empty it or delete it there, or give this project another name.")
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Network error contacting GitHub: {e}")
+    page = "https://github.com/new?" + urlencode({"owner": owner, "name": name, "visibility": "private" if private else "public"})
+    raise HTTPException(status_code=428, detail=f"This GitHub sign-in may not make a new repository. Make an empty one called '{name}' (no README) and try again: {page}")
+
+
 @router.post('/{project_id}/git/create-remote', response_model=GitCreateRemoteResponse)
 async def project_git_create_remote(project_id: str, request: GitCreateRemoteRequest):
     """Create a GitHub repo (or reuse one of the same name the token
@@ -11958,6 +11978,10 @@ async def project_git_create_remote(project_id: str, request: GitCreateRemoteReq
             data = existing_r.json()
         elif r.status_code == 401:
             raise HTTPException(status_code=401, detail="GitHub rejected the token.")
+        elif r.status_code in (403, 404):
+            # Signed in, but not allowed to make repositories: Designer's GitHub app doesn't ask for that, as GitHub only gives it
+            # together with deleting them. The person makes an empty one, and it is used here.
+            data = await _empty_repository(client, headers, request.repo_name, request.private)
         else:
             raise HTTPException(status_code=502, detail=f"GitHub returned {r.status_code}: {r.text[:200]}")
 
