@@ -135,15 +135,25 @@ export function RunDialog({ open, onOpenChange, projectId, assetKeys, jobName, o
                     <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Looking up what you can change…</p>
                   ) : steps.length === 0 ? (
                     <p className="text-sm text-gray-500">{stepsProblem ? "Couldn't look up what you can change for this run. It can still run as it is set up." : 'Nothing to set for a single run here. To change how a step works, open it on the map.'}</p>
-                  ) : steps.map((step) => (
-                    <fieldset key={step.op_name} className="space-y-3">
-                      {(keys.length > 1) && <legend className="text-sm font-semibold text-gray-900">{stepTitle(step.asset_key)}</legend>}
-                      {step.fields.map((f) => (
-                        <Setting key={f.name} field={f} text={typed[step.op_name]?.[f.name] ?? shown(f.default)} onChange={(t) => change(step.op_name, f.name, t)}
-                          problem={typed[step.op_name]?.[f.name] !== undefined ? problems[step.op_name]?.[f.name] : undefined} />
-                      ))}
-                    </fieldset>
-                  ))}
+                  ) : steps.map((step) => {
+                    const fields = (
+                      <div className="space-y-3">
+                        {step.fields.filter(canAsk).map((f) => (
+                          <Setting key={f.name} field={f} text={typed[step.op_name]?.[f.name] ?? shown(f.default)} onChange={(t) => change(step.op_name, f.name, t)}
+                            problem={typed[step.op_name]?.[f.name] !== undefined ? problems[step.op_name]?.[f.name] : undefined} />
+                        ))}
+                        {step.fields.some((f) => !canAsk(f)) && (
+                          <p className="text-xs text-gray-500">Can only be set in Dagster itself: {step.fields.filter((f) => !canAsk(f)).map((f) => humanize(f.name)).join(', ')}.</p>
+                        )}
+                      </div>
+                    );
+                    return keys.length === 1 ? <div key={step.op_name}>{fields}</div> : (
+                      <details key={step.op_name} open={steps.length === 1 || step.fields.some((f) => f.required)}>
+                        <summary className="cursor-pointer text-sm font-medium text-gray-900">{stepTitle(step.asset_key)}</summary>
+                        <div className="mt-2 pl-4">{fields}</div>
+                      </details>
+                    );
+                  })}
                   <div>
                     <p className="text-sm font-medium text-gray-700">Tags</p>
                     <p className="text-xs text-gray-500">Words to find this run by later, such as team and finance.</p>
@@ -175,11 +185,14 @@ export function RunDialog({ open, onOpenChange, projectId, assetKeys, jobName, o
   );
 }
 
+/** Something a plain field can ask for. The rest needs JSON, so it is only asked for when the step can't run without it. */
+const canAsk = (f: RunSetting) => f.kind !== 'other' || f.required;
+
 function Setting({ field, text, onChange, problem }: { field: RunSetting; text: string; onChange: (text: string) => void; problem?: string }) {
   const say = { value: text, onChange: (e: { target: { value: string } }) => onChange(e.target.value), className: FIELD };
   const label = `${humanize(field.name)}${field.required ? ' (needed)' : ''}`;
   const below = <>
-    {field.description && <span className="mt-1 block text-xs font-normal text-gray-500">{field.description}</span>}
+    {field.description && <span className="mt-1 block text-xs font-normal text-gray-500">{field.description.split(/(?<=\.)\s/)[0]}</span>}
     {problem && <span role="alert" className="mt-1 block text-xs font-normal text-red-600">{problem}</span>}
   </>;
   if (field.kind === 'yes_no' && typeof field.default === 'boolean') {

@@ -17,6 +17,7 @@ const rating = { asset_key: 'ratings', op_name: 'ratings_op', fields: [
   { name: 'only_top', kind: 'whole', required: false, default: 10 },
   { name: 'score', kind: 'choice', required: true, default: null, choices: ['good', 'bad'] },
   { name: 'ids', kind: 'list', required: false, default: [] },
+  { name: 'change', kind: 'other', required: false, default: null },
 ] };
 const show = (def: unknown, props: Record<string, unknown> = {}, steps: unknown[] = []) => {
   getPartitionInfo.mockResolvedValue({ is_partitioned: !!def, partitions_def: def });
@@ -73,6 +74,7 @@ it('runs nothing on Cancel', async () => {
 it('offers the settings a step has as fields, and sends only what was changed', async () => {
   const { onLaunch } = show(null, { withOptions: true }, [rating]);
   const top = await screen.findByLabelText('Only top');
+  screen.getByText('Can only be set in Dagster itself: Change.'); // no JSON to write
   expect(run().disabled).toBe(true); // the score has to be chosen
   fireEvent.change(screen.getByLabelText(/^Score/), { target: { value: 'good' } });
   fireEvent.change(top, { target: { value: 'many' } });

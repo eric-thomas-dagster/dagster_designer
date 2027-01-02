@@ -950,7 +950,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <FileCode className="w-4 h-4" />
-                    <span>Run everything with other settings…</span>
+                    <span>Run everything, with options…</span>
                   </button>
                   <button
                     onClick={() => { showPipelines(); setShowActionsMenu(false); }}
