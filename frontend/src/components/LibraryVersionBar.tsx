@@ -77,7 +77,7 @@ export function LibraryVersionBar({ components, onSelectComponent, compact, clas
         ? `\n\nThe project's version constraint (${status.pin}) is replaced by >=${status.latest}.`
         : '';
     const ok = await confirmDialog(
-      `Upgrade ${status.package} from v${status.installed} to v${status.latest}?${pinNote}`,
+      `Upgrade ${status.package} from v${status.installed} to v${status.latest}?${pinNote}\n\nIf this project doesn't load with the new version, the one you have now is put back.`,
       { title: 'Upgrade component library' },
     );
     if (!ok) return;
@@ -86,7 +86,8 @@ export function LibraryVersionBar({ components, onSelectComponent, compact, clas
       notify.success(`Component library upgraded to v${r.installed ?? r.latest}.`);
       if (projectId) await loadProject(projectId);
     } catch (e) {
-      notify.error(`Upgrade failed: ${(e as Error).message}`);
+      const { message, details, undone } = e as Error & { details?: string | null; undone?: boolean };
+      notify.problem(message, { title: undone ? 'The upgrade was undone' : 'Upgrade failed', details: details || undefined, kind: undone ? 'warning' : 'error' });
     }
   };
 

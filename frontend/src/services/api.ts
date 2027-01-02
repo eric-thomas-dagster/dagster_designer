@@ -3971,6 +3971,8 @@ export const draftsApi = {
     files_written: string[];
     owner_repo: string;
     base_branch: string;
+    /** Said when the pull request also moves the project to a newer component library. */
+    library?: string | null;
     /** Result of the post-promote `deleteAppManagedComponent` call.
      *  `{cleared: true, deployment}` on success, `{cleared: false, reason, deployment}`
      *  on failure, `null` if the draft had no active preview state. */

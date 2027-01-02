@@ -223,6 +223,9 @@ def _apply_introspected_fields(schema_out: dict, info: dict | None) -> None:
                 field_schema["description"] = known["description"]
             for key, value in (known.get("extras") or {}).items():
                 field_schema.setdefault(key, value)
+        # An older name of a setting, read so that older projects load. The form keeps what a step has there, and offers the newer one.
+        for name in [n for n, f in properties.items() if isinstance(f, dict) and f.get("ui:hidden") is True]:
+            del properties[name]
     for key, value in (info.get("class_extras") or {}).items():
         schema_out.setdefault(key, value)
 

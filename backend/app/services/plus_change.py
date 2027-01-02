@@ -194,6 +194,22 @@ def with_requirements(pyproject: str, wanted: list[str]) -> str:
     return out
 
 
+def _library_line(pyproject: str) -> str | None:
+    have = (tomllib.loads(pyproject).get("project") or {}).get("dependencies") or [] if pyproject else []
+    return next((d for d in have if _base(d) == _base(LIBRARY)), None)
+
+
+def has_library(pyproject: str) -> bool:
+    return _library_line(pyproject) is not None
+
+
+def allows(pyproject: str, version: str) -> bool:
+    """Whether the project's own line lets this version of the library in."""
+    from packaging.requirements import Requirement
+    line = _library_line(pyproject)
+    return bool(line) and Requirement(line).specifier.contains(version, prereleases=True)
+
+
 # The component library brings these itself.
 _BROUGHT = {"dagster", "pandas", _base(LIBRARY)}
 
@@ -250,19 +266,24 @@ async def files_for_steps(gh: GitHub, home: RepoMapping, ref: str, steps: dict[s
 async def send(home: RepoMapping, files: dict[str, str | None], title: str, body: str, *, gh: GitHub, base: str | None = None,
                number: int | None = None) -> dict[str, Any]:
     """Open a pull request with these files, or add them to the open one with this number."""
+    from . import setting_versions
     if not files:
         raise ChangeError("There is nothing to change.")
     if number:
         pull = await gh.call("GET", f"/pulls/{number}")
         if pull is None or pull["state"] != "open" or (pull["head"].get("repo") or {}).get("full_name", "").lower() != gh.repo.lower():
             raise ChangeError(f"Pull request {number} of {gh.repo} isn't open any more. Leave it out to start a new one.")
+        files, library = await setting_versions.bring_along(gh, pull["head"]["ref"], files)
         commit = await gh.commit(pull["head"]["ref"], None, files, title)
-        return {"pull_request": pull["html_url"], "number": number, "branch": pull["head"]["ref"], "commit": commit}
+        return {"pull_request": pull["html_url"], "number": number, "branch": pull["head"]["ref"], "commit": commit, "library": library}
     base = base or home.default_branch
+    files, library = await setting_versions.bring_along(gh, base, files)
+    if library:
+        body = f"{library}\n\n{body}"
     branch = f"designer/{re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40]}-{time.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6]}"
     commit = await gh.commit(branch, base, files, title)
     pull = await gh.call("POST", "/pulls", json={"title": title, "body": body, "head": branch, "base": base})
-    return {"pull_request": pull["html_url"], "number": pull["number"], "branch": branch, "commit": commit}
+    return {"pull_request": pull["html_url"], "number": pull["number"], "branch": branch, "commit": commit, "library": library}
 
 
 _next_wake: dict[tuple[str, str], float] = {}

@@ -154,6 +154,7 @@ async def promote_draft(project_id: str, draft: Draft, dagster_plus_org: str, to
     update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
     return {
         "pr_url": sent["pull_request"],
+        "library": sent.get("library"),
         "branch": sent["branch"],
         "files_written": list(files),
         "owner_repo": home.owner_repo,
@@ -177,7 +178,7 @@ async def _promote_edit(project_id: str, draft: Draft, home, base_branch: str) -
         sent = await plus_change.send(home, {f["path"]: f["after"] for f in files}, draft.title or f"Change {draft.component_id}",
                                       (f"{draft.edit['why']}\n\n" if draft.edit.get("why") else "") + f"```diff\n{draft.attributes}\n```\n\nSuggested with Dagster Designer. Dagster+ builds it as a branch deployment to try; merging makes it live.", gh=gh, base=base_branch)
     update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
-    return {"pr_url": sent["pull_request"], "branch": sent["branch"], "files_written": [f["path"] for f in files], "owner_repo": home.owner_repo, "base_branch": base_branch,
+    return {"pr_url": sent["pull_request"], "library": sent.get("library"), "branch": sent["branch"], "files_written": [f["path"] for f in files], "owner_repo": home.owner_repo, "base_branch": base_branch,
             "cleared_state": None, "rewrote_type": None, "resource_check": None}
 
 
@@ -198,7 +199,7 @@ async def _promote_pieces(project_id: str, draft: Draft, home, base_branch: str)
         files = await plus_change.files_for_steps(gh, home, base_branch, steps, since=[p["needs_version"] for p in draft.pieces if p.get("needs_version")])
         sent = await plus_change.send(home, files, f"Add {draft.title or draft.component_id}", _pr_body(draft, list(files)), gh=gh, base=base_branch)
     update_draft(project_id, draft.id, status="promoted", promoted_pr_url=sent["pull_request"])
-    return {"pr_url": sent["pull_request"], "branch": sent["branch"], "files_written": list(files), "owner_repo": home.owner_repo, "base_branch": base_branch,
+    return {"pr_url": sent["pull_request"], "library": sent.get("library"), "branch": sent["branch"], "files_written": list(files), "owner_repo": home.owner_repo, "base_branch": base_branch,
             "cleared_state": None, "rewrote_type": None, "resource_check": None}
 
 

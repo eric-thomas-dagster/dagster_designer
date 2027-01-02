@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, Optional, Dict
 
 
@@ -16,6 +16,8 @@ class ComponentSchema(BaseModel):
 
 class ComponentInstance(BaseModel):
     """Instance of a component in a project (particularly for asset factory components)."""
+
+    model_config = ConfigDict(extra="allow")  # what a newer Designer wrote stays
 
     id: str = Field(..., description="Unique component instance ID")
     component_type: str = Field(..., description="Component type (module.class)")

@@ -78,6 +78,7 @@ import { Term } from './components/Term';
 import { buildNavGroups, navDescription } from './lib/simpleMode';
 import { TEMPLATE_EVENT } from './lib/templates';
 import { setActiveTabGlobal } from './services/activeTab';
+import { DesignerUpdateButton, NewerDesignerNotice } from './components/DesignerVersion';
 import { emitMenuAction, onMenuAction, onQuitRequested, onBackendReady, confirmQuit, openExternalUrl, getPlatform, isTauri } from './services/tauri';
 import { WindowsCaptionButtons } from './components/WindowsCaptionButtons';
 import { hasUnsavedChanges } from './hooks/useUnsavedChanges';
@@ -1907,11 +1908,13 @@ function App() {
           {!navCollapsed && (
             <span className={`text-[11px] ${isTauri ? 'text-gray-400 dark:text-white/40' : 'text-white/40'}`} title="Dagster Designer version">v{appVersion}</span>
           )}
+          <DesignerUpdateButton iconOnly={navCollapsed} />
         </div>
       </nav>
 
       {/* Right side: header + content + status strip */}
       <div className="flex-1 flex flex-col overflow-hidden bg-background">
+        {currentProject && <NewerDesignerNotice projectId={currentProject.id} savedWith={currentProject.saved_with} />}
         <header
           ref={topBar}
           data-app-frame

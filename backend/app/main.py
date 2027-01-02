@@ -65,7 +65,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .core.config import settings
 from .services.telemetry_service import log_designer_action, telemetry_uploader
-from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, share_app, own_templates, dagster_plus_auth, live, emails, results, mcp_server, connections, agents, automations, watch, local_files, claude_tasks, dbt_page, dbt_steps, branding
+from .api import components, projects, git, codegen, dagster, files, templates, primitives, dagster_webserver, dbt_adapters, integrations, env_vars, pipelines, templates_registry, dbt_cloud, assets, dependencies, pipeline_templates, genie, alerts, runs, designer_loc, drafts, authored, promotion, preview, app_settings, about, ai_fix, knowledge_base, extraction, migration_import, monitor_site, share_app, own_templates, dagster_plus_auth, live, emails, results, mcp_server, connections, agents, automations, watch, local_files, claude_tasks, dbt_page, dbt_steps, branding, designer_version
 from .services import agent_keeping, project_watcher
 
 # Create FastAPI app
@@ -126,6 +126,7 @@ app.add_middleware(_DesignerWritesMiddleware)
 
 app.include_router(live.router, prefix=settings.api_prefix)  # Live refresh (file watching) + opening a folder from the OS
 app.include_router(components.router, prefix=settings.api_prefix)
+app.include_router(designer_version.router, prefix=settings.api_prefix)
 app.include_router(projects.router, prefix=settings.api_prefix)
 app.include_router(dbt_page.router, prefix=settings.api_prefix)
 app.include_router(dbt_steps.router, prefix=settings.api_prefix)  # dbt models made with steps

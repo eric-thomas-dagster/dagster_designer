@@ -96,6 +96,11 @@ def installed_version(project_dir: Path) -> str | None:
         lock = (project_dir / "uv.lock").read_text(encoding="utf-8")
     except OSError:
         return None
+    return locked_version(lock)
+
+
+def locked_version(lock: str) -> str | None:
+    """The version a uv.lock names."""
     m = re.search(r'\[\[package\]\]\s*\nname\s*=\s*"dagster-community-components"\s*\nversion\s*=\s*"([^"]+)"', lock)
     return m.group(1) if m else None
 

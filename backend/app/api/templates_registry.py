@@ -1025,17 +1025,16 @@ async def _latest_library_release(at_least: str | None = None) -> str | None:
 @router.post("/library-version/{project_id}/upgrade", dependencies=[Depends(local_only)])
 async def upgrade_library_version(project_id: str):
     """Upgrade the project's dagster-community-components to the latest release (the same `uv add` path a component
-    install uses when the package lacks it). A `==` pin is moved to the latest release, so the project stays pinned."""
-    from ..services import library_versions as lv
-    from ..services.component_dependencies import package_pin, upgrade_package
+    install uses when the package lacks it). A `==` pin is moved to the latest release, so the project stays pinned.
+    A version the project doesn't load with is taken out again, and the answer says why."""
+    from ..services import library_upgrade, library_versions as lv
     project_dir = _project_dir_or_404(project_id)
     before = lv.installed_version(project_dir)
     latest = ((await lv.pypi_info()) or {}).get("latest")
-    req = lv.upgrade_requirement(package_pin(project_dir), latest)
     async with _install_lock_for(project_id):
-        ok, msg = await asyncio.to_thread(upgrade_package, project_dir, req)
-    if not ok:
-        raise HTTPException(status_code=500, detail=f"Could not upgrade {lv.PACKAGE}: {msg}")
+        done = await library_upgrade.upgrade(project_service.get_project(project_id), project_dir, latest)
+    if not done["ok"]:
+        raise HTTPException(status_code=409 if done.get("undone") else 500, detail={"message": done["error"], "details": done.get("details")})
     return {"success": True, "previous": before, "installed": lv.installed_version(project_dir), "latest": latest}
 
 
@@ -1844,8 +1843,10 @@ async def _install_component_via_cli_locked(
     async with _install_lock_for(request.project_id):
         # Before the CLI writes anything: refuse (409) if the project is deliberately pinned to a package version that
         # lacks this component, rather than leave a stub referencing a class that can't load.
+        from ..services import library_upgrade
         from ..services.component_dependencies import ensure_package_provides
         if as_package:
+            library_before = await asyncio.to_thread(library_upgrade.remember, project_dir)
             up = await asyncio.to_thread(
                 ensure_package_provides, project_dir, component_id,
                 install_mode=install_mode, allow_pinned_upgrade=request.upgrade_package,
@@ -1855,6 +1856,10 @@ async def _install_component_via_cli_locked(
                 raise HTTPException(status_code=409, detail={"code": "component_requires_package_upgrade", "message": up["blocked"]})
             if up["upgraded"]:
                 print(f"[CLI Install] Upgraded dagster-community-components: {component_id} wasn't in the project's version")
+                if wrong := await library_upgrade.problem_with(project, project_dir, library_before):
+                    raise HTTPException(status_code=409, detail=(
+                        "This needs a newer component library, and your project doesn't load with that one. Nothing was added, and the project "
+                        f"still has version {library_before.version}.\n\n{wrong}"))
             if up["failed"]:
                 print(f"[CLI Install] Warning: could not upgrade dagster-community-components: {up['failed']}")
         result = await asyncio.to_thread(_run, False)
@@ -2302,6 +2307,7 @@ async def _install_batch_locked(request: BatchInstallRequest):
     import shutil as _sh
     import tempfile
     import time as _time
+    from ..services import library_upgrade
     from ..services.component_dependencies import ensure_dependencies, ensure_package_provides, package_provides
     from ..services.component_type_resolver import resolve_component_type
 
@@ -2366,6 +2372,7 @@ async def _install_batch_locked(request: BatchInstallRequest):
             from ..services import library_versions
             newest = max(at_least.values(), key=library_versions.parse_version, default=None)
             latest = await _latest_library_release(newest) if request.upgrade_package or at_least else None
+            library_before = await asyncio.to_thread(library_upgrade.remember, project_dir)
             for cid in dict.fromkeys(it.component_id for it in request.items):
                 up = await asyncio.to_thread(
                     ensure_package_provides, project_dir, cid, install_mode=install_mode,
@@ -2588,9 +2595,14 @@ async def _install_batch_locked(request: BatchInstallRequest):
             except Exception as rb:
                 print(f"[Install Batch] Rollback couldn't update project.components: {rb}")
             invalidate_project_caches(request.project_id)
+            # When the library was upgraded for this, that may be what the rest of the project can't load with.
+            async with _install_lock_for(request.project_id):
+                too_new = await library_upgrade.problem_with(project_service.get_project(request.project_id) or project, project_dir, library_before)
             response.update({
                 "ok": False, "valid": False, "rolled_back": True,
-                "error": _validation_headline(tail), "validation_error": tail,
+                "error": _validation_headline(tail) if not too_new else (
+                    "This needs a newer component library, and your project doesn't load with that one. Nothing was added, and the project still has "
+                    f"version {library_before.version}."), "validation_error": tail,
                 "failing_components": _extract_failing_components(tail.splitlines()),
             })
     except Exception as e:

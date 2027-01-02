@@ -105,6 +105,27 @@ jobs:
       - name: Run the UI smoke test
         run: python e2e/smoke.py
 
+  # Projects made with a component library from weeks ago: this Designer opens them, and brings the library up to date
+  # without breaking them (see e2e/old_projects.py). The desktop release runs it too.
+  old-projects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: eric-thomas-dagster/dagster_designer
+          ref: ${{ inputs.ref }}
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the backend
+        run: |
+          uv export --project backend --locked --no-emit-project -o "$RUNNER_TEMP/backend.txt" --quiet
+          uv pip install --system -r "$RUNNER_TEMP/backend.txt"
+      - name: Open and upgrade them
+        run: python e2e/old_projects.py
+
   # The scripts people on Windows start Designer with: from another folder, in a checkout with nothing installed yet.
   windows-start:
     runs-on: windows-latest
