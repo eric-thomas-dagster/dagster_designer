@@ -1,6 +1,6 @@
 import type { AssetDataPreview, AssetResult } from '@/services/api';
 
-interface Recorded { kind: string; metadata?: { label: string; type: string; value: any }[] }
+interface Recorded { ts?: string; kind: string; metadata?: { label: string; type: string; value: any }[] }
 
 /** On Dagster+, where a step's rows can't be read from here and its last run kept none. */
 export const NOTHING_KEPT = { success: false, error: 'No sample rows were kept.' } as AssetDataPreview;
@@ -42,6 +42,26 @@ export function tableOf(text: string): { columns: string[]; rows: Record<string,
     rows: rows.map((r) => Object.fromEntries(at.map((i) => [head[i], ['', 'nan', 'None'].includes(r[i]) ? null : numbers.includes(i) ? Number(r[i]) : r[i]]))),
   };
 }
+
+/** What a live step kept: a sample, else the table it wrote, else nothing. */
+export function keptBy(events: Recorded[]): AssetDataPreview {
+  const sample = recordedRows(events);
+  if (sample?.success) return sample;
+  const run = events.find((e) => e.kind === 'materialization');
+  const table = run?.metadata?.find((m) => m.label === 'dagster/table_name')?.value;
+  return typeof table === 'string' && table ? { ...NOTHING_KEPT, live_table: table, live_run: run?.ts } : sample ?? NOTHING_KEPT;
+}
+
+/** The same, and a step that has run but whose run named no table is asked what it makes. */
+export async function keptOrTable(events: Recorded[], makes: () => Promise<string | null>): Promise<AssetDataPreview> {
+  const kept = keptBy(events), run = events.find((e) => e.kind === 'materialization');
+  if (kept.success || kept.live_table || !run) return kept;
+  const table = await makes().catch(() => null);
+  return table ? { ...NOTHING_KEPT, live_table: table, live_run: run.ts } : kept;
+}
+
+/** Rows somebody already read from the table stay, until the step has run again. */
+export const stillGood = (before: AssetDataPreview | undefined, now: AssetDataPreview) => (before?.success && now.live_table && before.live_table === now.live_table && before.live_run === now.live_run ? before : now);
 
 /** The sample a run recorded with its result. */
 export function recordedRows(events: Recorded[]): AssetDataPreview | null {

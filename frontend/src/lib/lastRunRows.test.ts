@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOT_ROWS, orLastRun, recordedRows, tableOf } from './lastRunRows';
+import { keptBy, keptOrTable, NOT_ROWS, orLastRun, recordedRows, stillGood, tableOf } from './lastRunRows';
 
 const failed: any = { success: false, error: 'needs shop_db' }, rows: any = { success: true, data: [{ a: 1 }] };
 const after = (last_run: any, live = failed, saved: any = async () => rows) => orLastRun(live, async () => ({ last_run }) as any, saved, async () => null);
@@ -42,4 +42,19 @@ describe('the sample a run records', () => {
     const sample: any = { success: true, sample: true };
     expect(await orLastRun(failed, async () => ({ last_run: { status: 'success', settings_changed: false } }) as any, async () => ({ success: false }) as any, async () => sample)).toBe(sample);
   });
+});
+
+it('names the table a live step wrote, and keeps rows read from it until the next run', () => {
+  const ran = (ts: string) => keptBy([{ ts, kind: 'materialization', metadata: [{ label: 'dagster/table_name', type: 'TextMetadataEntry', value: 'sales.orders' }] }]);
+  const now = ran('1');
+  expect(now).toMatchObject({ success: false, live_table: 'sales.orders' });
+  const rows = { ...now, success: true };
+  expect(stillGood(rows, ran('1'))).toBe(rows);
+  expect(stillGood(rows, ran('2')).success).toBe(false);
+});
+
+it('asks the step which table it makes only when its run did not say', async () => {
+  const says = async () => 'sales.orders';
+  expect(await keptOrTable([{ ts: '1', kind: 'materialization', metadata: [] }], says)).toMatchObject({ live_table: 'sales.orders', live_run: '1' });
+  expect((await keptOrTable([], says)).live_table).toBeUndefined();
 });
