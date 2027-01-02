@@ -31,6 +31,9 @@ describe('isSaasIngestionSchema', () => {
     expect(isSaasIngestionSchema('a.components.dlt_rest_api_source.component.X', shopify)).toBe(false);
     expect(isSaasIngestionSchema('dagster_community_components.DatabaseReplicationComponent', shopify)).toBe(false);
   });
+  it('leaves a file to the ordinary form, which asks which file first', () => {
+    expect(isSaasIngestionSchema('dagster_community_components.FileIngestionComponent', { asset_name: {}, file_path: {}, azure_account_name_env_var: {} })).toBe(false);
+  });
   it('also claims DataFrame-only *_ingestion templates that have no destination block', () => {
     expect(isSaasIngestionSchema('a.components.gong_calls_ingestion.component.X', { asset_name: {}, limit: {} })).toBe(true);
   });

@@ -134,6 +134,8 @@ def test_dependencies_keep_their_file_as_it_is():
                        ('"lib-x @ https://example.com/a.zip"', None)):
         assert plus_change.with_requirements(has % now, ["lib-x>=1.2.3"]) == has % (after or now)
     assert plus_change.with_requirements(has % "'lib-x'", ["lib-x"]) == has % "'lib-x'"
+    both = plus_change.with_requirements(TOML, ["requests", "requests>=2.28.0"])
+    assert both.count("requests") == 1 and '"requests>=2.28.0"' in both
     with pytest.raises(plus_change.ChangeError):
         plus_change.with_requirements('[project]\nname = "x"\n', ["pandas"])
 
@@ -164,7 +166,7 @@ def test_dagster_plus_has_the_last_word_on_a_pull_request(hub, monkeypatch):
     assert now()["reason"] == "ImportError: no"
 
 
-def test_a_copy_without_a_server_is_woken_once(monkeypatch):
+def test_a_copy_without_a_server_is_woken_until_it_starts(monkeypatch):
     asked, servers, clock = [], [], [100.0]
 
     async def ask(_project, gql, deployment=None, _variables=None):
@@ -184,6 +186,7 @@ def test_a_copy_without_a_server_is_woken_once(monkeypatch):
     assert at(0) == [] and at(30) == []  # Just sent: it may start by itself.
     assert at(50) == ["{", "mutation"]
     assert at(60) == []
+    assert at(115) == ["{", "mutation"]  # Not every agent acts on it, so it is asked again.
     servers.append({"locationName": "shop", "status": "STARTING"})
     assert at(400) == ["{"]  # Starting: a reload would make it start over.
 
@@ -243,3 +246,27 @@ def test_a_step_brings_every_package_it_says_it_needs():
     entry = {"dependencies": {"pip": ["dlt[duckdb]>=0.4.0", "pandas>=1.5.0", "dagster"]}, "agent_hints": {"requires_pip": ["dlt", "sklearn", "litellm>=1.30.0"]}}
     assert plus_change.packages_of(entry) == ["dlt[duckdb]>=0.4.0", "scikit-learn", "litellm>=1.30.0"]
     assert plus_change.packages_of({}) == []
+
+
+def test_a_new_copy_is_looked_after_with_nobody_watching(monkeypatch):
+    states, naps = [RuntimeError("gone for a moment"), "building", "ready"], []
+
+    async def progress(_project, location, repo, number):
+        assert (location, repo, number) == ("shop", "acme/shop", 7)
+        if isinstance(now := states.pop(0), Exception):
+            raise now
+        return {"state": now}
+
+    async def nap(seconds):
+        naps.append(seconds)
+
+    monkeypatch.setattr(plus_change, "progress", progress)
+
+    async def run():
+        plus_change.see_through(PROJECT, "shop", "https://github.com/acme/shop/pull/7")
+        with monkeypatch.context() as m:
+            m.setattr(plus_change.asyncio, "sleep", nap)
+            await asyncio.gather(*plus_change._watched)
+
+    asyncio.run(run())
+    assert states == [] and len(naps) == 2 and not plus_change._watched

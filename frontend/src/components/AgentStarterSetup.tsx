@@ -30,7 +30,7 @@ import { connectionsApi, projectsApi } from '@/services/api';
 import { LiveAgent } from '@/lib/liveAgent';
 import { liveAgentItems } from '@/lib/liveAgentItems';
 import { saveLivePipeline } from '@/lib/livePipeline';
-import { NewOnPlus, type LivePlace } from '@/lib/livePlace';
+import { NewOnPlus, placeName, type LivePlace } from '@/lib/livePlace';
 import { inPlace } from '@/lib/pipelines';
 import { LivePlaceField } from './LivePlaceField';
 import { notify } from './Notifications';
@@ -72,7 +72,10 @@ export function AgentStarterSetup({ starter, onBack, onDone, at, onCanvas = fals
 
   const id = toId(name);
   const outputs = stepsOf(settings).map((s) => `${id}_${s.id}`);
-  const problem = at.unpicked ? at.unpicked : !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : flowProblem(settings) ?? slackProblem(settings);
+  const reads = settings.source?.kind === 'upstream_asset' ? String(settings.source.upstream_asset_key ?? '') : '';
+  // Picked while another project was chosen.
+  const elsewhere = at.live && reads && !at.seen?.graph.nodes.some((n: any) => n.data?.asset_key === reads) ? `"${reads}" isn't in ${placeName(at.place)}. Pick what it reads again.` : null;
+  const problem = at.unpicked ? at.unpicked : !id ? 'Give it a name.' : !saving && (taken.has(id) || outputs.some((o) => taken.has(o))) ? 'Something in this project has this name already.' : elsewhere ?? flowProblem(settings) ?? slackProblem(settings);
 
   // A chat bot's own form is what asks for things there.
   const shows = !!problem && !starter.chat && agentProblems(settings, !watches).some((p) => p.text === problem);

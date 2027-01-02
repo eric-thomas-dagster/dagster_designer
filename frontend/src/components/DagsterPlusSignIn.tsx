@@ -17,11 +17,24 @@ const signInDeps: Omit<SignInDeps, 'onUrl'> = {
   secretSet,
 };
 
+/** Asked once for every part of the page that wants it at the same moment. */
+const asking = new Map<boolean, Promise<DagsterPlusSession>>();
+function askSession(check: boolean) {
+  let asked = asking.get(check);
+  if (!asked) {
+    asked = dagsterPlusAuthApi.session(check);
+    asking.set(check, asked);
+    const done = () => { if (asking.get(check) === asked) asking.delete(check); };
+    asked.then(done, done);
+  }
+  return asked;
+}
+
 /** The signed-in Dagster+ account, kept current across every place that shows it. */
 export function useDagsterPlusSession(check = false) {
   const [session, setSession] = useState<DagsterPlusSession | null>(null);
   const refresh = useCallback(() => {
-    dagsterPlusAuthApi.session(check).then(setSession).catch(() => setSession({ signed_in: false }));
+    askSession(check).then(setSession).catch(() => setSession({ signed_in: false }));
   }, [check]);
   useEffect(() => {
     refresh();
@@ -32,6 +45,7 @@ export function useDagsterPlusSession(check = false) {
 }
 
 function announce() {
+  asking.clear();
   window.dispatchEvent(new Event(CHANGED_EVENT));
 }
 

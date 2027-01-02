@@ -1,4 +1,5 @@
 import { FolderOpen, Info } from 'lucide-react';
+import { useProjectStore } from '@/hooks/useProject';
 import { pickDirectory, pickFile } from '@/services/tauri';
 import { LOCAL_FILE_NOTICE, fileFiltersFor, isLocalPath, pathFieldKind, type PathFieldKind } from '@/lib/pathFields';
 
@@ -83,12 +84,14 @@ export function PathFieldWrapper({
   children: React.ReactNode;
 }) {
   const kind = pathFieldKind(name, schema);
+  // A project on Dagster+ can't read from this computer, so it isn't offered there.
+  const online = useProjectStore((s) => !!s.currentProject?.is_dagster_plus);
   if (!kind) return <>{children}</>;
   return (
     <div>
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0">{children}</div>
-        {!disabled && <PathBrowseButton name={name} schema={schema} kind={kind} value={value} onPicked={onPicked} compact={compact} />}
+        {!disabled && !online && <PathBrowseButton name={name} schema={schema} kind={kind} value={value} onPicked={onPicked} compact={compact} />}
       </div>
       <LocalFileNotice value={value} kind={kind} compact={compact} />
     </div>

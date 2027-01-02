@@ -35,6 +35,8 @@ const OWN_WIZARD = new Set([
   'dlt_pipeline_assets',
   'dlt_dataframe_writer',
   'rest_api_ingestion',
+  // Which file comes first here. Signing in is only for some of the places a file can be.
+  'file_ingestion',
 ]);
 
 const DESTINATION_FIELDS = new Set([

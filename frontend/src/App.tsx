@@ -620,6 +620,33 @@ function App() {
     openAllOptions(category, assetKey);
   };
   const [lateForm, setLateForm] = useState<{ first: string[]; rule?: LateRule; place?: string } | null>(null);
+  /** Something new for a project on Dagster+ waits as a draft until its pull request is opened. */
+  const saveNewDraft = async (part: ConfigureAuthoringPayload, attributes: Record<string, any>) => {
+    const id = currentProject!.id;
+    const { default: yaml } = await import('js-yaml');
+    const { draftsApi, previewApi } = await import('./services/api');
+    await draftsApi.create(id, {
+      location_name: part.location,
+      deployment_name: part.deployment,
+      component_type: part.componentType,
+      attributes: yaml.dump({ type: part.componentType, attributes }, { lineWidth: 100 }),
+    });
+    notify.success('Saved as a draft. Open a pull request to try it on Dagster+.');
+    refreshDrafts();
+    setDraftsPanelOpen(true);
+    // Fire-and-forget pre-warm: if the target is a long-lived
+    // deployment, backend starts BD creation in the background
+    // so a later Cloud click completes in ~1s. Branch targets
+    // no-op server-side (fast path applies state directly).
+    // A library component is tried out on its pull request's own branch deployment instead.
+    if (part.deployment && !part.componentType.startsWith('dagster_community_components.')) {
+      previewApi.prewarmRemote(
+        id,
+        part.deployment,
+        part.location,
+      ).catch(() => { /* prewarm is best-effort */ });
+    }
+  };
   const openLateRule = (first: string[], rule?: LateRule, place?: string) => { setPipelineForm(null); setLateForm({ first, rule, place }); setScheduleTab('freshness_policy'); setActiveMainTab('primitives'); };
   const newPrimitive = useRef(openNewPrimitive);
   newPrimitive.current = openNewPrimitive;
@@ -669,6 +696,9 @@ function App() {
   // ComponentConfigModal to open in draft mode with the picked schema
   // and target. Reused across sandbox + cloud-loc paths.
   const [draftAuthoring, setDraftAuthoring] = useState<ConfigureAuthoringPayload | null>(null);
+  // New data is asked for with the same form as in a project on this computer.
+  const guidedDraft = draftAuthoring?.target === 'cloud_draft' && !draftAuthoring.changes && !draftAuthoring.fullForm
+    && draftAuthoring.schema?.category === 'ingestion' && !isReplicationType(draftAuthoring.componentType);
   const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('nav.collapsed') === '1'; } catch { return false; }
   });
@@ -2967,7 +2997,24 @@ function App() {
             initialProducesFilter={addComponentProducesFilter}
             picked={addComponentPicked}
           />
-          {draftAuthoring && (
+          {guidedDraft && draftAuthoring && (
+            <LiveAgent.Provider value={draftAuthoring.location}>
+              <IngestionWizard
+                componentType={draftAuthoring.componentType}
+                deployed={draftAuthoring.schema!}
+                prefill={{ attributes: draftAuthoring.initialAttributes, assetName: draftAuthoring.initialAttributes.asset_name }}
+                onClose={() => setDraftAuthoring(null)}
+                onSave={async (made) => {
+                  try {
+                    await saveNewDraft(draftAuthoring, made.attributes);
+                    setDraftAuthoring(null);
+                  } catch (error) { notify.problem(error, { title: 'Could not save it' }); }
+                }}
+                onUseFullForm={() => setDraftAuthoring({ ...draftAuthoring, fullForm: true })}
+              />
+            </LiveAgent.Provider>
+          )}
+          {draftAuthoring && !guidedDraft && (
             <LiveAgent.Provider value={draftAuthoring.isAgent ? draftAuthoring.location : null}>
             <ComponentConfigModal
               component={null}
@@ -3029,28 +3076,7 @@ function App() {
                     useProjectStore.getState().loadProject(currentProject.id);
                   }
                 } else {
-                  const { draftsApi, previewApi } = await import('./services/api');
-                  await draftsApi.create(currentProject.id, {
-                    location_name: draftAuthoring.location,
-                    deployment_name: draftAuthoring.deployment,
-                    component_type: draftAuthoring.componentType,
-                    attributes: yamlStr,
-                  });
-                  notify.success('Saved as a draft. Open a pull request to try it on Dagster+.');
-                  refreshDrafts();
-                  setDraftsPanelOpen(true);
-                  // Fire-and-forget pre-warm: if the target is a long-lived
-                  // deployment, backend starts BD creation in the background
-                  // so a later Cloud click completes in ~1s. Branch targets
-                  // no-op server-side (fast path applies state directly).
-                  // A library component is tried out on its pull request's own branch deployment instead.
-                  if (draftAuthoring.deployment && !draftAuthoring.componentType.startsWith('dagster_community_components.')) {
-                    previewApi.prewarmRemote(
-                      currentProject.id,
-                      draftAuthoring.deployment,
-                      draftAuthoring.location,
-                    ).catch(() => { /* prewarm is best-effort */ });
-                  }
+                  await saveNewDraft(draftAuthoring, attributes);
                 }
               }}
               onClose={() => setDraftAuthoring(null)}

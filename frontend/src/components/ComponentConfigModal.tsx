@@ -2757,7 +2757,7 @@ export function ComponentConfigModal({
           )}
 
           {/* Component schema description */}
-          {componentSchema.description && (
+          {componentSchema.description && (wizardActive || isAgentFlow(type) || plainDescription(componentSchema.description) !== about) && (
             <div className="text-sm text-gray-600 bg-blue-50 border border-blue-200 rounded-md p-3">
               {componentSchema.description}
             </div>

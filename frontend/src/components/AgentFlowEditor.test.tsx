@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useProjectStore } from '@/hooks/useProject';
 import { connectionsApi } from '@/services/api';
 import { showAgentProblem } from '@/lib/agentProblems';
+import { LiveAgent } from '@/lib/liveAgent';
 import { AgentFlowEditor, FlowInput, FlowModel } from './AgentFlowEditor';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -111,4 +112,15 @@ it('goes into parts at the second step, and stays with that step', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Add a step' }));
   fireEvent.click(within(screen.getByRole('group', { name: 'Add a step' })).getAllByRole('button')[1]);
   expect(tab(/^Steps/).getAttribute('aria-selected')).toBe('true');
+});
+
+it('only offers what is in the chosen project on Dagster+', () => {
+  const asset = (key: string, code_location: string) => ({ id: key, node_kind: 'asset', data: { asset_key: key, code_location } });
+  useProjectStore.setState({ currentProject: { id: 'p', is_dagster_plus: true, components: [], graph: { nodes: [asset('other', 'bot'), asset('sales', 'shop')], edges: [] } } as any });
+  const changed = vi.fn();
+  const form = (place: string) => <QueryClientProvider client={new QueryClient()}><LiveAgent.Provider value={place}><FlowInput attributes={{ ...agent, source: { kind: 'upstream_asset', upstream_asset_key: '' } }} onChange={changed} /></LiveAgent.Provider></QueryClientProvider>;
+  const { rerender } = render(form('shop'));
+  expect([...screen.getByRole<HTMLSelectElement>('combobox', { name: 'Table or file to read' }).options].map((o) => o.value)).toEqual(['sales']);
+  rerender(form(''));
+  expect(screen.getByText('Pick which project it goes in first.')).toBeTruthy();
 });

@@ -6,7 +6,7 @@ import { useComponent } from '@/hooks/useComponentRegistry';
 import { useProjectStore } from '@/hooks/useProject';
 import { useSimpleMode } from '@/hooks/useSimpleMode';
 import { assetNameFromPath, displayNameFor } from '@/lib/componentDisplayNames';
-import type { ComponentInstance } from '@/types';
+import type { ComponentInstance, ComponentSchema } from '@/types';
 import { SavedKeyField } from './SavedKeyField';
 import { KeyFromPlus } from './KeyFromPlus';
 import { keyLabel } from '@/lib/savedKeys';
@@ -33,17 +33,22 @@ type Props = {
   onUseFullForm: (componentType: string) => void;
   /** Starting values from describe-to-fill. Credentials are never part of it. */
   prefill?: IngestionPrefill | null;
+  /** For a project on Dagster+: the library's own fields, as nothing is installed here. Saving makes a draft. */
+  deployed?: ComponentSchema;
 };
 
 type StepId = 'connect' | 'destination' | 'partitions' | 'review';
 const STEP_LABEL: Record<StepId, string> = { connect: 'Connect', destination: 'Destination', partitions: 'Partitions', review: 'Review' };
 const inputClass = 'w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
 
-export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm, prefill }: Props) {
+export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm, prefill, deployed }: Props) {
   const { currentProject } = useProjectStore();
   const projectId = currentProject?.id ?? '';
-  const isCloud = !!(currentProject as any)?.is_dagster_plus;
-  const { data: loaded, isLoading, isError } = useComponent(componentType, projectId);
+  // The sandbox takes its keys from this computer.
+  const isCloud = !!currentProject?.is_dagster_plus && !deployed;
+  const local = useComponent(deployed ? '' : componentType, projectId);
+  const loaded = deployed ?? local.data;
+  const isLoading = !deployed && local.isLoading, isError = !deployed && local.isError;
   const componentId = componentIdFromType(componentType);
   // The served schema: field rules (required-unless, conditional fields, saved-connection types) come from schema.json.
   const schema = (loaded?.schema ?? {}) as ComponentSchemaShape;
@@ -162,7 +167,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   const renderFields = (names: string[]) =>
     names.filter((n) => isVisible(props, attributes, n)).map((name) => {
       const f = isFileField(name)
-        ? { ...props[name], label: 'File', description: 'A file on this computer, or its address on the web or in cloud storage (https://…, s3://…, gs://… or abfss://…).' }
+        ? { ...props[name], label: 'File', description: deployed ? 'Its address on the web or in cloud storage (https://…, s3://…, gs://… or abfss://…), or a file in the project.'
+          : 'A file on this computer, or its address on the web or in cloud storage (https://…, s3://…, gs://… or abfss://…).' }
         : props[name];
       return (
         <SchemaField
@@ -183,7 +189,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
 
   // ── Steps ──────────────────────────────────────────────────────────────────────────────────────────────────
   // A raw secret field whose env-var counterpart exists is replaced by that counterpart, so it isn't listed at all.
-  const resources = useMemo(() => projectResources((currentProject?.components ?? []) as any[]), [currentProject]);
+  // A project on Dagster+ lists its own connections in the field itself.
+  const resources = useMemo(() => projectResources((deployed ? [] : currentProject?.components ?? []) as any[]), [currentProject, deployed]);
   // With a saved connection chosen, the host / credential fields it replaces aren't asked for.
   const replaced = new Set(
     groups.connect.filter((n) => isResourceField(n, props[n]) && attributes[n]).flatMap((n) => fieldsReplacedBy(props, n)),
@@ -191,7 +198,9 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
   const shown = groups.connect.filter((n) => !(isSecretValueField(n, props[n]) && envVarCounterpart(n, props)) && !replaced.has(n));
   const split = splitConnectFields(schema, attributes, shown);
   // With no saved connection in the project there is nothing to choose, so that field isn't the first thing to ask.
-  const unused = (n: string) => !resources.length && isResourceField(n, props[n]) && !attributes[n] && !isRequired(schema, attributes, n);
+  // A file on the web needs none either.
+  const inCloud = /^(s3|gs|gcs|abfss?|az|adl):/i.test(String(attributes.file_path ?? ''));
+  const unused = (n: string) => (fileSource && props.file_path ? !inCloud : !deployed && !resources.length) && isResourceField(n, props[n]) && !attributes[n] && !isRequired(schema, attributes, n);
   const connectRequired = split.primary.filter((n) => !unused(n));
   // Not every service insists on one, so this is said and doesn't stop anybody.
   const noKey = connectRequired.filter((n) => isEnvVarNameField(n, props[n]) && !attributes[n]);
@@ -264,10 +273,10 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
               <input className={inputClass} value={state.destination.datasetName} placeholder={state.assetName} onChange={(e) => setDest({ datasetName: e.target.value })} />
             </FieldShell>
             {dk === 'filesystem' && (
-              <FieldShell label="Folder" required description="A folder on this computer, or a cloud one (s3://…, gs://… or az://…). Each table gets its own folder inside it.">
+              <FieldShell label="Folder" required description={`${deployed ? 'A folder in cloud storage' : 'A folder on this computer, or a cloud one'} (s3://…, gs://… or az://…). Each table gets its own folder inside it.`}>
                 <div className="flex items-center gap-2">
-                  <input className={inputClass} value={state.destination.bucketUrl} placeholder="C:/Reports or s3://my-bucket/reports" onChange={(e) => setDest({ bucketUrl: e.target.value })} />
-                  <PathPickerButton mode="directory" title="Folder to save the files in" onPicked={(p) => setDest({ bucketUrl: p })} />
+                  <input className={inputClass} value={state.destination.bucketUrl} placeholder={deployed ? 's3://my-bucket/reports' : 'C:/Reports or s3://my-bucket/reports'} onChange={(e) => setDest({ bucketUrl: e.target.value })} />
+                  {!deployed && <PathPickerButton mode="directory" title="Folder to save the files in" onPicked={(p) => setDest({ bucketUrl: p })} />}
                 </div>
               </FieldShell>
             )}
@@ -303,7 +312,8 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
             <h4 className="text-sm font-semibold text-gray-900">Credentials</h4>
             {destOption ? (
               <>
-                <div className="space-y-2">
+                {/* A pull request never holds a password. */}
+                {!deployed && <div className="space-y-2">
                   {([
                     ['env', 'Paste its connection address', 'recommended, kept out of the step itself'],
                     ['fields', 'Fill in the details one by one', 'saved in the step, readable by anyone with the project'],
@@ -313,10 +323,10 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
                       <span>{label} <span className="text-xs text-gray-500">({hint})</span></span>
                     </label>
                   ))}
-                </div>
+                </div>}
                 {state.destination.credentialMode === 'env' ? (
                   <FieldShell label="Connection address" required>
-                    {!isCloud ? <SavedKeyField projectId={projectId} componentType={dk} field={`${dk}_destination_url`} value={state.destination.envName} onChange={(name) => setDest({ envName: name })} /> : <EnvVarPicker
+                    {!isCloud ? <SavedKeyField canPaste={!deployed} projectId={projectId} componentType={dk} field={`${dk}_destination_url`} value={state.destination.envName} onChange={(name) => setDest({ envName: name })} /> : <EnvVarPicker
                       projectId={projectId}
                       value={state.destination.envName}
                       onChange={(name) => setDest({ envName: name })}
@@ -407,7 +417,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       )}
 
       {/* Only when there's something to check: "doesn't reference any environment variables" was noise for a CSV. */}
-      {envNames.length > 0 && (
+      {envNames.length > 0 && !deployed && (
         <div>
           <h4 className="mb-2 text-sm font-semibold text-gray-900">Saved keys it uses</h4>
           <ul className="space-y-2">
@@ -445,7 +455,7 @@ export function IngestionWizard({ componentType, onClose, onSave, onUseFullForm,
       problem={problem}
       saving={saving}
       savingLabel={packagesPending(projectId) ? "Finishing your new project's setup, then adding it. Only the first time, this can take a minute or two." : undefined}
-      finishLabel="Add to project"
+      finishLabel={deployed ? 'Save as a draft' : 'Add to project'}
       onFinish={save}
       onClose={onClose}
       onUseFullForm={() => onUseFullForm(componentType)}

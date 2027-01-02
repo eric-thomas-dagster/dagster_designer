@@ -47,6 +47,8 @@ export interface ConfigureAuthoringPayload {
   changes?: string;
   live?: LiveThing;
   isAgent?: boolean;
+  /** New data, with every setting listed instead of the guided form. */
+  fullForm?: boolean;
   /** Asset keys registered in the target deployment+location — used
    *  by the asset_selection picker. Empty for sandbox. */
   availableAssets: string[];

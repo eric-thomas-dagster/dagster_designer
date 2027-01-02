@@ -404,7 +404,7 @@ export function AgentPipelineBuilder({
     setPlanning(true);
     setTurns((prev) => [...prev, { role: 'user', text: text.trim() }]);
     try {
-      const existing = currentProject.graph.nodes
+      const existing = ((at.place && at.seen) || currentProject).graph.nodes
         .filter((n) => n.type === 'asset' || n.data?.asset_key)
         .map((n) => ({
           name: n.data?.asset_key || n.data?.label || n.id,
