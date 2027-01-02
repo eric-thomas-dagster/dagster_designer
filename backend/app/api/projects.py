@@ -5096,7 +5096,7 @@ async def get_asset_partitions(project_id: str, asset_key: str):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    if project.is_dagster_plus:  # nothing of it is on this computer, so only Dagster+ knows
+    if getattr(project, "is_dagster_plus", False):  # nothing of it is on this computer, so only Dagster+ knows
         return await _live_parts(project, asset_key)
     project_dir = project_service._get_project_dir(project)
     if not project_dir.exists():
