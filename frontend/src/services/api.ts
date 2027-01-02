@@ -2573,7 +2573,7 @@ export interface Run {
   steps_succeeded: number | null;
   steps_failed: number | null;
   materializations: number | null;
-  /** The first few assets the run was asked to make, and how many in all (local projects). */
+  /** The first few assets the run was asked to make, and how many in all. */
   assets?: string[];
   asset_count?: number;
 }

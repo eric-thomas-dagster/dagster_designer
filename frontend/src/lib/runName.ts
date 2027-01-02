@@ -6,7 +6,7 @@ import { resultName } from './runResult';
 export interface NamedRun {
   job_name?: string | null;
   pipeline_name?: string | null;
-  /** The first few assets the run was asked to make, and how many in all (local projects). */
+  /** The first few assets the run was asked to make, and how many in all. */
   assets?: string[] | null;
   asset_count?: number | null;
   /** The part it was for: a day, usually. */
@@ -50,7 +50,7 @@ export function runName(run: NamedRun): string {
   const approval = approvalRun(run);
   if (approval) return approvalWords(approval);
   if (/_schedule(_[\dx]+){0,}_job$/.test(job)) return scheduleName(job.replace(/_job$/, ''));
-  if (job && !isGeneratedJobName(job)) return job;
+  if (job && !isGeneratedJobName(job)) return scheduleName(job.replace(/(?<=.)_job$/, '')); // as its own page calls it
   const keys = run.assets ?? [];
   const total = Math.max(run.asset_count ?? 0, keys.length);
   if (total === 0) return job ? 'Selected steps' : 'Run';

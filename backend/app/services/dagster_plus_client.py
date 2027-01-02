@@ -606,6 +606,7 @@ query DagsterRuns($limit: Int!, $cursor: String, $filter: RunsFilter) {
         startTime
         endTime
         pipelineName
+        assetSelection { path }
         tags { key value }
         stats {
           ... on RunStatsSnapshot {

@@ -12,7 +12,7 @@ describe('detectFinishedRuns', () => {
   it('announces a run that finishes after being seen running', () => {
     const seen = new Map<string, string>();
     detectFinishedRuns(seen, [run('a', 'STARTED')]);
-    expect(detectFinishedRuns(seen, [run('a', 'FAILURE')])).toEqual([{ runId: 'a', label: 'daily', status: 'FAILURE' }]);
+    expect(detectFinishedRuns(seen, [run('a', 'FAILURE')])).toEqual([{ runId: 'a', label: 'Daily', status: 'FAILURE' }]);
   });
   it('announces each run once', () => {
     const seen = new Map<string, string>();
@@ -30,7 +30,7 @@ describe('detectFinishedRuns', () => {
     const seen = new Map<string, string>();
     detectFinishedRuns(seen, [{ run_id: 'a', status: 'STARTED', pipeline_name: 'p' }, { run_id: 'b', status: 'STARTED' }]);
     const out = detectFinishedRuns(seen, [{ run_id: 'a', status: 'SUCCESS', pipeline_name: 'p' }, { run_id: 'b', status: 'CANCELED' }]);
-    expect(out.map((r) => r.label)).toEqual(['p', 'Run']);
+    expect(out.map((r) => r.label)).toEqual(['P', 'Run']);
   });
 });
 
