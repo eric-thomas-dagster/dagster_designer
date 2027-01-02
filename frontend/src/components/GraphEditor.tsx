@@ -3610,7 +3610,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
               <td className="max-w-[180px] truncate px-4 py-2 text-xs text-gray-700" title={n.data?.group_name}>{groupTitle(n.data?.group_name || '') || '—'}</td>
               {columns.kinds && <td className="px-4 py-2"><Few all={shownKinds(n.data?.kinds, !advancedView)} show={2} mono /></td>}
               <td className="whitespace-nowrap px-4 py-2 text-xs text-gray-700" title={made?.at ? new Date(made.at * 1000).toLocaleString() : undefined}>
-                {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : <span className="text-gray-400">—</span>}
+                {made?.at ? ago(made.at) : lastMade?.ready && typeRank(n) === 0 && !made ? <span className="text-gray-500">Not yet</span> : made ? null : lastMade?.ready === false ? <span className="text-gray-400" title="Dagster is still starting. This fills in by itself.">…</span> : <span className="text-gray-400">—</span>}
                 {made && !made.ok && <button type="button" onClick={(e) => { e.stopPropagation(); if (made.run_id) openRun(made.run_id); }} className={`text-red-700 hover:underline ${made.at ? 'ml-1.5' : ''}`}>{made.at ? '· last try failed' : 'Failed'}</button>}
               </td>
               <td className="px-4 py-2 text-xs tabular-nums text-gray-700">{checks > 0 ? checks : <span className="text-gray-400">—</span>}</td>

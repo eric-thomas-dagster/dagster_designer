@@ -74,7 +74,7 @@ interface MonitorsPanelProps {
 }
 
 export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenMonitorQueryConsumed, onOpenAsset }: MonitorsPanelProps) {
-  const { currentProject } = useProjectStore();
+  const { currentProject, loadProject } = useProjectStore();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<Awaited<ReturnType<typeof projectsApi.listMonitors>> | null>(null);
@@ -242,7 +242,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
         onOpenFile={onOpenFile}
         onOpenRun={onOpenRun}
         onOpenAsset={onOpenAsset}
-        onDeleted={() => { setSelected(null); refresh(); }}
+        onDeleted={() => { setSelected(null); refresh(); if (currentProject) void loadProject(currentProject.id); }}
       />
     );
   }

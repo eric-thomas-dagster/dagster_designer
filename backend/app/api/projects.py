@@ -10414,6 +10414,14 @@ async def delete_monitor(project_id: str, request: DeleteMonitorRequest):
             raise HTTPException(status_code=404, detail=f"No monitor found at defs/monitors/{candidate_name}.")
         _shutil.rmtree(target, ignore_errors=False)
         _shutil.rmtree(target.parent / f'{candidate_name}_schedule', ignore_errors=True)  # what ran only this check
+        gone = False  # the map and the catalog count the checks the project remembers
+        for node in project.graph.nodes if project.graph else []:
+            checks = node.data.get("checks") or []
+            kept = [c for c in checks if f"/defs/monitors/{candidate_name}/" not in str(c.get("source") or "")]
+            if len(kept) != len(checks):
+                node.data["checks"], gone = kept, True
+        if gone:
+            project_service._save_project(project)
         return DeleteMonitorResponse(success=True, detail=f"Removed defs/monitors/{candidate_name}")
 
     if request.kind == 'asset_check':
