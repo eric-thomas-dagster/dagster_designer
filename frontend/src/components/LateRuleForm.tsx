@@ -66,11 +66,11 @@ export function LateRuleForm({ first = [], rule, place, onDone }: { first?: stri
             <p className="text-sm text-gray-500">Say what should stay up to date, and when it counts as late. It starts nothing by itself.</p>
           </div>
           {at.live && !rule && <Part title="Where it goes"><LivePlaceField at={at} /></Part>}
-          <Part title="Which tables and files">
+          {!at.unpicked && <Part title="Which tables and files">
             <StepPicker assets={steps} picked={picked} onChange={setPicked} label="Search the tables and files" />
             {keys.length > 0 && <p className="text-sm text-gray-700">Picked: <span className="font-medium">{keys.slice(0, 5).join(', ')}</span>{keys.length > 5 && ` and ${keys.length - 5} more`}</p>}
             {replaced > 0 && <p className="text-xs text-gray-600">{replaced === 1 ? 'One of these has a rule already. This one takes its place.' : `${replaced} of these have a rule already. This one takes its place.`}</p>}
-          </Part>
+          </Part>}
           <Part title="When it is late">
             <label className="flex flex-wrap items-center gap-2 text-sm text-gray-800">
               <input type="radio" name="late-way" checked={way === 'age'} onChange={() => setWay('age')} /> When it is older than
