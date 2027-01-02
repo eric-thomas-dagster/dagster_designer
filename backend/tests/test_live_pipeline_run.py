@@ -61,3 +61,23 @@ def test_a_live_asset_says_which_parts_it_is_made_in(monkeypatch):
     parts = asyncio.run(projects.get_asset_partitions("p", "shop/orders")).partitions_def
     assert (parts["type"], parts["partition_count"], len(parts["partition_keys"]), parts["partition_keys"][-1]) == ("daily", 300, 200, "d299")
     assert not asyncio.run(projects.get_asset_partitions("p", "other")).is_partitioned
+
+
+def test_a_live_step_says_what_can_be_set_for_one_run(monkeypatch):
+    from app.api import projects
+    from app.services import dagster_plus_client
+    text = {"__typename": "ScalarUnionConfigType", "scalarType": {"__typename": "RegularConfigType", "givenName": "String"}}
+    fields = [
+        {"name": "note", "isRequired": False, "defaultValueAsJson": '"hi"', "configType": {"__typename": "NullableConfigType", "ofType": text}},
+        {"name": "ids", "isRequired": True, "configType": {"__typename": "ArrayConfigType", "ofType": text}},
+        {"name": "score", "isRequired": True, "configType": {"__typename": "EnumConfigType", "values": [{"value": "up"}, {"value": "down"}]}},
+    ]
+    async def query(*a, **k):
+        return {"assetNodes": [{"assetKey": {"path": ["shop", key]}, "opName": "rate", "configField": {"configType": {"fields": fields}}} for key in ("a", "b")]
+                + [{"assetKey": {"path": ["plain"]}, "opName": "plain", "configField": {"configType": {}}}]}
+    monkeypatch.setattr(dagster_plus_client, "query", query)
+    monkeypatch.setattr(projects, "project_dagster_plus_token", lambda _: "")
+    monkeypatch.setattr(project_service, "get_project", lambda _: N(is_dagster_plus=True, dagster_plus_org="o", dagster_plus_deployment="prod", dagster_plus_region=None))
+    steps = asyncio.run(projects.get_run_settings("p", projects.RunSettingsRequest(asset_keys=["shop/a", "shop/b", "plain"]))).steps
+    assert [s.op_name for s in steps] == ["rate"]
+    assert [(f.name, f.kind, f.required, f.default, f.choices) for f in steps[0].fields] == [("note", "text", False, "hi", None), ("ids", "list", True, None, None), ("score", "choice", True, None, ["up", "down"])]

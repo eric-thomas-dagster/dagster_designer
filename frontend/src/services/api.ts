@@ -2831,25 +2831,20 @@ export interface PartitionInfoResponse {
   partitions_def?: PartitionDef | null;
 }
 
-export interface ConfigField {
-  is_required: boolean;
-  description?: string;
-  config_type?: any;
-  default_value?: any;
+/** One thing a step can be told for a single run. */
+export interface RunSetting {
+  name: string;
+  kind: 'text' | 'whole' | 'number' | 'yes_no' | 'choice' | 'list' | 'other';
+  description?: string | null;
+  required: boolean;
+  default?: unknown;
+  choices?: string[] | null;
 }
 
-export interface ConfigSchema {
-  kind?: string;
-  description?: string;
-  fields?: Record<string, ConfigField>;
-  inner_type?: any;
-}
-
-export interface ConfigSchemaResponse {
+export interface StepRunSettings {
   asset_key: string;
-  has_config: boolean;
-  config_schema?: ConfigSchema | null;
-  default_config?: Record<string, any> | null;
+  op_name: string;
+  fields: RunSetting[];
 }
 
 export interface BackfillRequest {
@@ -2915,12 +2910,9 @@ export const partitionsApi = {
     return response.data.assets;
   },
 
-  getConfigSchema: async (projectId: string, assetKey: string): Promise<ConfigSchemaResponse> => {
-    const response = await api.get<ConfigSchemaResponse>(
-      `/projects/${projectId}/assets/${encodeURIComponent(assetKey)}/config-schema`
-    );
-    return response.data;
-  },
+  /** What can be set for one run of these assets. Steps that take no run settings are left out. */
+  getRunSettings: async (projectId: string, assetKeys: string[]): Promise<{ steps: StepRunSettings[] }> =>
+    (await api.post<{ steps: StepRunSettings[] }>(`/projects/${projectId}/run-settings`, { asset_keys: assetKeys })).data,
 
   launchBackfill: async (projectId: string, request: BackfillRequest): Promise<BackfillResponse> => {
     const response = await api.post<BackfillResponse>(

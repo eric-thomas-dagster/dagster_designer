@@ -14,7 +14,7 @@ import { MigrationImportModal } from './MigrationImportModal';
 import { ConnectDagsterPlusDialog } from './ConnectDagsterPlusDialog';
 import { GitCommitDialog } from './GitCommitDialog';
 import { PublishMonitorSiteDialog } from './PublishMonitorSiteDialog';
-import { Launchpad } from './Launchpad';
+import { RunDialog } from './RunDialog';
 import { RecentProjectsMenuSection } from './RecentProjectsMenuSection';
 import { notify, confirmDialog } from './Notifications';
 import { seeResultAction, producedAssetKeys } from '@/lib/runResult';
@@ -106,13 +106,13 @@ export function ProjectManager() {
   const [isDiscoveringComponents, setIsDiscoveringComponents] = useState(false);
   const [showValidationDialog, setShowValidationDialog] = useState(false);
   const [validationResult, setValidationResult] = useState<any>(null);
-  const [showLaunchpad, setShowLaunchpad] = useState(false);
+  const [showRunDialog, setShowRunDialog] = useState(false);
 
   // These full-screen dialogs are independent booleans with no shared
   // z-index coordination, so opening a second one while a first is still
   // open used to leave both mounted -- whichever rendered later in the DOM
   // painted on top regardless of which was opened more recently (e.g. Open
-  // Launchpad then Preview Code left Launchpad stuck on top since it's
+  // RunDialog then Preview Code left RunDialog stuck on top since it's
   // mounted lower in this file, with Preview Code invisibly rendering
   // behind it). Call this before opening any one of them so only ever one
   // is on screen at a time.
@@ -127,7 +127,7 @@ export function ProjectManager() {
     setShowProjectsDialog(false);
     setShowCodePreview(false);
     setShowValidationDialog(false);
-    setShowLaunchpad(false);
+    setShowRunDialog(false);
   };
 
   useEffect(() => {
@@ -243,7 +243,7 @@ export function ProjectManager() {
           break;
         case 'actions:open-launchpad':
           closeAllDialogs();
-          setShowLaunchpad(true);
+          setShowRunDialog(true);
           break;
         case 'actions:launch-job':
           closeAllDialogs();
@@ -592,7 +592,7 @@ export function ProjectManager() {
 
   const showPipelines = () => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'primitives' }));
 
-  const handleLaunchpadSubmit = async (config?: Record<string, any>, tags?: Record<string, string>) => {
+  const handleRunDialogSubmit = async (config?: Record<string, any>, tags?: Record<string, string>) => {
     if (!currentProject) return;
 
     setIsMaterializingAll(true);
@@ -620,7 +620,7 @@ export function ProjectManager() {
         success: false,
         message: 'Failed to launch. Check console for details.',
       });
-      throw error; // Re-throw so Launchpad can handle the error
+      notify.problem(error, { title: "The run didn't start" });
     } finally {
       setIsMaterializingAll(false);
     }
@@ -944,13 +944,13 @@ export function ProjectManager() {
                   <button
                     onClick={() => {
                       closeAllDialogs();
-                      setShowLaunchpad(true);
+                      setShowRunDialog(true);
                       setShowActionsMenu(false);
                     }}
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <FileCode className="w-4 h-4" />
-                    <span>Run everything with settings…</span>
+                    <span>Run everything with other settings…</span>
                   </button>
                   <button
                     onClick={() => { showPipelines(); setShowActionsMenu(false); }}
@@ -1632,17 +1632,15 @@ export function ProjectManager() {
         />
       )}
 
-      {/* Launchpad */}
+      {/* RunDialog */}
       {currentProject && (
-        <Launchpad
-          open={showLaunchpad}
-          onOpenChange={setShowLaunchpad}
+        <RunDialog
+          open={showRunDialog}
+          onOpenChange={setShowRunDialog}
           projectId={currentProject.id}
-          mode="materialize"
+          withOptions
           assetKeys={currentProject.graph.nodes.filter(node => node.node_kind === 'asset').map(node => node.data.asset_key || node.id)}
-          onLaunch={handleLaunchpadSubmit}
-          defaultConfig={{}}
-          configSchema={{}}
+          onLaunch={handleRunDialogSubmit}
         />
       )}
     </>

@@ -18,7 +18,7 @@ import { changeStep } from '@/lib/changeStep';
 import { watchLaunch } from '@/lib/launchWatch';
 import { LiveChange } from './LiveChange';
 import { RefreshButton } from './RefreshButton';
-import { Launchpad } from './Launchpad';
+import { RunDialog } from './RunDialog';
 import { confirmDialog, notify } from './Notifications';
 import { Pencil,
   CalendarClock,
@@ -117,12 +117,12 @@ export function PrimitivesManager({
     : shownTab.replace(/_/g, ' ');
   const [selectedPrimitive, setSelectedPrimitive] = useState<PrimitiveItem | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [showLaunchpad, setShowLaunchpad] = useState(false);
+  const [showRunDialog, setShowRunDialog] = useState(false);
   const [selectedJob, setSelectedJob] = useState<{ name: string; location?: string; plain?: boolean } | null>(null);
-  // Threaded into Launchpad's assetKeys prop so it can check whether the
+  // Threaded into RunDialog's assetKeys prop so it can check whether the
   // job's own assets are partitioned -- a job targeting partitioned
   // assets needs a --partition just like materializing one directly
-  // does (confirmed live), and the Launchpad had no way to know that for
+  // does (confirmed live), and the run dialog had no way to know that for
   // jobs at all before this carried its asset selection through.
   const [selectedJobAssetKeys, setSelectedJobAssetKeys] = useState<string[]>([]);
   // Dagster+ projects can have many code locations -- this narrows every
@@ -278,7 +278,7 @@ export function PrimitivesManager({
   // carries it nested under `attributes.asset_keys` instead -- confirmed
   // live against both customer_master_job and daily_commerce_job (both
   // schedule-generated), which had no top-level `selection` at all,
-  // silently leaving the Launchpad with nothing to check for partitions.
+  // silently leaving the run dialog with nothing to check for partitions.
   const jobAssetKeys = (primitive: PrimitiveItem): string[] => {
     if (Array.isArray(primitive.selection)) return primitive.selection as string[];
     const attrs = (primitive.attributes as Record<string, any> | undefined) || {};
@@ -298,7 +298,7 @@ export function PrimitivesManager({
     if (settings || inParts) {
       setSelectedJob({ name: primitive.name, location, plain: !settings });
       setSelectedJobAssetKeys(keys);
-      setShowLaunchpad(true);
+      setShowRunDialog(true);
       return;
     }
     const name = pipelineName(primitive.name);
@@ -312,8 +312,9 @@ export function PrimitivesManager({
     void watchLaunch(currentProject!.id, result.launch_id, pipelineName(job));
   };
 
-  const handleLaunchpadSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
-    if (currentProject && selectedJob) await startJob(selectedJob.name, selectedJob.location, config, tags, partition);
+  const handleRunDialogSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
+    if (!currentProject || !selectedJob) return;
+    try { await startJob(selectedJob.name, selectedJob.location, config, tags, partition); } catch (e) { notify.problem(e, { title: `${pipelineName(selectedJob.name)} didn't start` }); }
   };
 
   // A primitive's code location, normalized across categories. Schedules/
@@ -997,19 +998,16 @@ export function PrimitivesManager({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Launchpad for job execution */}
+      {/* RunDialog for job execution */}
       {currentProject && selectedJob && (
-        <Launchpad
-          open={showLaunchpad}
-          onOpenChange={setShowLaunchpad}
+        <RunDialog
+          open={showRunDialog}
+          onOpenChange={setShowRunDialog}
           projectId={currentProject.id}
-          mode="job"
           jobName={selectedJob.name}
-          simple={selectedJob.plain}
+          withOptions={!selectedJob.plain}
           assetKeys={selectedJobAssetKeys}
-          onLaunch={handleLaunchpadSubmit}
-          defaultConfig={{}}
-          configSchema={{}}
+          onLaunch={handleRunDialogSubmit}
         />
       )}
     </div>

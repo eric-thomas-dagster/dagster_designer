@@ -12,7 +12,7 @@ import { useProjectStore } from '@/hooks/useProject';
 import { useComponent } from '@/hooks/useComponentRegistry';
 import { X, Save, Settings, Play, Trash2, Plus, Wand2, Database, Search, Package, ChevronDown, FileCode, Calendar, Table, Clock, Radar, CheckCircle, Timer, ShieldCheck, Globe } from 'lucide-react';
 import { askWhatGoesIn } from './AgentRun';
-import { Launchpad } from './Launchpad';
+import { RunDialog } from './RunDialog';
 import { PartitionBackfill } from './PartitionBackfill';
 import { PartitionConfig } from './PartitionConfig';
 import { Plain } from './Term';
@@ -445,14 +445,14 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   const [startingJob, setStartingJob] = useState(false);
   const [saveResult, setSaveResult] = useState<{ success: boolean; message: string } | null>(null);
   const [showMaterializeMenu, setShowMaterializeMenu] = useState(false);
-  const [showLaunchpad, setShowLaunchpad] = useState(false);
-  const [simpleLaunchpad, setSimpleLaunchpad] = useState(false);
-  // Stable array reference for Launchpad's assetKeys prop -- see the
+  const [showRunDialog, setShowRunDialog] = useState(false);
+  const [runOptions, setRunOptions] = useState(false);
+  // Stable array reference for RunDialog's assetKeys prop -- see the
   // identical fix in GraphEditor.tsx for why an inline [assetKey] literal
-  // here breaks the picker: Launchpad's own partition-fetch effect depends
+  // here breaks the picker: RunDialog's own partition-fetch effect depends
   // on this array by reference, and a fresh one on every render restarts
   // that fetch before it can ever finish long enough to render the picker.
-  const launchpadAssetKeys = useMemo(
+  const runDialogAssetKeys = useMemo(
     () => [node?.data.asset_key || node?.id || ''],
     [node?.data.asset_key, node?.id],
   );
@@ -467,8 +467,6 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
   // Compute asset key for API calls
   const assetKey = node?.data?.asset_key || node?.id || '';
   const [, setCheckingPartitions] = useState(false);
-  const [assetConfigSchema, setAssetConfigSchema] = useState<any>(null);
-  const [assetDefaultConfig, setAssetDefaultConfig] = useState<any>(null);
   const [editableMetadata, setEditableMetadata] = useState({
     description: '',
     group_name: '',
@@ -694,10 +692,10 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       // isPartitioned is already kept in sync for the selected node (see
       // the effect above) -- materialize() with no partition fails
       // outright for a partitioned asset ("Asset has partitions, but no
-      // '--partition' option was provided"), so route to the Launchpad
+      // '--partition' option was provided"), so route to the run dialog
       // (which already handles picking one) instead of failing blind.
       if (isPartitioned) {
-        await handleOpenLaunchpad(true);
+        handleOpenRunDialog(false);
         return;
       }
 
@@ -732,33 +730,13 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
       }
     };
 
-    const handleOpenLaunchpad = async (simple = false) => {
-      setSimpleLaunchpad(simple);
+    const handleOpenRunDialog = (withOptions = true) => {
+      setRunOptions(withOptions);
       setShowMaterializeMenu(false);
-
-      // Fetch config schema before opening
-      if (currentProject && node) {
-        const assetKey = node.data.asset_key || node.id;
-        try {
-          const configInfo = await partitionsApi.getConfigSchema(currentProject.id, assetKey);
-          if (configInfo.has_config) {
-            setAssetConfigSchema(configInfo.config_schema);
-            setAssetDefaultConfig(configInfo.default_config);
-          } else {
-            setAssetConfigSchema(null);
-            setAssetDefaultConfig(null);
-          }
-        } catch (err) {
-          console.error('[PropertyPanel] Failed to fetch config schema:', err);
-          setAssetConfigSchema(null);
-          setAssetDefaultConfig(null);
-        }
-      }
-
-      setShowLaunchpad(true);
+      setShowRunDialog(true);
     };
 
-    const handleLaunchpadSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
+    const handleRunDialogSubmit = async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
       if (!currentProject) return;
 
       setMaterializeResult(null);
@@ -851,7 +829,7 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           <div className="mb-2">
             <div className="flex flex-wrap items-center gap-2">
               {/* Split button: the big part runs it (the obvious click used to only open a menu, so nothing ran);
-                  the arrow holds Launchpad, View Data and the rest. Partitioned assets open the backfill picker. */}
+                  the arrow holds RunDialog, View Data and the rest. Partitioned assets open the backfill picker. */}
               {ofJob && (
                 <button type="button" disabled={startingJob} onClick={() => void runJob()} title={`Runs every task of ${readable(ofJob)}`}
                   className="flex items-center space-x-1 rounded-md bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-700 disabled:bg-gray-400">
@@ -903,11 +881,11 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
                       </DropdownMenu.Item>
                     )}
                     <DropdownMenu.Item
-                      onSelect={() => void handleOpenLaunchpad()}
+                      onSelect={() => handleOpenRunDialog()}
                       className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 rounded hover:bg-gray-100 cursor-pointer outline-none"
                     >
                       <FileCode className="w-4 h-4" />
-                      Run with settings
+                      Run with other settings…
                     </DropdownMenu.Item>
                     {isPartitioned && (
                       <DropdownMenu.Item
@@ -2181,18 +2159,15 @@ export function PropertyPanel({ nodeId, onConfigureComponent, onOpenFile, onNewP
           </div>
         )}
 
-        {/* Launchpad for asset materialization */}
+        {/* RunDialog for asset materialization */}
         {currentProject && (
-          <Launchpad
-            open={showLaunchpad}
-            onOpenChange={setShowLaunchpad}
+          <RunDialog
+            open={showRunDialog}
+            onOpenChange={setShowRunDialog}
             projectId={currentProject.id}
-            mode="materialize"
-            assetKeys={launchpadAssetKeys}
-            simple={simpleLaunchpad}
-            onLaunch={handleLaunchpadSubmit}
-            defaultConfig={assetDefaultConfig || {}}
-            configSchema={assetConfigSchema || {}}
+            assetKeys={runDialogAssetKeys}
+            withOptions={runOptions}
+            onLaunch={handleRunDialogSubmit}
           />
         )}
 

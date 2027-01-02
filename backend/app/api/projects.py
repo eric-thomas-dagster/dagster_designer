@@ -4651,12 +4651,29 @@ class PartitionInfoResponse(BaseModel):
     partitions_def: dict | None = None
 
 
-class ConfigSchemaResponse(BaseModel):
-    """Response containing config schema for an asset."""
+class RunSetting(BaseModel):
+    """One thing a step can be told for a single run."""
+    name: str
+    kind: str  # text, whole, number, yes_no, choice, list or other
+    description: str | None = None
+    required: bool = False
+    default: Any = None
+    choices: list[str] | None = None
+
+
+class StepRunSettings(BaseModel):
     asset_key: str
-    has_config: bool
-    config_schema: dict | None = None
-    default_config: dict | None = None
+    op_name: str  # what Dagster files the step's run settings under
+    fields: list[RunSetting]
+
+
+class RunSettingsRequest(BaseModel):
+    asset_keys: list[str]
+
+
+class RunSettingsResponse(BaseModel):
+    """Only the steps that take run settings; most take none."""
+    steps: list[StepRunSettings]
 
 
 class PartitionKeyStatus(BaseModel):
@@ -5228,117 +5245,76 @@ async def get_asset_partitions(project_id: str, asset_key: str):
         )
 
 
-@router.get("/{project_id}/assets/{asset_key:path}/config-schema", response_model=ConfigSchemaResponse)
-async def get_asset_config_schema(project_id: str, asset_key: str):
-    """Get config schema for an asset.
+_SCALAR_KINDS = {"String": "text", "Int": "whole", "Float": "number", "Bool": "yes_no"}
 
-    Args:
-        project_id: The project ID
-        asset_key: The asset key (e.g., "my_asset" or "prefix/my_asset")
 
-    Returns:
-        ConfigSchemaResponse with config schema and defaults
-    """
+def _live_setting(field: dict) -> RunSetting:
+    """One field of Dagster's own settings listing, in the shape scripts/show_config.py gives."""
+    def inside(t: dict | None) -> dict:
+        t = t or {}
+        wrapped = {"NullableConfigType": "ofType", "ScalarUnionConfigType": "scalarType"}.get(t.get("__typename") or "")
+        return inside(t.get(wrapped)) if wrapped else t
+    kind_of = inside(field.get("configType"))
+    choices, name = None, kind_of.get("__typename")
+    if name == "EnumConfigType":
+        kind, choices = "choice", [v["value"] for v in kind_of.get("values") or []]
+    elif name == "ArrayConfigType":
+        kind = "list" if inside(kind_of.get("ofType")).get("givenName") == "String" else "other"
+    else:
+        kind = _SCALAR_KINDS.get(kind_of.get("givenName") or "", "other")
+    try:
+        default = json.loads(field.get("defaultValueAsJson") or "null")
+    except json.JSONDecodeError:
+        default = None
+    return RunSetting(name=field["name"], kind=kind, description=field.get("description"), required=bool(field.get("isRequired")), default=default, choices=choices)
+
+
+async def _live_run_settings(project: Project, asset_keys: list[str]) -> RunSettingsResponse:
+    from ..services.dagster_plus_client import ASSET_RUN_SETTINGS_QUERY, DagsterPlusError, query as dp_query
+    try:
+        data = await dp_query(project.dagster_plus_org or "", project.dagster_plus_deployment or "", project_dagster_plus_token(project), ASSET_RUN_SETTINGS_QUERY,
+                              variables={"assetKeys": [{"path": [s for s in k.split("/") if s]} for k in asset_keys]}, region=project.dagster_plus_region)
+    except DagsterPlusError as e:
+        raise HTTPException(status_code=502, detail=f"Dagster+ didn't say what can be set for a run: {e}")
+    steps: dict[str, StepRunSettings] = {}
+    for node in data.get("assetNodes") or []:
+        fields = ((node.get("configField") or {}).get("configType") or {}).get("fields") or []
+        if fields and node.get("opName") and node["opName"] not in steps:
+            steps[node["opName"]] = StepRunSettings(asset_key="/".join(node["assetKey"]["path"]), op_name=node["opName"], fields=[_live_setting(f) for f in fields])
+    return RunSettingsResponse(steps=list(steps.values()))
+
+
+@router.post("/{project_id}/run-settings", response_model=RunSettingsResponse)
+async def get_run_settings(project_id: str, request: RunSettingsRequest):
+    """What can be set for one run of these assets, as plain fields."""
     project = project_service.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-
+    if not request.asset_keys:
+        return RunSettingsResponse(steps=[])
+    if project.is_dagster_plus:
+        return await _live_run_settings(project, request.asset_keys)
     project_dir = project_service._get_project_dir(project)
     if not project_dir.exists():
         raise HTTPException(status_code=404, detail="Project directory not found")
 
-    # Get the project module name
-    project_module = project_service.get_project_root_module(project)
-
+    import os
+    from ..core.uv_binary import project_subprocess_env
+    from ..services.asset_introspection_service import get_project_defs_lock
+    env = project_subprocess_env(project_dir, fast_load=True)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(project_dir / "src"), env.get("PYTHONPATH")]))
     try:
-        # Run the show_config.py script from backend directory.
-        # project_subprocess_env fixes PATH/VIRTUAL_ENV/PYTHONHOME (see its
-        # docstring) -- without that, a state-backed dbt component's
-        # manifest refresh constructs its own internal DbtCliResource that
-        # resolves "dbt" off PATH/VIRTUAL_ENV. This endpoint used to only
-        # patch PATH; layer PYTHONPATH on top since it also needs the
-        # project's src/ importable.
-        import os
-        from ..core.uv_binary import project_subprocess_env
-        env = project_subprocess_env(project_dir, fast_load=True)
-        project_src_dir = project_dir / "src"
-        if "PYTHONPATH" in env:
-            env["PYTHONPATH"] = f"{project_src_dir}{os.pathsep}{env['PYTHONPATH']}"
-        else:
-            env["PYTHONPATH"] = str(project_src_dir)
-
-        # Get the project's Python executable
-        project_python = project_service._get_project_python_path(project)
-
-        # Serialize against any other subprocess call loading this same
-        # project's defs -- see the identical lock in assets.py's preview
-        # endpoint for why (shared on-disk state-backed-component cache,
-        # no coordination between separate subprocess invocations otherwise).
-        from ..services.asset_introspection_service import get_project_defs_lock
-        async with get_project_defs_lock(project_id):
+        async with get_project_defs_lock(project_id):  # one load of a project at a time: they share files on disk
             result = await asyncio.to_thread(
                 subprocess.run,
-                [
-                    str(project_python),
-                    "-m",
-                    "scripts.show_config",
-                    project_module,
-                    asset_key,
-                ],
-                cwd=Path.cwd(),  # Run from backend directory
-                env=env,
-                capture_output=True,
-                text=True, encoding="utf-8", errors="replace",
-                timeout=30,
-            )
-
-        if result.returncode != 0:
-            # Try to parse error from stderr
-            try:
-                error_data = json.loads(result.stdout or result.stderr)
-                raise HTTPException(
-                    status_code=400,
-                    detail=error_data.get("error", "Failed to get config schema")
-                )
-            except json.JSONDecodeError:
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"Failed to get config schema: {result.stderr}"
-                )
-
-        # Parse the JSON output - extract JSON from stdout (may have warnings before it)
-        stdout = result.stdout.strip()
-        # Find the first line that starts with { (the JSON output)
-        for line in stdout.split('\n'):
-            if line.strip().startswith('{'):
-                # Found the start of JSON, get everything from here
-                json_start_idx = stdout.index(line)
-                json_str = stdout[json_start_idx:]
-                config_info = json.loads(json_str)
-                break
-        else:
-            raise HTTPException(
-                status_code=500,
-                detail=f"No JSON found in output: {stdout[:200]}"
-            )
-
-        return ConfigSchemaResponse(**config_info)
-
+                [str(project_service._get_project_python_path(project)), "-m", "scripts.show_config", project_service.get_project_root_module(project), *request.asset_keys],
+                cwd=Path.cwd(), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except subprocess.TimeoutExpired:
-        raise HTTPException(
-            status_code=504,
-            detail="Request timed out while fetching config schema"
-        )
-    except json.JSONDecodeError as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to parse config schema: {str(e)}"
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error fetching config schema: {str(e)}"
-        )
+        raise HTTPException(status_code=504, detail="Your project took too long to open.")
+    said = next((line for line in reversed(result.stdout.splitlines()) if line.startswith('{"steps"')), None)
+    if result.returncode != 0 or said is None:
+        raise HTTPException(status_code=500, detail=(result.stderr.strip().splitlines() or ["Your project didn't open."])[-1])
+    return RunSettingsResponse(**json.loads(said))
 
 
 class BackfillRequest(BaseModel):

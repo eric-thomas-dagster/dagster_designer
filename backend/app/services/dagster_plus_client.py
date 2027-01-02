@@ -893,6 +893,31 @@ query DagsterPlusAssetParts($assetKey: AssetKeyInput!) {
 """
 
 
+# What each asset can be told for one run.
+ASSET_RUN_SETTINGS_QUERY = """
+fragment DesignerSettingType on ConfigType {
+  __typename
+  ... on RegularConfigType { givenName }
+  ... on EnumConfigType { values { value } }
+  ... on ScalarUnionConfigType { scalarType { __typename ... on RegularConfigType { givenName } } }
+}
+query DagsterPlusRunSettings($assetKeys: [AssetKeyInput!]) {
+  assetNodes(assetKeys: $assetKeys) {
+    assetKey { path }
+    opName
+    configField { configType { ... on CompositeConfigType { fields {
+      name description isRequired defaultValueAsJson
+      configType {
+        ...DesignerSettingType
+        ... on ArrayConfigType { ofType { ...DesignerSettingType } }
+        ... on NullableConfigType { ofType { ...DesignerSettingType ... on ArrayConfigType { ofType { ...DesignerSettingType } } } }
+      }
+    } } } }
+  }
+}
+"""
+
+
 # Everything a "materialize this one partition" launch needs to resolve
 # a fully-qualified job selector, plus the two fields that answer "what
 # happened to this partition last" without re-fetching the whole matrix.

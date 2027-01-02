@@ -58,7 +58,7 @@ import { MapUseLine, MapUseList, MapUseMenu, showPicker, type PickedUse } from '
 import { definedBy, mapUses, usesForLayout } from '@/lib/mapUses';
 import { useDrafts } from '@/hooks/useDrafts';
 import { usePreviews } from '@/hooks/usePreviews';
-import { Launchpad } from './Launchpad';
+import { RunDialog } from './RunDialog';
 import { lazyComponent } from '../lib/lazyComponent';
 // Loaded the first time it is shown, not at startup.
 const DataPreviewModal = lazyComponent(() => import('./DataPreviewModal'), 'DataPreviewModal');
@@ -839,29 +839,29 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
   const hasTriggeredRegeneration = useRef(false);
   const lastSavedNodesHash = useRef<string>('');
 
-  // Launchpad state
-  const [showLaunchpad, setShowLaunchpad] = useState(false);
+  // RunDialog state
+  const [showRunDialog, setShowRunDialog] = useState(false);
   // What the run was asked for, kept while they pick the day: what goes into it, whether to open what it made,
   // and whether to run every step before it or only those with nothing to read yet.
   const partRunRef = useRef<PartRun>({});
-  const [launchpadAssetKey, setLaunchpadAssetKey] = useState<string>('');
-  // Stable array reference for Launchpad's assetKeys prop -- passing a
-  // fresh `[launchpadAssetKey]` literal inline recreates the array on
-  // every render of this component, and Launchpad's own partition-info
+  const [runDialogAssetKey, setRunDialogAssetKey] = useState<string>('');
+  // Stable array reference for RunDialog's assetKeys prop -- passing a
+  // fresh `[runDialogAssetKey]` literal inline recreates the array on
+  // every render of this component, and RunDialog's own partition-info
   // fetch effect depends on that array by reference. Every re-render
   // (this component has several unrelated reasons to re-render while the
   // dialog is open) would restart that fetch from scratch -- resetting
   // partitionDef to null each time -- so it could lose the race against
   // its own next restart and never actually finish long enough to render
-  // the picker. Reproduced as "Launchpad opens but no partition picker"
+  // the picker. Reproduced as "RunDialog opens but no partition picker"
   // even once the fetch itself was confirmed to return correct data.
-  const launchpadAssetKeys = React.useMemo(() => [launchpadAssetKey], [launchpadAssetKey]);
+  const runDialogAssetKeys = React.useMemo(() => [runDialogAssetKey], [runDialogAssetKey]);
 
   /** A step that is made one day (or week, region, ...) at a time: ask which one, then run that. */
   const askWhichPart = useCallback((assetKey: string, run: PartRun = {}) => {
     partRunRef.current = run;
-    setLaunchpadAssetKey(assetKey);
-    setShowLaunchpad(true);
+    setRunDialogAssetKey(assetKey);
+    setShowRunDialog(true);
   }, []);
 
   // "Run to here" — materializes an asset + all upstream (via `+asset` selection)
@@ -917,11 +917,11 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
       // partition -- `dg launch` (what materialize ultimately shells out
       // to) rejects it outright: "Asset has partitions, but no
       // '--partition' option was provided". Run to here never had a way to
-      // supply one (unlike the full Launchpad flow, which does), so it
+      // supply one (unlike the full RunDialog flow, which does), so it
       // failed for every partitioned asset with no clear signal why.
       // Reproduced live: an imported project where every dbt asset,
       // including a static seed, turned out to be partitioned. Checking
-      // first and handing off to the Launchpad (already supports picking a
+      // first and handing off to the run dialog (already supports picking a
       // partition) beats materializing the wrong one silently or just
       // failing with an error easy to miss.
       try {
@@ -1095,24 +1095,24 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
   }, [currentProject, loadProject, beginRun, askWhichPart]);
 
   // The preview panels open this from "Run to see the result", which runs every step before it too.
-  const handleOpenLaunchpad = useCallback((assetKey: string) => askWhichPart(assetKey, { openResult: true, before: 'all' }), [askWhichPart]);
+  const handleOpenRunDialog = useCallback((assetKey: string) => askWhichPart(assetKey, { openResult: true, before: 'all' }), [askWhichPart]);
 
-  const handleLaunchpadSubmit = useCallback(async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
-    if (!currentProject || !launchpadAssetKey) return;
+  const handleRunDialogSubmit = useCallback(async (config?: Record<string, any>, tags?: Record<string, string>, partition?: string) => {
+    if (!currentProject || !runDialogAssetKey) return;
     const { tags: said, openResult, before = 'missing' } = partRunRef.current;
-    const finished = beginRun(launchpadAssetKey);
+    const finished = beginRun(runDialogAssetKey);
     if (!finished) return;
-    const name = partition ? `${launchpadAssetKey} (${partition})` : launchpadAssetKey;
+    const name = partition ? `${runDialogAssetKey} (${partition})` : runDialogAssetKey;
     try {
-      const { keys, leftOut } = partition ? await stepsForPart(currentProject.id, currentProject.graph, launchpadAssetKey, partition, before) : { keys: [launchpadAssetKey], leftOut: [] };
-      if (leftOut.length) notify.info(leftOutNote(leftOut, launchpadAssetKey));
+      const { keys, leftOut } = partition ? await stepsForPart(currentProject.id, currentProject.graph, runDialogAssetKey, partition, before) : { keys: [runDialogAssetKey], leftOut: [] };
+      if (leftOut.length) notify.info(leftOutNote(leftOut, runDialogAssetKey));
       const result = await projectsApi.materialize(currentProject.id, keys, config, { ...said, ...tags }, partition);
       if (result.success) {
         await loadProject(currentProject.id);
         if (openResult) {
-          tellWhatItMade(launchpadAssetKey);
+          tellWhatItMade(runDialogAssetKey);
         } else {
-          notify.success(`Done: ${stepTitle(name)} ran.`, { action: seeResultAction([launchpadAssetKey]), durationMs: 10000 });
+          notify.success(`Done: ${stepTitle(name)} ran.`, { action: seeResultAction([runDialogAssetKey]), durationMs: 10000 });
         }
       } else {
         const { excerpt, details } = materializeFailure(result);
@@ -1125,7 +1125,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
     } finally {
       finished();
     }
-  }, [currentProject, launchpadAssetKey, loadProject, beginRun]);
+  }, [currentProject, runDialogAssetKey, loadProject, beginRun]);
 
   // Load component schemas for IO validation
   useEffect(() => {
@@ -1476,7 +1476,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
             // project's own files on this computer.
             ...(node.node_kind === 'asset' && !(currentProject as any).is_dagster_plus ? {
               onMaterialize: handleMaterializeAsset,
-              onOpenLaunchpad: handleOpenLaunchpad,
+              onOpenRunDialog: handleOpenRunDialog,
               onPrimitiveClick,
               onRunToHere: handleRunToHere,
               onRunForResult: handleRunForResult,
@@ -2360,8 +2360,8 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
       // Single partitioned asset selected -- same redirect
       // handleMaterializeAsset's own context-menu entry point already uses
       // (this toolbar button had the identical gap, just not routed
-      // through that one). The Launchpad modal here is wired for exactly
-      // one asset at a time (`launchpadAssetKey` is a single string, not a
+      // through that one). The run dialog modal here is wired for exactly
+      // one asset at a time (`runDialogAssetKey` is a single string, not a
       // list), so this only applies when there's nothing else in the
       // selection to lose by redirecting instead of materializing.
       if (assetKeys.length === 1 && partitioned.length === 1) {
@@ -3854,24 +3854,20 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
               setPreviewInitialMode(mode);
               setPreviewAssetKey(assetKey);
             }}
-            onOpenLaunchpad={handleOpenLaunchpad}
+            onOpenRunDialog={handleOpenRunDialog}
             onClose={() => setIoPanelAssetKey(null)}
           />
         );
       })()}
 
-      {/* Launchpad for single asset materialization */}
-      {currentProject && launchpadAssetKey && (
-        <Launchpad
-          open={showLaunchpad}
-          onOpenChange={setShowLaunchpad}
+      {/* RunDialog for single asset materialization */}
+      {currentProject && runDialogAssetKey && (
+        <RunDialog
+          open={showRunDialog}
+          onOpenChange={setShowRunDialog}
           projectId={currentProject.id}
-          mode="materialize"
-          simple
-          assetKeys={launchpadAssetKeys}
-          onLaunch={handleLaunchpadSubmit}
-          defaultConfig={{}}
-          configSchema={{}}
+          assetKeys={runDialogAssetKeys}
+          onLaunch={handleRunDialogSubmit}
         />
       )}
 
@@ -3889,7 +3885,7 @@ function GraphEditorInner({ onNodeSelect, onPrimitiveClick, onAddDataSource, onA
           assetKey={previewAssetKey}
           assetName={previewAssetKey}
           initialMode={previewInitialMode}
-          onOpenLaunchpad={handleOpenLaunchpad}
+          onOpenRunDialog={handleOpenRunDialog}
           onTransformerCreated={(updatedProject) => {
             // Response from create-transformer includes the freshly-generated
             // nodes/edges. Sync into the graph store so the new node appears
