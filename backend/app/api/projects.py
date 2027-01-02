@@ -3028,7 +3028,7 @@ async def validate_project(project_id: str):
         if recent_valid:
             return {
                 "valid": True,
-                "message": "Project validation successful! All component definitions are valid. (Reused a check that just ran moments ago for this project.)",
+                "message": "Dagster loads this project without problems. It was checked a moment ago, and nothing has changed since.",
                 "details": None,
             }
         else:
@@ -3083,7 +3083,7 @@ async def validate_project(project_id: str):
             found = await asyncio.to_thread(definitions_disk_cache.project_fingerprint, project_dir)
             recent = get_recent_run_result(project_id, found=found)
             if recent and recent[0]:  # read while this waited for its turn
-                return {"valid": True, "message": "Project validation successful! All component definitions are valid.", "details": None}
+                return {"valid": True, "message": "Dagster loads this project without problems.", "details": None}
             warm = await asyncio.to_thread(warm_defs.take, project_dir, project_dir, env)
             if warm is not None:
                 try:
@@ -3296,7 +3296,7 @@ def summarize_defs_json(stdout: str | None) -> tuple[dict | None, str]:
             continue
         names = []
         for it in items:
-            name = it.get("key") or it.get("name") if isinstance(it, dict) else it
+            name = it.get("key") or it.get("asset_key") or it.get("name") if isinstance(it, dict) else it
             names.append(str(name))
         lines.append(f"{title} ({len(items)}): " + ", ".join(names[:50]) + (" ..." if len(names) > 50 else ""))
     return data, "\n".join(lines) or "No definitions found."
@@ -3313,11 +3313,12 @@ def _validation_success(project_id: str, stdout: str | None, stderr: str | None,
         remember_read(project_id, project_dir, data, found)
     elif data is not None:
         _assets_cache[project_id] = (_time.time(), data)
-    has_assets = bool(data and data.get("assets"))
+    counts = [f"{len(data[k]):,} {one if len(data[k]) == 1 else many}" for k, one, many in (
+        ("assets", "asset", "assets"), ("asset_checks", "check", "checks"), ("jobs", "pipeline", "pipelines"), ("schedules", "schedule", "schedules"),
+        ("sensors", "trigger", "triggers"), ("resources", "connection or setting", "connections and settings")) if data and data.get(k)]
     return {
         "valid": True,
-        "message": "Project validation successful! All component definitions are valid." +
-                   ("\n\nFound assets in the project." if has_assets else ""),
+        "message": "Dagster loads this project without problems." + (f" It found {', '.join(counts)}." if counts else ""),
         "details": {
             "stdout": listing,
             "warnings": stderr if stderr else None,

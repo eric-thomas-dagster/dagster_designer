@@ -192,3 +192,5 @@ def test_summarize_defs_json():
     assert data["assets"][0]["key"] == "sales"
     assert listing == "Assets (2): sales, rev\nSchedules (1): morning"
     assert P.summarize_defs_json("not json")[0] is None
+    # A newer dg names an asset by its asset_key. It was listed as "None".
+    assert P.summarize_defs_json(json.dumps({"assets": [{"asset_key": "sales"}]}))[1] == "Assets (1): sales"

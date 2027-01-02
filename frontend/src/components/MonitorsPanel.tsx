@@ -222,7 +222,7 @@ export function MonitorsPanel({ onOpenFile, onOpenRun, openMonitorQuery, onOpenM
     ...(isCloud ? [] : [{ id: 'watch', label: 'Watch a Database…', handler: () => setShowWatch(true) }]),
     { id: 'generate', label: 'Generate with AI…', handler: () => setShowGenerate(true) },
     { id: 'new', label: 'New Monitor…', accelerator: 'CmdOrCtrl+Shift+N', handler: () => setShowAddMonitor(true) },
-    ...(isCloud ? [] : [{ id: 'publish-site', label: 'Publish Monitor Site…', handler: () => setShowPublishSite(true) }]),
+    ...(isCloud ? [] : [{ id: 'publish-site', label: 'Publish the monitor page…', handler: () => setShowPublishSite(true) }]),
   ]);
 
   if (!currentProject) {

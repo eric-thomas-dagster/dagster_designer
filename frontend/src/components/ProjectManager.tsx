@@ -7,7 +7,7 @@ import { OfflineCatalogNotice } from './OfflineCatalogNotice';
 import { readSteps, sayAbout, useProjectStore } from '@/hooks/useProject';
 import { openRecipeEditor } from '@/lib/recipeEditor';
 import { useQuery } from '@tanstack/react-query';
-import { brandingApi, codegenApi, projectsApi, filesApi, pipelinesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
+import { brandingApi, codegenApi, projectsApi, filesApi, partitionsApi, type BackfillRequest, type PartitionInfoResponse } from '@/services/api';
 import { PartitionBackfill } from './PartitionBackfill';
 import { DbtCloudImportModal } from './DbtCloudImportModal';
 import { MigrationImportModal } from './MigrationImportModal';
@@ -45,7 +45,6 @@ import {
   ArrowRightLeft,
   Globe, Loader2 } from 'lucide-react';
 import { dbg } from '@/lib/debug';
-import { watchLaunch } from '@/lib/launchWatch';
 
 export function ProjectManager() {
   const {
@@ -108,10 +107,6 @@ export function ProjectManager() {
   const [showValidationDialog, setShowValidationDialog] = useState(false);
   const [validationResult, setValidationResult] = useState<any>(null);
   const [showLaunchpad, setShowLaunchpad] = useState(false);
-  const [launchpadMode, setLaunchpadMode] = useState<'materialize' | 'job'>('materialize');
-  const [selectedJobName, setSelectedJobName] = useState<string>('');
-  const [availableJobs, setAvailableJobs] = useState<any[]>([]);
-  const [showJobsMenu, setShowJobsMenu] = useState(false);
 
   // These full-screen dialogs are independent booleans with no shared
   // z-index coordination, so opening a second one while a first is still
@@ -208,6 +203,10 @@ export function ProjectManager() {
   // menu bar (see src-tauri/src/main.rs). No-op outside Tauri.
   useEffect(() => {
     const unlistenPromise = onMenuAction((id) => {
+      if ((currentProject as any)?.is_dagster_plus && id.startsWith('actions:') && id !== 'actions:launch-job') {
+        notify.info('This is for a project on this computer. What is live on Dagster+ runs from the Map or from Schedules & triggers.');
+        return;
+      }
       switch (id) {
         case 'app:settings':
           openSettings();
@@ -244,13 +243,11 @@ export function ProjectManager() {
           break;
         case 'actions:open-launchpad':
           closeAllDialogs();
-          setLaunchpadMode('materialize');
           setShowLaunchpad(true);
           break;
         case 'actions:launch-job':
           closeAllDialogs();
-          setLaunchpadMode('job');
-          setShowLaunchpad(true);
+          showPipelines();
           break;
         case 'actions:regenerate-lineage':
           if (currentProject) handleRegenerateLineage();
@@ -279,17 +276,6 @@ export function ProjectManager() {
       unlistenPromise.then((unlisten) => unlisten());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentProject]);
-
-  useEffect(() => {
-    // Fetch available jobs when project changes
-    if (currentProject) {
-      pipelinesApi.list(currentProject.id).then((data) => {
-        setAvailableJobs(data.pipelines || []);
-      }).catch((error) => {
-        console.error('Failed to fetch jobs:', error);
-      });
-    }
   }, [currentProject]);
 
   const handleTrySample = async (starterId?: string) => {
@@ -604,6 +590,8 @@ export function ProjectManager() {
     setIsMaterializingAll(false);
   };
 
+  const showPipelines = () => window.dispatchEvent(new CustomEvent('designer:open-tab', { detail: 'primitives' }));
+
   const handleLaunchpadSubmit = async (config?: Record<string, any>, tags?: Record<string, string>) => {
     if (!currentProject) return;
 
@@ -611,34 +599,20 @@ export function ProjectManager() {
     setMaterializeAllResult(null);
 
     try {
-      if (launchpadMode === 'materialize') {
-        const result = await projectsApi.materialize(currentProject.id, undefined, config, tags);
+      const result = await projectsApi.materialize(currentProject.id, undefined, config, tags);
 
-        setMaterializeAllResult({
-          success: result.success,
-          message: result.message,
-        });
+      setMaterializeAllResult({
+        success: result.success,
+        message: result.message,
+      });
 
-        if (result.success) {
-          dbg('Materialization output:', result.stdout);
-          notify.success('Done: your pipeline ran.', { action: seeResultAction(producedAssetKeys(currentProject)), durationMs: 10000 });
-        } else {
-          console.error('Materialization failed:', result.stderr);
-          const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: 'The run failed', details });
-        }
-      } else if (launchpadMode === 'job') {
-        const result = await pipelinesApi.launch(currentProject.id, selectedJobName, config, tags);
-
-        if (result.success) {
-          dbg('Job launch output:', result.stdout);
-          notify.success(`${selectedJobName} is starting. You can follow it under Runs.`);
-          void watchLaunch(currentProject.id, result.launch_id, selectedJobName);
-        } else {
-          console.error('Job launch failed:', result.stderr);
-          const { excerpt, details } = materializeFailure(result);
-          notify.problem(excerpt, { title: 'Job launch failed', details });
-        }
+      if (result.success) {
+        dbg('Materialization output:', result.stdout);
+        notify.success('Done: your pipeline ran.', { action: seeResultAction(producedAssetKeys(currentProject)), durationMs: 10000 });
+      } else {
+        console.error('Materialization failed:', result.stderr);
+        const { excerpt, details } = materializeFailure(result);
+        notify.problem(excerpt, { title: 'The run failed', details });
       }
     } catch (error) {
       console.error('Launch failed:', error);
@@ -794,17 +768,7 @@ export function ProjectManager() {
     }
   };
 
-  const handleScaffoldGithubActions = () => {
-    notify.info(
-      'GitHub Actions Scaffolding\n\n' +
-      'The "dg scaffold github-actions" command requires interactive input:\n' +
-      '  • Dagster Plus organization name\n' +
-      '  • Default deployment name\n' +
-      '  • Deployment agent type (serverless/hybrid)\n\n' +
-      'Please use the Terminal tab to run this command interactively:\n' +
-      '  dg scaffold github-actions'
-    );
-  };
+  const handleScaffoldGithubActions = () => notify.info('“Publish to Dagster+” at the top writes the GitHub Actions files for you.');
 
   const filteredProjects = projects.filter((p) => {
     if (!p.name.toLowerCase().includes(projectSearch.trim().toLowerCase())) return false;
@@ -938,7 +902,7 @@ export function ProjectManager() {
         )}
 
         {/* Actions Menu (only shown when project is open) */}
-        {currentProject && (
+        {currentProject && !(currentProject as any).is_dagster_plus && (
           <div className="relative">
             <button
               onClick={() => {
@@ -965,7 +929,7 @@ export function ProjectManager() {
                   className="fixed inset-0 z-10"
                   onClick={() => setShowActionsMenu(false)}
                 />
-                <div className="absolute right-0 mt-1 w-56 bg-white border border-gray-200 rounded-md shadow-lg z-20">
+                <div className="absolute right-0 mt-1 w-72 bg-white border border-gray-200 rounded-md shadow-lg z-20">
                   <button
                     onClick={() => {
                       handleMaterializeAll();
@@ -980,52 +944,21 @@ export function ProjectManager() {
                   <button
                     onClick={() => {
                       closeAllDialogs();
-                      setLaunchpadMode('materialize');
                       setShowLaunchpad(true);
                       setShowActionsMenu(false);
                     }}
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <FileCode className="w-4 h-4" />
-                    <span>Run with settings</span>
+                    <span>Run everything with settings…</span>
                   </button>
-                  <div className="relative">
-                    <button
-                      onClick={() => setShowJobsMenu(!showJobsMenu)}
-                      className="w-full flex items-center justify-between px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 border-b border-gray-200"
-                    >
-                      <div className="flex items-center space-x-2">
-                        <Play className="w-4 h-4" />
-                        <span>Launch job</span>
-                      </div>
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-                    {showJobsMenu && (
-                      <div className="absolute left-full top-0 ml-1 w-56 bg-white border border-gray-200 rounded-md shadow-lg z-30">
-                        {availableJobs.length === 0 ? (
-                          <div className="px-4 py-2 text-sm text-gray-500">No jobs found</div>
-                        ) : (
-                          availableJobs.map((job) => (
-                            <button
-                              key={job.id}
-                              onClick={() => {
-                                closeAllDialogs();
-                                setSelectedJobName(job.name);
-                                setLaunchpadMode('job');
-                                setShowLaunchpad(true);
-                                setShowJobsMenu(false);
-                                setShowActionsMenu(false);
-                              }}
-                              className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-                            >
-                              <Workflow className="w-4 h-4" />
-                              <span>{job.name}</span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  <button
+                    onClick={() => { showPipelines(); setShowActionsMenu(false); }}
+                    className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 border-b border-gray-200"
+                  >
+                    <Workflow className="w-4 h-4" />
+                    <span>Run a pipeline…</span>
+                  </button>
                   <button
                     onClick={() => {
                       handleRegenerateLineage();
@@ -1035,7 +968,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <RefreshCw className="w-4 h-4" />
-                    <span>{isRegeneratingLineage ? 'Regenerating...' : 'Regenerate Lineage'}</span>
+                    <span>{isRegeneratingLineage ? 'Reading…' : 'Read the project again'}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1046,7 +979,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Download className="w-4 h-4" />
-                    <span>{isDiscoveringComponents ? 'Discovering...' : 'Discover Components'}</span>
+                    <span>{isDiscoveringComponents ? 'Looking…' : 'Look for your own components'}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1057,7 +990,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <CheckCircle className="w-4 h-4" />
-                    <span>{isValidating ? 'Validating...' : 'Validate Project'}</span>
+                    <span>{isValidating ? 'Checking…' : 'Check for problems'}</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1067,17 +1000,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <FileText className="w-4 h-4" />
-                    <span>Generate Dockerfile</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      handleScaffoldGithubActions();
-                      setShowActionsMenu(false);
-                    }}
-                    className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-                  >
-                    <GitBranch className="w-4 h-4" />
-                    <span>Generate GitHub Actions</span>
+                    <span>Make a Dockerfile</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1087,7 +1010,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <Globe className="w-4 h-4" />
-                    <span>Publish Monitor Site…</span>
+                    <span>Publish the monitor page…</span>
                   </button>
                   <div className="border-t border-gray-200 my-1" />
                   <button
@@ -1098,7 +1021,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <FileCode className="w-4 h-4" />
-                    <span>Preview Code</span>
+                    <span>See the code</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1108,7 +1031,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Export Project</span>
+                    <span>Save as a zip file</span>
                   </button>
                   <div className="border-t border-gray-200 my-1" />
                   <button
@@ -1119,7 +1042,7 @@ export function ProjectManager() {
                     className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
                     <GitBranch className="w-4 h-4" />
-                    <span>Push to GitHub</span>
+                    <span>Save to GitHub</span>
                   </button>
                 </div>
               </>
@@ -1556,7 +1479,7 @@ export function ProjectManager() {
           <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between p-6 border-b">
               <h2 className="text-lg font-semibold">
-                {validationResult.valid ? 'Validation Successful' : 'Validation Failed'}
+                {validationResult.valid ? 'Everything is in order' : "Dagster can't load this project"}
               </h2>
               <button onClick={() => setShowValidationDialog(false)}>
                 <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
@@ -1569,8 +1492,8 @@ export function ProjectManager() {
                   <p className="text-green-700 mb-4">{validationResult.message}</p>
                   {validationResult.details?.stdout && (
                     <div className="mt-4">
-                      <h3 className="text-sm font-semibold text-gray-700 mb-2">Full Output:</h3>
-                      <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto text-xs">
+                      <h3 className="text-sm font-semibold text-gray-700 mb-2">What is in it</h3>
+                      <pre className="whitespace-pre-wrap break-words bg-gray-50 border border-gray-200 text-gray-700 p-4 rounded-lg text-xs">
                         {validationResult.details.stdout}
                       </pre>
                     </div>
@@ -1608,15 +1531,15 @@ export function ProjectManager() {
 
                   <div className="mt-6 p-4 bg-yellow-50 border border-yellow-200 rounded-md">
                     <p className="text-sm text-yellow-800">
-                      <strong>Tip:</strong> Validation errors usually mean:
+                      This is usually one of these:
                     </p>
                     <ul className="text-sm text-yellow-800 list-disc list-inside mt-2 space-y-1">
-                      <li>Component definitions are missing required fields</li>
-                      <li>Invalid YAML syntax in component files</li>
-                      <li>Missing dependencies or incorrect component types</li>
+                      <li>A step is missing something it needs</li>
+                      <li>A settings file (YAML) has a typing mistake</li>
+                      <li>A package isn't installed, or a step uses a component that isn't there</li>
                     </ul>
                     <p className="text-sm text-yellow-800 mt-2">
-                      Try fixing the component configurations or use "Regenerate Lineage" to rebuild from valid components.
+                      Once it is fixed, choose “Read the project again” in the Actions menu.
                     </p>
                   </div>
                 </div>
@@ -1715,13 +1638,8 @@ export function ProjectManager() {
           open={showLaunchpad}
           onOpenChange={setShowLaunchpad}
           projectId={currentProject.id}
-          mode={launchpadMode}
-          assetKeys={launchpadMode === 'materialize'
-            ? currentProject.graph.nodes
-                .filter(node => node.node_kind === 'asset')
-                .map(node => node.data.asset_key || node.id)
-            : []}
-          jobName={launchpadMode === 'job' ? selectedJobName : undefined}
+          mode="materialize"
+          assetKeys={currentProject.graph.nodes.filter(node => node.node_kind === 'asset').map(node => node.data.asset_key || node.id)}
           onLaunch={handleLaunchpadSubmit}
           defaultConfig={{}}
           configSchema={{}}
