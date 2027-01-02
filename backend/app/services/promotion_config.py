@@ -109,6 +109,9 @@ def get_github_token() -> str:
     with its refresh token (no client secret needed for device-flow tokens)."""
     cfg = load()
     if cfg.github_token:
+        if cfg.github_token_source == "gh_cli":
+            from . import github_auth_service
+            return github_auth_service.gh_cli_token(cfg.github_login) or cfg.github_token
         if cfg.github_refresh_token and cfg.github_token_expires_at and time.time() > cfg.github_token_expires_at - 300:
             try:
                 from . import github_auth_service

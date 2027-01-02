@@ -170,6 +170,29 @@ def refresh_saved_token() -> str:
     return token
 
 
+_KEEP_SECONDS = 300
+_from_gh: dict[str, tuple[float, str]] = {}
+
+
+def gh_cli_token(login: str) -> str:
+    """What the GitHub CLI signs in with now, for the account that was chosen here. It can change within hours, and the CLI renews it.
+    "" when the CLI doesn't tell."""
+    at, token = _from_gh.get(login, (0.0, ""))
+    if token and time.monotonic() - at < _KEEP_SECONDS:
+        return token
+    gh = shutil.which("gh")
+    if not gh or not login:
+        return ""
+    try:
+        r = subprocess.run([gh, "auth", "token", "--hostname", "github.com", "--user", login], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    token = (r.stdout or "").strip() if r.returncode == 0 else ""
+    if token:
+        _from_gh[login] = (time.monotonic(), token)
+    return token
+
+
 def sign_in_with_gh_cli() -> dict:
     gh = shutil.which("gh")
     if not gh:
