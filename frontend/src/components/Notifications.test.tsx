@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useEscape } from '@/hooks/useEscape';
 
 vi.mock('@/hooks/useProject', () => ({ useProjectStore: () => null }));
-import { NotificationHost, confirmDialog, promptDialog } from './Notifications';
+import { NotificationHost, confirmDialog, notify, promptDialog } from './Notifications';
 
 afterEach(cleanup);
 const esc = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
@@ -47,5 +47,18 @@ describe('promptDialog', () => {
     act(() => { answer = promptDialog('New name', { title: 'Rename "a"', value: 'a' }); });
     esc();
     expect(await answer).toBeNull();
+  });
+});
+
+describe('a message over an open window', () => {
+  it('can be clicked without closing the window', async () => {
+    const closed = vi.fn();
+    render(<><Dialog.Root open onOpenChange={closed}><Dialog.Portal><Dialog.Content aria-describedby={undefined}><Dialog.Title>Drafts</Dialog.Title></Dialog.Content></Dialog.Portal></Dialog.Root><NotificationHost /><p>Elsewhere</p></>);
+    await act(async () => { notify.success('Pull request opened.'); await new Promise((r) => setTimeout(r, 5)); });
+    const press = (text: string) => { const el = screen.getByText(text); fireEvent.pointerDown(el); fireEvent.click(el); };
+    press('Pull request opened.');
+    expect(closed).not.toHaveBeenCalled();
+    press('Elsewhere');
+    expect(closed).toHaveBeenCalledWith(false);
   });
 });
