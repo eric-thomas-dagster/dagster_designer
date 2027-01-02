@@ -4919,6 +4919,10 @@ export const agentsApi = {
   deployedSettings: async (projectId: string, code_location: string, agent: string): Promise<Record<string, any>> => (await api.get(`/agents/${projectId}/deployed/settings`, { params: { code_location, agent } })).data.attributes,
   /** Keeps a live agent that was edited as a whole as a draft, with only the lines that change. */
   draftDeployed: async (projectId: string, body: { code_location: string; agent: string; attributes: Record<string, unknown> }): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/draft`, body, { timeout: 90_000 })).data,
+  /** Where the live agents of a project keep what they remember. `where` is null when none of them does. */
+  deployedMemory: async (projectId: string, code_location: string): Promise<{ server: string; where: string | null }> => (await api.get(`/agents/${projectId}/deployed/memory`, { params: { code_location }, timeout: 60_000 })).data,
+  /** Keeps what a live agent remembers, or stops remembering, as a draft. */
+  draftDeployedMemory: async (projectId: string, body: { code_location: string; agent: string; steps: unknown[]; storage_uri: string }): Promise<Draft> => (await api.post(`/agents/${projectId}/deployed/memory`, body, { timeout: 90_000 })).data,
   /** Has a live agent change its last answer, in a run on Dagster+. Gives the run. */
   changeDeployed: async (projectId: string, of: { code_location: string; agent: string; step: string; words: string }): Promise<string> => (await api.post(`/agents/${projectId}/deployed/change`, of, { timeout: 200_000 })).data.run_id,
   /** Runs a live agent on Dagster+, on what was typed. Gives the run. */

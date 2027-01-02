@@ -32,11 +32,11 @@ it('leaves an agent that Slack starts to Slack', async () => {
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-it('shows the limits without a way to change them here', async () => {
+it('shows the limits, to change as a draft', async () => {
   vi.spyOn(agentsApi, 'deployedSettings').mockResolvedValue({ steps: [], policy: { budget: {} } });
   show(<DeployedRules projectId="p" agent={agent} />);
   expect(await screen.findByText('What it may spend, ask and take')).toBeTruthy();
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByRole('button').textContent).toBe('Set limits');
 });
 
 it('offers no thumbs where a rating would go nowhere, and leads to setting it up', async () => {

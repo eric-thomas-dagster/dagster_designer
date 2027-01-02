@@ -132,7 +132,7 @@ export function HomePage({ onOpenLate, drafts }: { onOpenLate: () => void; draft
     <div className="h-full overflow-y-auto bg-gray-50 [scrollbar-gutter:stable]">
       <PageHeader title="Today" about={`What happened in ${project.name}, what waits for you, and what needs a look.`}><RefreshButton onClick={refresh} busy={runs.isFetching || parts.isFetching || checks.isFetching} /></PageHeader>
       <div className="space-y-6 px-8 pb-8">
-        {!live && agents.length > 0 && <AgentApprovals projectId={id} />}
+        {agents.length > 0 && <AgentApprovals projectId={id} />}
         <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
           <KpiCard label="Runs (7 days)" value={dash(runs.data, week.length >= 100 ? '100+' : week.length)} hint={runs.data ? (!week.length ? undefined : `${failed || 'none'}${week.length >= 100 ? ' of the last 100' : ''} failed`) : undefined} icon={Play} tone={failed ? 'warning' : 'neutral'} />
           <KpiCard label="Late" value={dash(parts.data, late)} hint={parts.data ? (rules.length ? `of ${rules.length.toLocaleString()} with a rule` : 'no rules yet') : undefined} icon={Clock} tone={late ? 'warning' : 'neutral'} />

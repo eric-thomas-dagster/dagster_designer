@@ -15,7 +15,7 @@ const list = (names: string[]) => names.join(', ');
 const tried = (n: number) => (n ? `It tries again, up to ${n} more time${n === 1 ? '' : 's'}` : 'It stops');
 
 /** What an agent may spend, reach and do by itself. `onSave` keeps the new `policy`, and the `retries` when they changed; `onPicture` opens its picture, where steps and tools are changed. Without them it only shows. */
-export function AgentRules({ projectId, components, agent, onSave, onPicture }: { projectId?: string; components: ComponentInstance[]; agent: ComponentInstance; onSave?: (policy: Record<string, any>, retries?: Record<string, any>) => Promise<void>; onPicture?: () => void }) {
+export function AgentRules({ projectId, components, agent, onSave, onPicture, saves = 'Save' }: { /** What the button says. */ saves?: string; projectId?: string; components: ComponentInstance[]; agent: ComponentInstance; onSave?: (policy: Record<string, any>, retries?: Record<string, any>) => Promise<void>; onPicture?: () => void }) {
   const attributes = agent.attributes ?? {};
   const now = rulesOf(attributes);
   const tries = retriesOf(attributes);
@@ -86,7 +86,7 @@ export function AgentRules({ projectId, components, agent, onSave, onPicture }: 
         </dl>
         {draft && (
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button type="button" disabled={!!bad || save.isPending} onClick={done} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50">{save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{save.isPending ? 'Saving…' : 'Save'}</button>
+            <button type="button" disabled={!!bad || save.isPending} onClick={done} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50">{save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{save.isPending ? 'Saving…' : saves}</button>
             <button type="button" disabled={save.isPending} onClick={() => { setDraft(null); save.reset(); }} className="text-sm text-gray-600 hover:underline">Cancel</button>
             {bad && <span role="alert" className="text-xs text-red-700">Use a number above zero, or leave it empty.</span>}
             {!bad && draft.spend.trim() && <span className="text-xs text-gray-500">It stops as soon as it has spent this much, so the last answer can go a little over. An AI without a known price isn’t counted.</span>}

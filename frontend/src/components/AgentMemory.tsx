@@ -21,6 +21,17 @@ const who = (p: Memory['people'][number]) => (FROM[p.from] ? `${p.person} in ${F
 /** `{{ project_root }}/agent_memory` as people say it. */
 const place = (where: string) => { const inside = where.match(/^\{\{\s*project_root\s*\}\}[\\/](.+)$/); return inside ? `the folder ${inside[1]} of this project` : where; };
 
+/** The steps that can remember somebody. */
+export const ableTo = (attributes: Record<string, any>) => stepsOf(attributes).filter((s) => canUseTools(s) && s.op !== 'mcp_call' && s.op !== 'plan');
+export const usingIt = (attributes: Record<string, any>, server?: string) => stepsOf(attributes).filter((s) => JSON.stringify(s).includes(`"server_resource_key":"${server}"`));
+/** All its steps, with this one remembering people. */
+export const withMemory = (attributes: Record<string, any>, id: string, server: string) => stepsOf(giveTool(attributes, id, server)).map((s) => (s.id === id ? tell(s) : s));
+/** All its steps, with none of them remembering anybody. */
+export function withoutMemory(attributes: Record<string, any>, server: string) {
+  const using = usingIt(attributes, server);
+  return stepsOf(using.reduce((a, s) => takeTool(a, s.id, server), attributes)).map((s) => (using.some((u) => u.id === s.id) ? untell(s) : s));
+}
+
 /** Whether an agent remembers the people it talks to, and everything that is remembered, to delete. Shows nothing until the project's library can do it. */
 export function AgentMemory({ projectId, agent, onSteps, onChanged }: { projectId: string; agent: ComponentInstance; onSteps: (steps: unknown[]) => Promise<void>; onChanged: () => Promise<unknown> }) {
   const attributes = agent.attributes ?? {};
@@ -30,15 +41,14 @@ export function AgentMemory({ projectId, agent, onSteps, onChanged }: { projectI
   const [picked, setPicked] = useState('');
   const [where, setWhere] = useState<string | null>(null);
   const keep = (next: Memory) => cache.setQueryData(key, next);
-  const steps = stepsOf(attributes);
-  const using = steps.filter((s) => JSON.stringify(s).includes(`"server_resource_key":"${data?.server}"`));
-  const able = steps.filter((s) => canUseTools(s) && s.op !== 'mcp_call' && s.op !== 'plan');
+  const using = usingIt(attributes, data?.server);
+  const able = ableTo(attributes);
   const turn = useMutation({ mutationFn: async (on: boolean) => {
-    if (!on) return onSteps(stepsOf(using.reduce((a, s) => takeTool(a, s.id, data!.server), attributes)).map((s) => (using.some((u) => u.id === s.id) ? untell(s) : s)));
+    if (!on) return onSteps(withoutMemory(attributes, data!.server));
     const now = await agentsApi.setMemory(projectId);
     keep(now);
     const { id } = able.find((s) => s.id === picked) ?? able[able.length - 1];
-    await onSteps(stepsOf(giveTool(attributes, id, now.server)).map((s) => (s.id === id ? tell(s) : s)));
+    await onSteps(withMemory(attributes, id, now.server));
   } });
   const move = useMutation({ mutationFn: async (to: string) => { keep(await agentsApi.setMemory(projectId, to)); await onChanged(); }, onSuccess: () => setWhere(null) });
   const forget = useMutation({ mutationFn: async ({ person, fact }: { person: string; fact?: string }) => keep(await agentsApi.forget(projectId, person, fact)) });

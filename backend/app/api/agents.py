@@ -389,6 +389,43 @@ async def run_knowledge_checks(project_id: str, code_location: str, asset: str) 
         raise HTTPException(status_code=502, detail=str(e))
 
 
+class DeployedMemory(BaseModel):
+    code_location: str
+    agent: str
+    steps: list[dict[str, Any]]
+    storage_uri: str = ""
+
+
+@router.get("/{project_id}/deployed/memory")
+async def deployed_memory(project_id: str, code_location: str) -> dict[str, Any]:
+    """Where the live agents of this project keep what they remember."""
+    from ..services import agent_memory
+    from ..services.dagster_plus_client import DagsterPlusError
+    project, _ = _project(project_id)
+    try:
+        return await agent_memory.deployed(project, code_location)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.post("/{project_id}/deployed/memory")
+async def draft_deployed_memory(project_id: str, body: DeployedMemory) -> dict[str, Any]:
+    """Drafts a live agent that remembers people, or doesn't any more, as a pull request that is only opened when the person says so."""
+    from ..services import agent_memory
+    from ..services.dagster_plus_client import DagsterPlusError
+    from .drafts import _no_secrets
+    _no_secrets({"steps": body.steps, "storage_uri": body.storage_uri})
+    project, _ = _project(project_id)
+    try:
+        edit = await agent_memory.draft(project, body.code_location, body.agent, body.steps, body.storage_uri)
+    except (plus_change.ChangeError, DagsterPlusError) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    shown = "\n".join(f"# {f['path']}\n{agent_change.difference(f['before'], f['after'])}" for f in edit["files"])
+    return drafts_service.create_draft(
+        project_id=project_id, location_name=body.code_location, deployment_name=project.dagster_plus_deployment, component_type="Memory", component_id="agent_memory",
+        attributes=shown, title=f"What {body.agent} remembers", edit=edit).model_dump()
+
+
 class DeployedTests(BaseModel):
     code_location: str
     agent: str
@@ -839,13 +876,28 @@ def _draft_of(project_id: str, project: Any, body: AgentChange | AgentEdit, plan
         component_id=body.agent, attributes=plan["difference"], title=title or f"Change {body.agent}", edit={k: plan[k] for k in ("path", "before", "after")}).model_dump()
 
 
+async def _asking(project_id: str, project: Any) -> tuple[Any, Any]:
+    """The project whose agents ask a person, and the Python that reads what they ask. On Dagster+ its agents come from their repository."""
+    import sys
+    from pathlib import Path
+
+    from ..services import plus_approvals
+    python = project_service._get_project_python_path(project)
+    if project.is_dagster_plus:
+        async def live() -> list[dict[str, Any]]:
+            return (await deployed(project_id))["agents"]
+        project = await plus_approvals.stand_in(project, live)
+    return project, python if python.exists() else Path(sys.executable)
+
+
 @router.get("/{project_id}/approvals")
 async def approvals(project_id: str) -> dict[str, Any]:
     from ..services import cloud_approvals
     project, folder = _project(project_id)
+    project, python = await _asking(project_id, project)
     here, (there, problems) = await asyncio.gather(
         asyncio.to_thread(agent_steps.waiting, project, folder),
-        asyncio.to_thread(cloud_approvals.waiting, project, folder, project_service._get_project_python_path(project)))
+        asyncio.to_thread(cloud_approvals.waiting, project, folder, python))
     return {"approvals": sorted(here + there, key=lambda a: str(a["asked_at"]), reverse=True), "problems": problems}
 
 
@@ -1063,9 +1115,10 @@ class Decision(BaseModel):
 async def decide(project_id: str, d: Decision) -> dict[str, Any]:
     from ..services import cloud_approvals
     project, folder = _project(project_id)
+    project, python = await _asking(project_id, project)
     answer = (d.component, d.step, d.key, d.fingerprint, d.approved, d.reason)
     try:
-        if not await asyncio.to_thread(cloud_approvals.decide, project, folder, project_service._get_project_python_path(project), *answer):
+        if not await asyncio.to_thread(cloud_approvals.decide, project, folder, python, *answer):
             await asyncio.to_thread(agent_steps.decide, project, folder, *answer)
     except LookupError as e:
         raise HTTPException(status_code=409, detail=str(e))
